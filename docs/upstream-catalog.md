@@ -504,7 +504,7 @@
 | **GSETBRUSH** | Graphics / Sprite / CBG | `Int (Int64)` | `long, long` | `GraphicsSetBrushMethod` |
 | **GSETCOLOR** | Graphics / Sprite / CBG | `Int (Int64)` | `long, long, long, long` | `GraphicsSetColorMethod` |
 | **GSETFONT** | Graphics / Sprite / CBG | `Int (Int64)` | `( types: [ Int, String, Int, Int }, optFrom: 2 }` | `GraphicsSetFontMethod` |
-| **GSETPEN** | Graphics / Sprite / CBG | `Int (Int64)` | `typeof(Int64), typeof(Int64)` | `GraphicsSetPenMethod` |
+| **GSETPEN** | Graphics / Sprite / CBG | `Int (Int64)` | `long, long[, long]` | `GraphicsSetPenMethod` |
 | **GWIDTH** | Graphics / Sprite / CBG | `Int (Int64)` | `long` | `GraphicsStateMethod` |
 | **HTML_STRINGLEN** | Graphics / Sprite / CBG | `Int (Int64)` | `( types: [ String, Int}, optFrom: 1 }` | `HtmlStringLenMethod` |
 | **HTML_STRINGLINES** | Graphics / Sprite / CBG | `Int (Int64)` | `string, long` | `HtmlStringLinesMethod` |

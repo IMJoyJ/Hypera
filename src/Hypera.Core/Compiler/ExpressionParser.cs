@@ -34,6 +34,7 @@ public sealed class ExpressionParser
         Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
     {
         ExprNode expr = ParseExpression(stream, activeFunction, filePath, diagnostics, onUserFunctionReferenced: onUserFunctionReferenced);
+        EnsureValueExpression(expr, filePath, diagnostics);
         if (expr.ValueKind != VariableValueKind.Int)
         {
             diagnostics.ReportError("ERA1401", "Expected an integer expression, but got a string expression.", expr.Span, filePath);
@@ -51,6 +52,7 @@ public sealed class ExpressionParser
         Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
     {
         ExprNode expr = ParseExpression(stream, activeFunction, filePath, diagnostics, onUserFunctionReferenced: onUserFunctionReferenced);
+        EnsureValueExpression(expr, filePath, diagnostics);
         if (expr.ValueKind != VariableValueKind.Str)
         {
             diagnostics.ReportError("ERA1402", "Expected a string expression, but got an integer expression.", expr.Span, filePath);
@@ -273,6 +275,7 @@ public sealed class ExpressionParser
         ExprNode cond = ParseLogical(ref ctx);
         if (!ShouldStop(ref ctx) && ctx.Stream.MatchOperator(OperatorKind.TernaryQuestion))
         {
+            EnsureValueExpression(cond, ref ctx);
             if (cond.ValueKind != VariableValueKind.Int)
             {
                 ctx.Diagnostics.ReportError("ERA1412", "Ternary '?' condition must be an integer expression.", cond.Span, ctx.FilePath);
@@ -560,6 +563,7 @@ public sealed class ExpressionParser
                         StopAtPxSuffix = false,
                         InSubscript = false,
                         SubscriptVar = null,
+                        SubscriptDimension = 0,
                     };
                     if (innerCtx.Stream.Match(ErbTokenKind.CloseParen))
                     {
@@ -678,22 +682,55 @@ public sealed class ExpressionParser
                 ctx.FilePath,
                 null,
                 [name, explicitSubFunc]);
-            return new IntLiteralExpr(0, idTok.Span);
+            SourceSpan errEnd = ConsumeUnknownSubscripts(endSpan, ref ctx);
+            return new IntLiteralExpr(0, MergeSpan(idTok.Span, errEnd));
         }
 
         // Inside an array subscript (e.g. TALENT:小悪魔, ABL:TARGET:技巧, MY_ARR:HP), defer CSV / ERD keyword
         // resolution until ParseVariableSubscriptsAndFold has determined the final dimension index
         // (e.g. 1-arg 1D character variable 'TALENT:小悪魔' prepends implicit TARGET -> final dimIndex = 1).
-        if (ctx.InSubscript && ctx.SubscriptVar is not null)
+        if (ctx.InSubscript)
         {
-            return new StrLiteralExpr(name, idTok.Span)
+            if (ctx.SubscriptVar is not null)
             {
-                IsBareSubscriptIdentifier = true,
-            };
+                return new StrLiteralExpr(name, idTok.Span)
+                {
+                    IsBareSubscriptIdentifier = true,
+                };
+            }
+
+            // Inside a recovered subscript of an already-unknown variable: consume bare keyword silently.
+            return new IntLiteralExpr(0, idTok.Span);
         }
 
         ctx.Diagnostics.ReportError("ERA1426", $"Unknown variable or identifier '{name}'.", idTok.Span, ctx.FilePath, null, [name]);
-        return new IntLiteralExpr(0, idTok.Span);
+        SourceSpan recoveryEnd = ConsumeUnknownSubscripts(idTok.Span, ref ctx);
+        return new IntLiteralExpr(0, MergeSpan(idTok.Span, recoveryEnd));
+    }
+
+    private SourceSpan ConsumeUnknownSubscripts(SourceSpan startSpan, ref ParseContext ctx)
+    {
+        SourceSpan endSpan = startSpan;
+        if (ctx.InSubscript)
+        {
+            return endSpan;
+        }
+
+        // Recover by consuming any trailing ':subscript' chain on an unknown variable
+        // so ':' does not leak into enclosing parenthesized subscripts or outer statements.
+        while (ctx.Stream.Match(ErbTokenKind.Colon))
+        {
+            var subCtx = ctx with
+            {
+                InSubscript = true,
+                SubscriptVar = null,
+                SubscriptDimension = 0,
+            };
+            ExprNode discardedSub = ParseUnary(ref subCtx);
+            endSpan = discardedSub.Span;
+        }
+
+        return endSpan;
     }
 
     private ExprNode ParseVariableSubscriptsAndFold(
@@ -1140,9 +1177,17 @@ public sealed class ExpressionParser
                 continue;
             }
 
-            if (arg is VariableAccessExpr { IsBareArrayReference: true } bare && bare.Variable.ArrayRank >= 2)
+            if (IsDisallowedBareMultiDim(arg) && arg is VariableAccessExpr bare)
             {
-                diagnostics.ReportError("ERA1442", $"Multi-dimensional variable '{bare.Variable.Name}' requires subscripts when passed by value.", bare.Span, filePath, null, [bare.Variable.Name]);
+                if (bare.Variable.ArrayRank >= 2)
+                {
+                    diagnostics.ReportError("ERA1442", $"Multi-dimensional variable '{bare.Variable.Name}' requires subscripts when passed by value.", bare.Span, filePath, null, [bare.Variable.Name]);
+                }
+                else
+                {
+                    diagnostics.ReportError("ERA1450", $"Variable '{bare.Variable.Name}' requires explicit subscripts when evaluated as a scalar value.", bare.Span, filePath, null, [bare.Variable.Name]);
+                }
+
                 continue;
             }
 
@@ -1508,10 +1553,15 @@ public sealed class ExpressionParser
             return new BinaryExpr(op, left, right, VariableValueKind.Str, span);
         }
 
-        // String repetition: Str * Int -> Str
-        if (op == OperatorKind.Multiply && left.ValueKind == VariableValueKind.Str && right.ValueKind == VariableValueKind.Int)
+        // String repetition: Str * Int -> Str, Int * Str -> Str (canonicalized to Str * Int)
+        if (op == OperatorKind.Multiply
+            && ((left.ValueKind == VariableValueKind.Str && right.ValueKind == VariableValueKind.Int)
+                || (left.ValueKind == VariableValueKind.Int && right.ValueKind == VariableValueKind.Str)))
         {
-            if (left is StrLiteralExpr ls && right is IntLiteralExpr rc)
+            ExprNode strOperand = left.ValueKind == VariableValueKind.Str ? left : right;
+            ExprNode countOperand = left.ValueKind == VariableValueKind.Str ? right : left;
+
+            if (strOperand is StrLiteralExpr ls && countOperand is IntLiteralExpr rc)
             {
                 if (rc.Value <= 0 || ls.Value.Length == 0)
                 {
@@ -1526,7 +1576,7 @@ public sealed class ExpressionParser
                 }
             }
 
-            return new BinaryExpr(op, left, right, VariableValueKind.Str, span);
+            return new BinaryExpr(op, strOperand, countOperand, VariableValueKind.Str, span);
         }
 
         // String relational/equality comparisons (Ordinal in Emuera!): Str op Str -> Int
@@ -1767,26 +1817,30 @@ public sealed class ExpressionParser
     }
 
     private static bool IsDisallowedBareMultiDim(ExprNode expr) =>
-        expr is VariableAccessExpr { IsBareArrayReference: true } va
+        expr is VariableAccessExpr { IsBareArrayReference: true, Subscripts.Length: 0 } va
         && (va.Variable.ArrayRank >= 2 || va.Variable.IsCharaData);
 
-    private static void EnsureValueExpression(ExprNode expr, ref ParseContext ctx)
+    internal static void EnsureValueExpression(ExprNode expr, string? filePath, DiagnosticBag diagnostics)
     {
         if (IsDisallowedBareMultiDim(expr))
         {
             var va = (VariableAccessExpr)expr;
-            ctx.Diagnostics.ReportError(
+            diagnostics.ReportError(
                 "ERA1450",
                 $"Variable '{va.Variable.Name}' requires explicit subscripts when evaluated as a scalar value.",
                 va.Span,
-                ctx.FilePath,
+                filePath,
                 null,
                 [va.Variable.Name]);
         }
     }
 
+    private static void EnsureValueExpression(ExprNode expr, ref ParseContext ctx) =>
+        EnsureValueExpression(expr, ctx.FilePath, ctx.Diagnostics);
+
     private static void ValidateCaseOperandType(ExprNode expr, VariableValueKind expected, string? filePath, DiagnosticBag diagnostics)
     {
+        EnsureValueExpression(expr, filePath, diagnostics);
         if (expr.ValueKind != expected)
         {
             diagnostics.ReportError(

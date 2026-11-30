@@ -272,7 +272,7 @@ public static class BuiltinMethodCatalog
             M(BuiltinMethodKind.GDRAWGWITHMASK, VariableValueKind.Int, Ov([I, I, I, I, I])),
             M(BuiltinMethodKind.GSETBRUSH, VariableValueKind.Int, Ov([I, I])),
             M(BuiltinMethodKind.GSETFONT, VariableValueKind.Int, Ov([I, S, I, I], opt: 2)),
-            M(BuiltinMethodKind.GSETPEN, VariableValueKind.Int, Ov([I, I])),
+            M(BuiltinMethodKind.GSETPEN, VariableValueKind.Int, Ov([I, I, I], opt: 2)),
             M(BuiltinMethodKind.GSAVE, VariableValueKind.Int, Ov([I, I])),
             M(BuiltinMethodKind.GLOAD, VariableValueKind.Int, Ov([I, I])),
             M(BuiltinMethodKind.GROTATE, VariableValueKind.Int, Ov([I, I, I, I], opt: 2)),

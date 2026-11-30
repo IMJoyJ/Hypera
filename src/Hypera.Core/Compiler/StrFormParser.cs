@@ -171,16 +171,24 @@ public sealed class StrFormParser
                         }
 
                         var ts = new TokenStream(part.ExprTokens, part.Span);
+                        int errorsBefore = diagnostics.ErrorCount;
                         ExprNode valExpr = _expressionParser.ParseExpression(
                             ts, activeFunction, filePath, diagnostics, stopAtComma: true, onUserFunctionReferenced: onUserFunctionReferenced);
+                        ExpressionParser.EnsureValueExpression(valExpr, filePath, diagnostics);
+                        bool hadInnerError = diagnostics.ErrorCount > errorsBefore;
 
-                        if (expectInt && valExpr.ValueKind != VariableValueKind.Int)
+                        // Upstream StrForm strictly enforces {intExpr} and %strExpr%; suppress redundant
+                        // secondary ERA1303/ERA1304 cascades when the inner expression already failed.
+                        if (!hadInnerError)
                         {
-                            diagnostics.ReportError("ERA1303", "'{}' FORM placeholder requires an integer expression (use '%%' for strings).", valExpr.Span, filePath);
-                        }
-                        else if (!expectInt && valExpr.ValueKind != VariableValueKind.Str)
-                        {
-                            diagnostics.ReportError("ERA1304", "'%%' FORM placeholder requires a string expression (use '{}' for integers).", valExpr.Span, filePath);
+                            if (expectInt && valExpr.ValueKind != VariableValueKind.Int)
+                            {
+                                diagnostics.ReportError("ERA1303", "'{}' FORM placeholder requires an integer expression (use '%%' for strings).", valExpr.Span, filePath);
+                            }
+                            else if (!expectInt && valExpr.ValueKind != VariableValueKind.Str)
+                            {
+                                diagnostics.ReportError("ERA1304", "'%%' FORM placeholder requires a string expression (use '{}' for integers).", valExpr.Span, filePath);
+                            }
                         }
 
                         ExprNode? widthExpr = null;
@@ -190,6 +198,7 @@ public sealed class StrFormParser
                         {
                             widthExpr = _expressionParser.ParseExpression(
                                 ts, activeFunction, filePath, diagnostics, stopAtComma: true, onUserFunctionReferenced: onUserFunctionReferenced);
+                            ExpressionParser.EnsureValueExpression(widthExpr, filePath, diagnostics);
                             if (widthExpr.ValueKind != VariableValueKind.Int)
                             {
                                 diagnostics.ReportError("ERA1305", "FORM placeholder width specifier must be an integer expression.", widthExpr.Span, filePath);
