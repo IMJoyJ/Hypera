@@ -93,11 +93,13 @@ hypera --version
 hypera run <path> [--headless-frames <png_dir>] [--input <val>]
 
 # 2. ERH/ERB スクリプトを .heb バイトコード（マジック "HEBC"）へ静的コンパイル
-hypera compile <game_dir> -o game.heb
+#    既定で .git/.hg/.svn/.github/.vs/.vscode 等のドット始まりフォルダを除外。必要時は --include-dot-dirs（別名 --include-vcs）を指定
+hypera compile <game_dir> -o game.heb [--new-random|--old-random] [--include-dot-dirs]
 
 # 3. アセット・設定・フォントとビルド済み .heb を単一 .hep（マジック "HEPK"）にパック
 #    --compiled-only で元 ERB/ERH ソースを除外してコンパイル済み配布物のみを収録可能、--exclude で任意パスを除外
-hypera pack <game_dir> -o game.hep [--no-compress] [--compiled-only] [--exclude <path>]
+#    既定でドット始まりフォルダ（VCS/IDE メタデータ）を除外。明示的に含める場合は --include-dot-dirs（別名 --include-vcs）を使用
+hypera pack <game_dir> -o game.hep [--no-compress] [--compiled-only] [--include-dot-dirs] [--exclude <path>]
 
 # 4. 24 バイトの HYPRBNDL トレイラを付与し、起動時に自動マウントされる単一実行ファイルを生成
 hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe

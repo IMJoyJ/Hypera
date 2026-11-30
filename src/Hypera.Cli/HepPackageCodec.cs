@@ -17,7 +17,8 @@ public static class HepPackageCodec
         string outputHepPath,
         bool compress = true,
         BytecodeModule? prebuiltModule = null,
-        Func<string, bool>? includeFileFilter = null)
+        Func<string, bool>? includeFileFilter = null,
+        bool includeDotDirectories = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputHepPath);
@@ -32,7 +33,8 @@ public static class HepPackageCodec
             prebuiltBytecode: prebuiltBytes,
             prebuiltBytecodeVirtualPath: EmbeddedModuleVirtualPath,
             compress: compress,
-            includeFileFilter: includeFileFilter);
+            includeFileFilter: includeFileFilter,
+            includeDotDirectories: includeDotDirectories);
     }
 
     public static void WriteArchive(

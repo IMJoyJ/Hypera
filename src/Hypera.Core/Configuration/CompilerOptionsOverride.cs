@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using Hypera.Data;
 
 namespace Hypera.Configuration;
 
@@ -45,6 +46,7 @@ public sealed record CompilerOptionsOverride
 
     // Function & variable resolution switches
     public bool? IgnoreUncalledFunction { get; init; }
+    public DisplayWarningFlag? FunctionNotFoundWarning { get; init; }
     public bool? AllowFunctionOverloading { get; init; }
     public bool? WarnFunctionOverloading { get; init; }
     public bool? WarnNormalFunctionOverloading { get; init; }
@@ -55,6 +57,9 @@ public sealed record CompilerOptionsOverride
     public bool? SortWithFilename { get; init; }
     public bool? UseERD { get; init; }
     public bool? VarsizeDimConfig { get; init; }
+
+    // Virtual file system & packaging discovery switches
+    public bool? IncludeDotDirectories { get; init; }
 
     [JsonIgnore]
     public int OverrideCount => DescribeOverrides().Count;
@@ -90,6 +95,7 @@ public sealed record CompilerOptionsOverride
             SystemNoTarget = SystemNoTarget ?? baseOptions.SystemNoTarget,
             SystemIgnoreStringSet = SystemIgnoreStringSet ?? baseOptions.SystemIgnoreStringSet,
             IgnoreUncalledFunction = IgnoreUncalledFunction ?? baseOptions.IgnoreUncalledFunction,
+            FunctionNotFoundWarning = FunctionNotFoundWarning ?? baseOptions.FunctionNotFoundWarning,
             AllowFunctionOverloading = AllowFunctionOverloading ?? baseOptions.AllowFunctionOverloading,
             WarnFunctionOverloading = WarnFunctionOverloading ?? baseOptions.WarnFunctionOverloading,
             WarnNormalFunctionOverloading = WarnNormalFunctionOverloading ?? baseOptions.WarnNormalFunctionOverloading,
@@ -100,6 +106,7 @@ public sealed record CompilerOptionsOverride
             SortWithFilename = SortWithFilename ?? baseOptions.SortWithFilename,
             UseERD = UseERD ?? baseOptions.UseERD,
             VarsizeDimConfig = VarsizeDimConfig ?? baseOptions.VarsizeDimConfig,
+            IncludeDotDirectories = IncludeDotDirectories ?? baseOptions.IncludeDotDirectories,
         };
     }
 
@@ -135,6 +142,7 @@ public sealed record CompilerOptionsOverride
             SystemNoTarget = overlay.SystemNoTarget ?? SystemNoTarget,
             SystemIgnoreStringSet = overlay.SystemIgnoreStringSet ?? SystemIgnoreStringSet,
             IgnoreUncalledFunction = overlay.IgnoreUncalledFunction ?? IgnoreUncalledFunction,
+            FunctionNotFoundWarning = overlay.FunctionNotFoundWarning ?? FunctionNotFoundWarning,
             AllowFunctionOverloading = overlay.AllowFunctionOverloading ?? AllowFunctionOverloading,
             WarnFunctionOverloading = overlay.WarnFunctionOverloading ?? WarnFunctionOverloading,
             WarnNormalFunctionOverloading = overlay.WarnNormalFunctionOverloading ?? WarnNormalFunctionOverloading,
@@ -145,6 +153,7 @@ public sealed record CompilerOptionsOverride
             SortWithFilename = overlay.SortWithFilename ?? SortWithFilename,
             UseERD = overlay.UseERD ?? UseERD,
             VarsizeDimConfig = overlay.VarsizeDimConfig ?? VarsizeDimConfig,
+            IncludeDotDirectories = overlay.IncludeDotDirectories ?? IncludeDotDirectories,
         };
     }
 
@@ -187,6 +196,11 @@ public sealed record CompilerOptionsOverride
         AddBool(nameof(SystemNoTarget), SystemNoTarget);
         AddBool(nameof(SystemIgnoreStringSet), SystemIgnoreStringSet);
         AddBool(nameof(IgnoreUncalledFunction), IgnoreUncalledFunction);
+        if (FunctionNotFoundWarning.HasValue)
+        {
+            list.Add((nameof(FunctionNotFoundWarning), FunctionNotFoundWarning.Value.ToString()));
+        }
+
         AddBool(nameof(AllowFunctionOverloading), AllowFunctionOverloading);
         AddBool(nameof(WarnFunctionOverloading), WarnFunctionOverloading);
         AddBool(nameof(WarnNormalFunctionOverloading), WarnNormalFunctionOverloading);
@@ -197,6 +211,7 @@ public sealed record CompilerOptionsOverride
         AddBool(nameof(SortWithFilename), SortWithFilename);
         AddBool(nameof(UseERD), UseERD);
         AddBool(nameof(VarsizeDimConfig), VarsizeDimConfig);
+        AddBool(nameof(IncludeDotDirectories), IncludeDotDirectories);
         return list;
     }
 

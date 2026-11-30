@@ -21,7 +21,8 @@ public sealed record PackagerLaunchOptions(
     RandomModeOverride RandomMode = RandomModeOverride.FollowSettingJson,
     IReadOnlyList<string>? ExcludePaths = null,
     string LanguageCode = PackagerStrings.DefaultLanguage,
-    string? CliErrorMessage = null);
+    string? CliErrorMessage = null,
+    bool IncludeDotDirectories = false);
 
 /// <summary>
 /// Parses command-line arguments for both Windows Explorer <c>%1</c> drag-drop auto-pack
@@ -42,6 +43,7 @@ public static class PackagerCliArgs
         bool hasVersion = false;
         bool compiledOnly = true;
         bool compress = true;
+        bool includeDotDirectories = false;
         bool hasNewRandom = false;
         bool hasOldRandom = false;
         string? explicitOutput = null;
@@ -123,6 +125,13 @@ public static class PackagerCliArgs
                 continue;
             }
 
+            if (arg.Equals("--include-dot-dirs", StringComparison.OrdinalIgnoreCase) ||
+                arg.Equals("--include-vcs", StringComparison.OrdinalIgnoreCase))
+            {
+                includeDotDirectories = true;
+                continue;
+            }
+
             if (arg is "--exclude" or "-x")
             {
                 if (i + 1 >= args.Length)
@@ -185,7 +194,7 @@ public static class PackagerCliArgs
         {
             if (string.IsNullOrWhiteSpace(positionalPath))
             {
-                return Invalid("Usage: Hypera.Packager --cli-pack <game-directory> [-o <output.hep>] [--no-compress] [--no-compiled-only] [--new-random|--old-random] [--exclude <path>]");
+                return Invalid("Usage: Hypera.Packager --cli-pack <game-directory> [-o <output.hep>] [--no-compress] [--no-compiled-only] [--new-random|--old-random] [--include-dot-dirs] [--exclude <path>]");
             }
 
             string resolvedSource = TryGetFullPath(positionalPath);
@@ -202,7 +211,8 @@ public static class PackagerCliArgs
                 Compress: compress,
                 RandomMode: randomMode,
                 ExcludePaths: excludes,
-                LanguageCode: language);
+                LanguageCode: language,
+                IncludeDotDirectories: includeDotDirectories);
         }
 
         if (!string.IsNullOrWhiteSpace(positionalPath))
@@ -221,7 +231,8 @@ public static class PackagerCliArgs
                 Compress: compress,
                 RandomMode: randomMode,
                 ExcludePaths: excludes,
-                LanguageCode: language);
+                LanguageCode: language,
+                IncludeDotDirectories: includeDotDirectories);
         }
 
         return new PackagerLaunchOptions(
@@ -233,7 +244,8 @@ public static class PackagerCliArgs
             Compress: compress,
             RandomMode: randomMode,
             ExcludePaths: excludes,
-            LanguageCode: language);
+            LanguageCode: language,
+            IncludeDotDirectories: includeDotDirectories);
     }
 
     private static PackagerLaunchOptions Invalid(string message) =>

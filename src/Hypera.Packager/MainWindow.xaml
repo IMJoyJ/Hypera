@@ -188,6 +188,10 @@
                     <CheckBox x:Name="CompressCheckBox"
                               IsChecked="True"
                               Style="{StaticResource ModernCheckBoxStyle}"
+                              Margin="0,0,24,6" />
+                    <CheckBox x:Name="IncludeDotDirsCheckBox"
+                              IsChecked="False"
+                              Style="{StaticResource ModernCheckBoxStyle}"
                               Margin="0,0,0,6" />
                 </WrapPanel>
 

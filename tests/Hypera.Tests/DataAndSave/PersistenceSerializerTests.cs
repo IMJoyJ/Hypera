@@ -3,6 +3,7 @@ using System.Collections.Immutable;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Configuration;
+using Hypera.Data;
 using Hypera.Diagnostics;
 using Hypera.Persistence;
 using Xunit;
@@ -387,5 +388,47 @@ public sealed class PersistenceSerializerTests
         Assert.Equal("圧縮テスト", loaded.Header.SaveDataText);
         Assert.Equal(42L, loaded.Variables["DAY"].AsInt());
         Assert.Equal("世界", loaded.Variables["SAVESTR"].AsStrArray()[2]);
+    }
+
+    [Fact]
+    public void BytecodeSerializer_CompilerOptions_RoundTripsIncludeDotDirsAndFunctionNotFoundWarning_WireCompatible()
+    {
+        static BytecodeModule CreateModule(CompilerOptions options) => new()
+        {
+            Header = BytecodeModuleHeader.Create(0, 0, 0, 0, 0),
+            CompilerOptions = options,
+            ReplaceConfig = ReplaceConfiguration.Default,
+            Instructions = [],
+            IntConstants = [],
+            StringConstants = [],
+            Functions = [],
+            EventGroups = [],
+            StaticVariables = [],
+            SourceMap = new SourceMapBuilder().Build(),
+        };
+
+        byte[] defaultBytes = BytecodeSerializer.Serialize(CreateModule(CompilerOptions.Default));
+        uint defaultFlags = BinaryPrimitives.ReadUInt32LittleEndian(defaultBytes.AsSpan(BytecodeModuleHeader.SizeInBytes, 4));
+        // Bits 29..31 must be zero for default options to preserve 100% wire compatibility with existing .heb binaries.
+        Assert.Equal(0u, defaultFlags & 0xE000_0000u);
+
+        foreach (bool includeDotDirs in new[] { false, true })
+        {
+            foreach (DisplayWarningFlag warningFlag in Enum.GetValues<DisplayWarningFlag>())
+            {
+                CompilerOptions opts = CompilerOptions.Default with
+                {
+                    IncludeDotDirectories = includeDotDirs,
+                    FunctionNotFoundWarning = warningFlag,
+                };
+                byte[] bytes = BytecodeSerializer.Serialize(CreateModule(opts));
+                Assert.Equal(defaultBytes.Length, bytes.Length);
+
+                BytecodeModule roundTripped = BytecodeSerializer.Deserialize(bytes);
+                Assert.Equal(includeDotDirs, roundTripped.CompilerOptions.IncludeDotDirectories);
+                Assert.Equal(warningFlag, roundTripped.CompilerOptions.FunctionNotFoundWarning);
+                Assert.Equal(opts, roundTripped.CompilerOptions);
+            }
+        }
     }
 }

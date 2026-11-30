@@ -38,6 +38,7 @@ public partial class MainWindow : Window
     {
         CompiledOnlyCheckBox.IsChecked = _launchOptions.CompiledOnly;
         CompressCheckBox.IsChecked = _launchOptions.Compress;
+        IncludeDotDirsCheckBox.IsChecked = _launchOptions.IncludeDotDirectories;
 
         RandomModeComboBox.SelectedIndex = _launchOptions.RandomMode switch
         {
@@ -126,6 +127,8 @@ public partial class MainWindow : Window
         CompiledOnlyCheckBox.ToolTip = PackagerStrings.Get(lang, "CompiledOnlyTooltip");
         CompressCheckBox.Content = PackagerStrings.Get(lang, "CompressLabel");
         CompressCheckBox.ToolTip = PackagerStrings.Get(lang, "CompressTooltip");
+        IncludeDotDirsCheckBox.Content = PackagerStrings.Get(lang, "IncludeDotDirsLabel");
+        IncludeDotDirsCheckBox.ToolTip = PackagerStrings.Get(lang, "IncludeDotDirsTooltip");
         RandomModeLabelText.Text = PackagerStrings.Get(lang, "RandomModeLabel");
         RandomModeComboBox.ToolTip = PackagerStrings.Get(lang, "RandomModeTooltip");
         RandomFollowItem.Content = PackagerStrings.Get(lang, "RandomModeFollow");
@@ -407,7 +410,8 @@ public partial class MainWindow : Window
             CompiledOnly: CompiledOnlyCheckBox.IsChecked == true,
             Compress: CompressCheckBox.IsChecked == true,
             RandomMode: randomMode,
-            ExcludePaths: PackagerPathHelper.ParseExcludePaths(ExcludesTextBox.Text));
+            ExcludePaths: PackagerPathHelper.ParseExcludePaths(ExcludesTextBox.Text),
+            IncludeDotDirectories: IncludeDotDirsCheckBox.IsChecked == true);
 
         SetPackingState(true);
         _lastResult = null;
@@ -452,6 +456,7 @@ public partial class MainWindow : Window
         SaveAsButton.IsEnabled = !packing;
         CompiledOnlyCheckBox.IsEnabled = !packing;
         CompressCheckBox.IsEnabled = !packing;
+        IncludeDotDirsCheckBox.IsEnabled = !packing;
         RandomModeComboBox.IsEnabled = !packing;
         ExcludesTextBox.IsEnabled = !packing;
 

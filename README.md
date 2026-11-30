@@ -93,11 +93,13 @@ hypera --version
 hypera run <path> [--headless-frames <png_dir>] [--input <val>]
 
 # 2. 将 ERH/ERB 静态编译为 .heb 字节码（魔数 "HEBC"）
-hypera compile <game_dir> -o game.heb
+#    默认排除 .git/.hg/.svn/.github/.vs/.vscode 等点号开头目录，必要时可加 --include-dot-dirs（别名 --include-vcs）
+hypera compile <game_dir> -o game.heb [--new-random|--old-random] [--include-dot-dirs]
 
 # 3. 将资产、配置、字体与预编译 .heb 字节码打包为单文件 .hep（魔数 "HEPK"）
 #    --compiled-only 可剥离原始 ERB/ERH 源码仅保留预编译字节码与资源；--exclude 可排除指定目录/文件
-hypera pack <game_dir> -o game.hep [--no-compress] [--compiled-only] [--exclude <path>]
+#    默认自动排除所有点号开头目录（VCS/IDE 元数据），传 --include-dot-dirs（别名 --include-vcs）可显式包含
+hypera pack <game_dir> -o game.hep [--no-compress] [--compiled-only] [--include-dot-dirs] [--exclude <path>]
 
 # 4. 追加 24 字节 HYPRBNDL 尾部生成独立可执行单文件包（启动时自动识别并挂载）
 hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe

@@ -57,7 +57,8 @@ public static class Program
             CompiledOnly: launch.CompiledOnly,
             Compress: launch.Compress,
             RandomMode: launch.RandomMode,
-            ExcludePaths: launch.ExcludePaths);
+            ExcludePaths: launch.ExcludePaths,
+            IncludeDotDirectories: launch.IncludeDotDirectories);
 
         PackResult result = PackagerService.ExecutePack(request);
         if (result.Success)
@@ -107,6 +108,7 @@ public static class Program
         stdout.WriteLine("  --no-compress             Disable Deflate compression");
         stdout.WriteLine("  --new-random              Force UseNewRandom = true");
         stdout.WriteLine("  --old-random              Force UseNewRandom = false (Old SFMT)");
+        stdout.WriteLine("  --include-dot-dirs        Include dot-prefixed directories (.git/.hg/.svn/.vscode, etc.; alias: --include-vcs)");
         stdout.WriteLine("  -x, --exclude <paths>     Semicolon-separated extra exclude paths");
         stdout.WriteLine("  --lang <ja|zh-CN|en>      UI / diagnostic language (default: ja)");
     }

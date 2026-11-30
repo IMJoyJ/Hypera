@@ -185,4 +185,48 @@ public sealed class PackagerServiceTests : IDisposable
         Assert.False(File.Exists(badHep));
         Assert.Contains("MISSING_TARGET", errBad.ToString(), StringComparison.OrdinalIgnoreCase);
     }
+
+    [Fact]
+    public void ExecutePack_DotDirectories_ExcludedByDefaultAndIncludedWhenOptedIn()
+    {
+        string gameDir = Path.Combine(_tempRoot, "DotDirPackagerGame");
+        Directory.CreateDirectory(Path.Combine(gameDir, "ERB"));
+        Directory.CreateDirectory(Path.Combine(gameDir, ".git"));
+        Directory.CreateDirectory(Path.Combine(gameDir, ".vscode"));
+        File.WriteAllText(Path.Combine(gameDir, "ERB", "Title.erb"), "@SYSTEM_TITLE\nQUIT\n");
+        File.WriteAllText(Path.Combine(gameDir, ".git", "HEAD"), "ref: refs/heads/main\n");
+        File.WriteAllText(Path.Combine(gameDir, ".vscode", "settings.json"), "{}");
+
+        string defaultHep = Path.Combine(_tempRoot, "default_nodot.hep");
+        PackResult defaultResult = PackagerService.ExecutePack(new PackRequest(
+            SourceDirectory: gameDir,
+            OutputHepPath: defaultHep,
+            CompiledOnly: false,
+            Compress: true));
+        Assert.True(defaultResult.Success, defaultResult.ErrorMessage);
+        using (var archive = new HepArchiveVfs(defaultHep))
+        {
+            Assert.True(archive.FileExists("erb/title.erb"));
+            Assert.False(archive.FileExists(".git/HEAD"));
+            Assert.False(archive.FileExists(".vscode/settings.json"));
+            BytecodeModule mod = BytecodeSerializer.Deserialize(archive.ReadAllBytes("game.heb"));
+            Assert.False(mod.CompilerOptions.IncludeDotDirectories);
+        }
+
+        string optInHep = Path.Combine(_tempRoot, "optin_dot.hep");
+        PackResult optInResult = PackagerService.ExecutePack(new PackRequest(
+            SourceDirectory: gameDir,
+            OutputHepPath: optInHep,
+            CompiledOnly: true,
+            Compress: true,
+            IncludeDotDirectories: true));
+        Assert.True(optInResult.Success, optInResult.ErrorMessage);
+        using (var archive = new HepArchiveVfs(optInHep))
+        {
+            Assert.True(archive.FileExists(".git/HEAD"));
+            Assert.True(archive.FileExists(".vscode/settings.json"));
+            BytecodeModule mod = BytecodeSerializer.Deserialize(archive.ReadAllBytes("game.heb"));
+            Assert.True(mod.CompilerOptions.IncludeDotDirectories);
+        }
+    }
 }

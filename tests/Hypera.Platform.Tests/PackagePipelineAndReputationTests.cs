@@ -1,9 +1,14 @@
 using System.Security.Cryptography;
 using System.Text;
+using Hypera.Bytecode;
+using Hypera.Configuration;
+using Hypera.Data;
 using Hypera.Diagnostics;
 using Hypera.Localization;
+using Hypera.Persistence;
 using Hypera.Platform.Domain;
 using Hypera.Platform.Services;
+using Hypera.VirtualFs;
 using Xunit;
 
 namespace Hypera.Platform.Tests;
@@ -285,5 +290,68 @@ public sealed class PackagePipelineAndReputationTests
         Assert.Equal(BinaryReputationStatus.Trusted, trustedHelper.EffectiveStatus);
 
         Assert.Single(await ws.Reputation.ListReputationsAsync(BinaryReputationStatus.HighRisk));
+    }
+
+    [Fact]
+    public async Task PackagePipeline_ExcludesDotDirectoriesByDefault_AndHonorsCompilerOptionsOverrides()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync(PlatformHostMode.SingleUserLocalAdmin);
+
+        AppUser localAdmin = await ws.Auth.GetOrEnsureLocalAdminAsync();
+        GameApp app = await ws.Catalog.CreateAppAsync(localAdmin.Id, "DotDirPipelineApp");
+        GameVersion v1 = await ws.Catalog.InsertVersionAsync(localAdmin.Id, app.Id, "v1.0");
+
+        Dictionary<string, string> zipFiles = new()
+        {
+            ["CSV/GameBase.csv"] = "タイトル,DotDirPipeline\nバージョン,100\n",
+            ["ERB/Main.erb"] = "@SYSTEM_TITLE\nPRINTL OK\nQUIT\n",
+            [".git/HEAD"] = "ref: refs/heads/main\n",
+            [".vscode/settings.json"] = "{}",
+        };
+
+        // 1. Default upload excludes dot-directories and preserves default CompilerOptions.
+        using MemoryStream defaultZip = PlatformTestWorkspace.CreateZipStream(zipFiles);
+        GameLanguageSubmission subDefault = await ws.Pipeline.SubmitZipPackageAsync(
+            new PackageUploadRequest(v1.Id, "ja", localAdmin.Id, AllowSourceDownload: false, defaultZip));
+        subDefault = await ws.Pipeline.WaitForCompilationAsync(subDefault.Id);
+        Assert.Equal(SubmissionStatus.Published, subDefault.Status);
+
+        string defaultHepPath = Path.Combine(ws.DataRoot, subDefault.HepStoragePath!.Replace('/', Path.DirectorySeparatorChar));
+        using (var hep = new HepArchiveVfs(defaultHepPath))
+        {
+            Assert.True(hep.FileExists("game.heb"));
+            Assert.False(hep.FileExists(".git/HEAD"));
+            Assert.False(hep.FileExists(".vscode/settings.json"));
+            BytecodeModule mod = BytecodeSerializer.Deserialize(hep.ReadAllBytes("game.heb"));
+            Assert.False(mod.CompilerOptions.IncludeDotDirectories);
+            Assert.Equal(DisplayWarningFlag.IGNORE, mod.CompilerOptions.FunctionNotFoundWarning);
+        }
+
+        // 2. Explicit CompilerOptionsOverride opts in to dot-directories and sets FunctionNotFoundWarning.
+        using MemoryStream optInZip = PlatformTestWorkspace.CreateZipStream(zipFiles);
+        GameLanguageSubmission subOptIn = await ws.Pipeline.SubmitZipPackageAsync(
+            new PackageUploadRequest(
+                v1.Id,
+                "en",
+                localAdmin.Id,
+                AllowSourceDownload: false,
+                optInZip,
+                CompilerOptions: new CompilerOptionsOverride
+                {
+                    IncludeDotDirectories = true,
+                    FunctionNotFoundWarning = DisplayWarningFlag.DISPLAY,
+                }));
+        subOptIn = await ws.Pipeline.WaitForCompilationAsync(subOptIn.Id);
+        Assert.Equal(SubmissionStatus.Published, subOptIn.Status);
+
+        string optInHepPath = Path.Combine(ws.DataRoot, subOptIn.HepStoragePath!.Replace('/', Path.DirectorySeparatorChar));
+        using (var hep = new HepArchiveVfs(optInHepPath))
+        {
+            Assert.True(hep.FileExists(".git/HEAD"));
+            Assert.True(hep.FileExists(".vscode/settings.json"));
+            BytecodeModule mod = BytecodeSerializer.Deserialize(hep.ReadAllBytes("game.heb"));
+            Assert.True(mod.CompilerOptions.IncludeDotDirectories);
+            Assert.Equal(DisplayWarningFlag.DISPLAY, mod.CompilerOptions.FunctionNotFoundWarning);
+        }
     }
 }

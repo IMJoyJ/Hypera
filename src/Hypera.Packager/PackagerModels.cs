@@ -26,7 +26,8 @@ public sealed record PackRequest(
     bool CompiledOnly = true,
     bool Compress = true,
     RandomModeOverride RandomMode = RandomModeOverride.FollowSettingJson,
-    IReadOnlyList<string>? ExcludePaths = null);
+    IReadOnlyList<string>? ExcludePaths = null,
+    bool IncludeDotDirectories = false);
 
 /// <summary>
 /// Progress notification emitted by <see cref="PackagerService"/> during compile and pack phases.

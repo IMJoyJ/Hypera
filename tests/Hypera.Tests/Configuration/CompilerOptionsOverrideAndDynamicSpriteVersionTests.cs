@@ -1,4 +1,5 @@
 using Hypera.Configuration;
+using Hypera.Data;
 using Hypera.Localization;
 using Hypera.Rendering;
 using SkiaSharp;
@@ -62,6 +63,29 @@ public sealed class CompilerOptionsOverrideAndDynamicSpriteVersionTests
         Assert.Contains(described, d => d.Key == nameof(CompilerOptionsOverride.UseNewRandom) && d.Value == "SFMT");
         Assert.Contains(described, d => d.Key == nameof(CompilerOptionsOverride.CompatiCallEvent) && d.Value == "ON");
         Assert.Contains(described, d => d.Key == nameof(CompilerOptionsOverride.VarsizeDimConfig) && d.Value == "ON");
+
+        // FunctionNotFoundWarning & IncludeDotDirectories tri-state override, merge, describe, and JSON round-trip
+        var extOverride = new CompilerOptionsOverride
+        {
+            FunctionNotFoundWarning = DisplayWarningFlag.DISPLAY,
+            IncludeDotDirectories = true,
+        };
+        CompilerOptions extApplied = extOverride.ApplyTo(baseOpts);
+        Assert.Equal(DisplayWarningFlag.DISPLAY, extApplied.FunctionNotFoundWarning);
+        Assert.True(extApplied.IncludeDotDirectories);
+
+        CompilerOptionsOverride? extRoundTrip = CompilerOptionsOverride.FromJson(extOverride.ToJson());
+        Assert.Equal(extOverride, extRoundTrip);
+
+        CompilerOptionsOverride extMerged = extOverride.MergeWith(new CompilerOptionsOverride
+        {
+            FunctionNotFoundWarning = DisplayWarningFlag.ONCE,
+        });
+        Assert.Equal(DisplayWarningFlag.ONCE, extMerged.FunctionNotFoundWarning);
+        Assert.Equal(true, extMerged.IncludeDotDirectories);
+        IReadOnlyList<(string Key, string Value)> extDescribed = extMerged.DescribeOverrides();
+        Assert.Contains(extDescribed, d => d.Key == nameof(CompilerOptionsOverride.FunctionNotFoundWarning) && d.Value == "ONCE");
+        Assert.Contains(extDescribed, d => d.Key == nameof(CompilerOptionsOverride.IncludeDotDirectories) && d.Value == "ON");
     }
 
     [Fact]
@@ -136,6 +160,12 @@ public sealed class CompilerOptionsOverrideAndDynamicSpriteVersionTests
             "appDetail.recompile",
             "compiler.title",
             "compiler.opt.UseNewRandom",
+            "compiler.opt.FunctionNotFoundWarning",
+            "compiler.opt.FunctionNotFoundWarning.ignore",
+            "compiler.opt.FunctionNotFoundWarning.later",
+            "compiler.opt.FunctionNotFoundWarning.once",
+            "compiler.opt.FunctionNotFoundWarning.display",
+            "compiler.opt.IncludeDotDirectories",
             "compiler.opt.CompatiCallEvent",
             "compiler.opt.SifBlankLineBehavior",
             "settings.sectionCompiler",

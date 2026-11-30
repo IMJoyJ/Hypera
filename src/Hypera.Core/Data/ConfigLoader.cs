@@ -33,9 +33,12 @@ public sealed class ConfigLoader
     {
         ArgumentNullException.ThrowIfNull(vfs);
 
-        string? defaultConfig = TryReadText(vfs, "csv/_default.config");
+        // Upstream Emuera ConfigData.LoadConfig checks csv/_default.config (falling back to csv/default.config)
+        // and csv/_fixed.config (falling back to csv/fixed.config), always cascading:
+        // default -> emuera.config -> fixed.
+        string? defaultConfig = TryReadText(vfs, "csv/_default.config") ?? TryReadText(vfs, "csv/default.config");
         string? userConfig = TryReadText(vfs, "emuera.config");
-        string? fixedConfig = TryReadText(vfs, "csv/_fixed.config");
+        string? fixedConfig = TryReadText(vfs, "csv/_fixed.config") ?? TryReadText(vfs, "csv/fixed.config");
         string? settingJson = TryReadText(vfs, "setting.json");
 
         return LoadFromText(defaultConfig, userConfig, fixedConfig, settingJson);
@@ -270,6 +273,7 @@ public sealed class ConfigLoader
             SystemNoTarget = GetBool(values, ConfigCode.SystemNoTarget, false),
             SystemIgnoreStringSet = GetBool(values, ConfigCode.SystemIgnoreStringSet, false),
             IgnoreUncalledFunction = GetBool(values, ConfigCode.IgnoreUncalledFunction, true),
+            FunctionNotFoundWarning = GetEnum(values, ConfigCode.FunctionNotFoundWarning, DisplayWarningFlag.IGNORE),
             AllowFunctionOverloading = GetBool(values, ConfigCode.AllowFunctionOverloading, true),
             WarnFunctionOverloading = GetBool(values, ConfigCode.WarnFunctionOverloading, true),
             WarnNormalFunctionOverloading = GetBool(values, ConfigCode.WarnNormalFunctionOverloading, false),
@@ -359,13 +363,17 @@ public sealed class ConfigLoader
     private static string GetString(Dictionary<ConfigCode, object> values, ConfigCode code, string fallback) =>
         values.TryGetValue(code, out object? v) && v is string s ? s : fallback;
 
+    private static TEnum GetEnum<TEnum>(Dictionary<ConfigCode, object> values, ConfigCode code, TEnum fallback)
+        where TEnum : struct, Enum =>
+        values.TryGetValue(code, out object? v) && v is TEnum e ? e : fallback;
+
     private static bool TryParseValue(ConfigCode code, string raw, out object? parsed)
     {
         switch (code)
         {
             // Enums
             case ConfigCode.TextDrawingMode:
-                if (Enum.TryParse(raw, ignoreCase: true, out TextDrawingMode tdm))
+                if (Enum.TryParse(raw, ignoreCase: true, out TextDrawingMode tdm) && Enum.IsDefined(tdm))
                 {
                     parsed = tdm;
                     return true;
@@ -374,7 +382,7 @@ public sealed class ConfigLoader
                 return false;
 
             case ConfigCode.ReduceArgumentOnLoad:
-                if (Enum.TryParse(raw, ignoreCase: true, out ReduceArgumentOnLoadFlag raol))
+                if (Enum.TryParse(raw, ignoreCase: true, out ReduceArgumentOnLoadFlag raol) && Enum.IsDefined(raol))
                 {
                     parsed = raol;
                     return true;
@@ -384,7 +392,7 @@ public sealed class ConfigLoader
 
             case ConfigCode.FunctionNotFoundWarning:
             case ConfigCode.FunctionNotCalledWarning:
-                if (Enum.TryParse(raw, ignoreCase: true, out DisplayWarningFlag dwf))
+                if (Enum.TryParse(raw, ignoreCase: true, out DisplayWarningFlag dwf) && Enum.IsDefined(dwf))
                 {
                     parsed = dwf;
                     return true;

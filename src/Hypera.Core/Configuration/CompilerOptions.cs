@@ -1,3 +1,5 @@
+using Hypera.Data;
+
 namespace Hypera.Configuration;
 
 /// <summary>
@@ -50,6 +52,7 @@ public sealed record CompilerOptions
 
     // Function & variable resolution switches
     public bool IgnoreUncalledFunction { get; init; } = true;
+    public DisplayWarningFlag FunctionNotFoundWarning { get; init; } = DisplayWarningFlag.IGNORE;
     public bool AllowFunctionOverloading { get; init; } = true;
     public bool WarnFunctionOverloading { get; init; } = true;
     public bool WarnNormalFunctionOverloading { get; init; }
@@ -60,6 +63,15 @@ public sealed record CompilerOptions
     public bool SortWithFilename { get; init; }
     public bool UseERD { get; init; } = true;
     public bool VarsizeDimConfig { get; init; }
+
+    // Virtual file system & packaging discovery switches
+    /// <summary>
+    /// When false (default), directories whose name starts with <c>'.'</c> (such as <c>.git</c>, <c>.hg</c>,
+    /// <c>.svn</c>, <c>.github</c>, <c>.vs</c>, <c>.vscode</c>) are excluded during directory scanning,
+    /// compilation, and <c>.hep</c> packaging. Set to true only if a project intentionally stores game
+    /// assets or scripts inside a dot-prefixed directory.
+    /// </summary>
+    public bool IncludeDotDirectories { get; init; }
 
     // setting.json gated features
     public bool UseScopedVariableInstruction { get; init; }

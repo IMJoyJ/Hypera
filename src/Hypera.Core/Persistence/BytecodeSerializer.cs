@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Configuration;
+using Hypera.Data;
 using Hypera.Diagnostics;
 
 namespace Hypera.Persistence;
@@ -386,6 +387,10 @@ public static class BytecodeSerializer
         if (o.UseScopedVariableInstruction) flags |= 1u << 26;
         if (o.UseNewRandom) flags |= 1u << 27;
         if (o.UseButtonFocusBackgroundColor) flags |= 1u << 28;
+        if (o.IncludeDotDirectories) flags |= 1u << 29;
+        // Bits 30..31 encode DisplayWarningFlag (IGNORE=0, LATER=1, ONCE=2, DISPLAY=3),
+        // keeping 100% wire backward compatibility with older .heb files where bits 29..31 are 0.
+        flags |= ((uint)o.FunctionNotFoundWarning & 0x3u) << 30;
 
         w.Write(flags);
         w.Write((byte)o.SifBlankLineBehavior);
@@ -429,6 +434,8 @@ public static class BytecodeSerializer
             UseScopedVariableInstruction = (flags & (1u << 26)) != 0,
             UseNewRandom = (flags & (1u << 27)) != 0,
             UseButtonFocusBackgroundColor = (flags & (1u << 28)) != 0,
+            IncludeDotDirectories = (flags & (1u << 29)) != 0,
+            FunctionNotFoundWarning = (DisplayWarningFlag)((flags >> 30) & 0x3u),
             SifBlankLineBehavior = sifBehavior,
             ReplaceContinuationBR = continuationBr,
         };

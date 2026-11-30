@@ -16,6 +16,7 @@ public sealed class PackagerCliArgsTests
         Assert.Equal("ja", opts.LanguageCode);
         Assert.True(opts.CompiledOnly);
         Assert.True(opts.Compress);
+        Assert.False(opts.IncludeDotDirectories);
     }
 
     [Fact]
@@ -62,5 +63,16 @@ public sealed class PackagerCliArgsTests
         PackagerLaunchOptions opts = PackagerCliArgs.Parse(["--cli-pack", "game", "--new-random", "--old-random"]);
         Assert.Equal(PackagerLaunchMode.InvalidCli, opts.Mode);
         Assert.NotNull(opts.CliErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("--include-dot-dirs")]
+    [InlineData("--include-vcs")]
+    public void Parse_IncludeDotDirsAndAlias_SetsIncludeDotDirectoriesTrue(string flag)
+    {
+        string gameDir = Path.Combine(Path.GetTempPath(), "DotDirGame");
+        PackagerLaunchOptions opts = PackagerCliArgs.Parse(["--cli-pack", gameDir, flag]);
+        Assert.Equal(PackagerLaunchMode.CliPack, opts.Mode);
+        Assert.True(opts.IncludeDotDirectories);
     }
 }

@@ -264,5 +264,103 @@ public sealed class ConfigAndCsvLoaderTests
         Assert.Equal(64, walk.Frames[1].X);
     }
 
+    [Fact]
+    public void ConfigLoader_EmptyVfs_MatchesUpstreamEmueraDefaults()
+    {
+        using var hepStream = new MemoryStream();
+        HepPackageWriter.PackEntries([], hepStream);
+        hepStream.Position = 0;
+        using var emptyVfs = new HepArchiveVfs(hepStream, "empty.hep");
+
+        ConfigLoadResult loaded = ConfigLoader.Default.Load(emptyVfs);
+        CompilerOptions fromLoader = loaded.CompilerOptions;
+        CompilerOptions fromDefault = CompilerOptions.Default;
+
+        // Verified directly against upstream Emuera 1824 & Emuera.NET (EM+EE) ConfigData.cs defaults:
+        Assert.False(fromLoader.SearchSubdirectory);
+        Assert.False(fromLoader.SortWithFilename);
+        Assert.True(fromLoader.AllowFunctionOverloading);
+        Assert.True(fromLoader.SystemAllowFullSpace);
+        Assert.True(fromLoader.UseERD);
+        Assert.False(fromLoader.WarnNormalFunctionOverloading);
+        Assert.Equal(DisplayWarningFlag.IGNORE, fromLoader.FunctionNotFoundWarning);
+        Assert.False(fromLoader.IncludeDotDirectories);
+
+        Assert.Equal(fromLoader.SearchSubdirectory, fromDefault.SearchSubdirectory);
+        Assert.Equal(fromLoader.SortWithFilename, fromDefault.SortWithFilename);
+        Assert.Equal(fromLoader.AllowFunctionOverloading, fromDefault.AllowFunctionOverloading);
+        Assert.Equal(fromLoader.SystemAllowFullSpace, fromDefault.SystemAllowFullSpace);
+        Assert.Equal(fromLoader.UseERD, fromDefault.UseERD);
+        Assert.Equal(fromLoader.WarnNormalFunctionOverloading, fromDefault.WarnNormalFunctionOverloading);
+        Assert.Equal(fromLoader.FunctionNotFoundWarning, fromDefault.FunctionNotFoundWarning);
+        Assert.Equal(fromLoader.IncludeDotDirectories, fromDefault.IncludeDotDirectories);
+    }
+
+    [Fact]
+    public void ConfigLoader_FallbackFilenames_ReadsDefaultAndFixedConfigWithoutUnderscore()
+    {
+        // Upstream ConfigData.LoadConfig falls back to csv/default.config and csv/fixed.config
+        // when csv/_default.config or csv/_fixed.config is absent.
+        using (var fallbackStream = new MemoryStream())
+        {
+            HepPackageWriter.PackEntries(
+                [
+                    ("csv/default.config", Utf8("サブディレクトリを検索する:YES\nウィンドウ幅:1000\n")),
+                    ("emuera.config", Utf8("ウィンドウ幅:1100\nウィンドウ高さ:700\n")),
+                    ("csv/fixed.config", Utf8("ウィンドウ高さ:720\n")),
+                ],
+                fallbackStream);
+            fallbackStream.Position = 0;
+            using var vfs = new HepArchiveVfs(fallbackStream, "fallback.hep");
+
+            ConfigLoadResult res = ConfigLoader.Default.Load(vfs);
+            Assert.True(res.CompilerOptions.SearchSubdirectory);
+            Assert.Equal(1100, res.RuntimeOptions.WindowX);
+            Assert.Equal(720, res.RuntimeOptions.WindowY);
+            Assert.Contains(ConfigCode.WindowY, res.FixedKeys);
+        }
+
+        // When underscore-prefixed files exist, they take precedence over non-underscore fallback files.
+        using (var underscoreStream = new MemoryStream())
+        {
+            HepPackageWriter.PackEntries(
+                [
+                    ("csv/_default.config", Utf8("ウィンドウ幅:900\n")),
+                    ("csv/default.config", Utf8("ウィンドウ幅:500\n")),
+                    ("csv/_fixed.config", Utf8("ウィンドウ高さ:600\n")),
+                    ("csv/fixed.config", Utf8("ウィンドウ高さ:400\n")),
+                ],
+                underscoreStream);
+            underscoreStream.Position = 0;
+            using var vfs = new HepArchiveVfs(underscoreStream, "underscore.hep");
+
+            ConfigLoadResult res = ConfigLoader.Default.Load(vfs);
+            Assert.Equal(900, res.RuntimeOptions.WindowX);
+            Assert.Equal(600, res.RuntimeOptions.WindowY);
+        }
+    }
+
+    [Theory]
+    [InlineData("関数が見つからない警告の扱い:IGNORE", DisplayWarningFlag.IGNORE)]
+    [InlineData("関数が見つからない警告の扱い:LATER", DisplayWarningFlag.LATER)]
+    [InlineData("函数未找到时的警告处理:once", DisplayWarningFlag.ONCE)]
+    [InlineData("Function is not found warning:DISPLAY", DisplayWarningFlag.DISPLAY)]
+    public void ConfigLoader_FunctionNotFoundWarning_FlowsIntoCompilerOptions(string line, DisplayWarningFlag expected)
+    {
+        ConfigLoadResult res = ConfigLoader.Default.LoadFromText(null, line, null);
+        Assert.Equal(expected, res.CompilerOptions.FunctionNotFoundWarning);
+    }
+
+    [Fact]
+    public void ConfigLoader_FunctionNotFoundWarning_RejectsInvalidAndOutOfRangeValues()
+    {
+        ConfigLoadResult res = ConfigLoader.Default.LoadFromText(
+            "関数が見つからない警告の扱い:DISPLAY",
+            "関数が見つからない警告の扱い:99\n関数が見つからない警告の扱い:NOT_A_FLAG\n",
+            null);
+
+        Assert.Equal(DisplayWarningFlag.DISPLAY, res.CompilerOptions.FunctionNotFoundWarning);
+    }
+
     private static byte[] Utf8(string s) => Encoding.UTF8.GetBytes(s);
 }

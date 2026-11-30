@@ -94,7 +94,7 @@ public static class PackagerService
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new PackProgress("StageLoadingConfig"));
 
-            using var vfs = new PhysicalDirectoryVfs(sourceDir);
+            using var vfs = new PhysicalDirectoryVfs(sourceDir, includeDotDirectories: request.IncludeDotDirectories);
             ConfigLoadResult config = ConfigLoader.Default.Load(vfs);
             CompilerOptions compilerOptions = request.RandomMode switch
             {
@@ -102,6 +102,10 @@ public static class PackagerService
                 RandomModeOverride.NewRandom => config.CompilerOptions with { UseNewRandom = true },
                 _ => config.CompilerOptions,
             };
+            if (request.IncludeDotDirectories)
+            {
+                compilerOptions = compilerOptions with { IncludeDotDirectories = true };
+            }
 
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new PackProgress("StageLoadingCsv"));
@@ -121,7 +125,12 @@ public static class PackagerService
                 ? BytecodeSerializer.Serialize(compileResult.Module)
                 : null;
 
-            Func<string, bool>? filter = BuildIncludeFilter(sourceDir, outputHepPath, request.CompiledOnly, request.ExcludePaths);
+            Func<string, bool>? filter = BuildIncludeFilter(
+                sourceDir,
+                outputHepPath,
+                request.CompiledOnly,
+                request.ExcludePaths,
+                request.IncludeDotDirectories);
 
             ArchivePackageHeader header = HepPackageWriter.PackDirectory(
                 sourceDirectory: sourceDir,
@@ -129,7 +138,8 @@ public static class PackagerService
                 prebuiltBytecode: prebuiltBytes,
                 prebuiltBytecodeVirtualPath: HepPackageWriter.DefaultPrebuiltBytecodePath,
                 compress: request.Compress,
-                includeFileFilter: filter);
+                includeFileFilter: filter,
+                includeDotDirectories: request.IncludeDotDirectories);
 
             long sizeBytes = new FileInfo(outputHepPath).Length;
             int warnings = compileResult.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
@@ -193,7 +203,8 @@ public static class PackagerService
         string sourceDir,
         string outputHepPath,
         bool compiledOnly,
-        IReadOnlyList<string>? excludes)
+        IReadOnlyList<string>? excludes,
+        bool includeDotDirectories)
     {
         List<string> effectiveExcludes = excludes is { Count: > 0 }
             ? [.. excludes]
@@ -210,7 +221,7 @@ public static class PackagerService
 
         if (compiledOnly)
         {
-            return HepPackageWriter.CreateCompiledDistributionFilter(effectiveExcludes);
+            return HepPackageWriter.CreateCompiledDistributionFilter(effectiveExcludes, includeDotDirectories);
         }
 
         if (effectiveExcludes.Count == 0)

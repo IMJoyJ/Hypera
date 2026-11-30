@@ -18,12 +18,13 @@ public static class HepPackageWriter
         ReadOnlyMemory<byte>? prebuiltBytecode = null,
         string prebuiltBytecodeVirtualPath = DefaultPrebuiltBytecodePath,
         bool compress = true,
-        Func<string, bool>? includeFileFilter = null)
+        Func<string, bool>? includeFileFilter = null,
+        bool includeDotDirectories = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputHepPath);
 
-        using var vfs = new PhysicalDirectoryVfs(sourceDirectory);
+        using var vfs = new PhysicalDirectoryVfs(sourceDirectory, includeDotDirectories: includeDotDirectories);
         string? outDir = Path.GetDirectoryName(Path.GetFullPath(outputHepPath));
         if (!string.IsNullOrEmpty(outDir))
         {
@@ -31,7 +32,7 @@ public static class HepPackageWriter
         }
 
         using var fs = new FileStream(outputHepPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-        return PackVfs(vfs, fs, prebuiltBytecode, prebuiltBytecodeVirtualPath, compress, includeFileFilter);
+        return PackVfs(vfs, fs, prebuiltBytecode, prebuiltBytecodeVirtualPath, compress, includeFileFilter, includeDotDirectories);
     }
 
     public static ArchivePackageHeader PackVfs(
@@ -40,7 +41,8 @@ public static class HepPackageWriter
         ReadOnlyMemory<byte>? prebuiltBytecode = null,
         string prebuiltBytecodeVirtualPath = DefaultPrebuiltBytecodePath,
         bool compress = true,
-        Func<string, bool>? includeFileFilter = null)
+        Func<string, bool>? includeFileFilter = null,
+        bool includeDotDirectories = false)
     {
         ArgumentNullException.ThrowIfNull(sourceVfs);
         ArgumentNullException.ThrowIfNull(outputStream);
@@ -79,6 +81,11 @@ public static class HepPackageWriter
                 continue;
             }
 
+            if (!includeDotDirectories && HasDotDirectorySegment(normalized))
+            {
+                continue;
+            }
+
             if (includeFileFilter is not null && !includeFileFilter(normalized))
             {
                 continue;
@@ -107,6 +114,11 @@ public static class HepPackageWriter
                     continue;
                 }
 
+                if (!includeDotDirectories && IsDotDirectoryPath(normDir))
+                {
+                    continue;
+                }
+
                 if (includeFileFilter is not null && !includeFileFilter(normDir + "/__dir__"))
                 {
                     continue;
@@ -125,6 +137,65 @@ public static class HepPackageWriter
             outputStream,
             compress: compress,
             includesPrebuiltBytecode: prebuiltBytecode.HasValue);
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when any directory segment (excluding the final file name segment)
+    /// of <paramref name="path"/> begins with <c>'.'</c> (for example <c>.git/HEAD</c> or <c>sub/.vscode/settings.json</c>).
+    /// Root-level dot-files such as <c>.gitignore</c> return <see langword="false"/>.
+    /// </summary>
+    public static bool HasDotDirectorySegment(ReadOnlySpan<char> path)
+    {
+        int segmentStart = 0;
+        for (int i = 0; i < path.Length; i++)
+        {
+            char c = path[i];
+            if (c is '/' or '\\')
+            {
+                if (IsDotSegment(path.Slice(segmentStart, i - segmentStart)))
+                {
+                    return true;
+                }
+
+                segmentStart = i + 1;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Returns <see langword="true"/> when any segment (including the leaf segment) of a directory path
+    /// begins with <c>'.'</c> (for example <c>.git</c>, <c>.vscode</c>, or <c>sub/.hg</c>).
+    /// </summary>
+    public static bool IsDotDirectoryPath(ReadOnlySpan<char> directoryPath)
+    {
+        int segmentStart = 0;
+        for (int i = 0; i < directoryPath.Length; i++)
+        {
+            char c = directoryPath[i];
+            if (c is '/' or '\\')
+            {
+                if (IsDotSegment(directoryPath.Slice(segmentStart, i - segmentStart)))
+                {
+                    return true;
+                }
+
+                segmentStart = i + 1;
+            }
+        }
+
+        return segmentStart < directoryPath.Length && IsDotSegment(directoryPath[segmentStart..]);
+    }
+
+    private static bool IsDotSegment(ReadOnlySpan<char> segment)
+    {
+        if (segment.Length == 0 || segment[0] != '.')
+        {
+            return false;
+        }
+
+        return !(segment.Length == 1 || (segment.Length == 2 && segment[1] == '.'));
     }
 
     private static void CollectDirectories(IVirtualFileSystem vfs, HashSet<string> target)
@@ -156,9 +227,13 @@ public static class HepPackageWriter
     /// Creates an inclusion predicate for compiled standalone <c>.hep</c> distributions:
     /// strips raw <c>ERB/</c> / <c>ERH/</c> script sources (already compiled into <c>game.heb</c>),
     /// runtime save folders (<c>sav/</c>, <c>*.sav</c>), host binaries (<c>*.exe</c>, <c>*.dll</c>, <c>*.pdb</c>),
-    /// and any caller-specified excluded path prefixes or file names.
+    /// dot-prefixed directories (<c>.git/</c>, <c>.hg/</c>, <c>.svn/</c>, <c>.vscode/</c>, etc. unless
+    /// <paramref name="includeDotDirectories"/> is <see langword="true"/>), and any caller-specified excluded
+    /// path prefixes or file names.
     /// </summary>
-    public static Func<string, bool> CreateCompiledDistributionFilter(IEnumerable<string>? extraExcludePrefixes = null)
+    public static Func<string, bool> CreateCompiledDistributionFilter(
+        IEnumerable<string>? extraExcludePrefixes = null,
+        bool includeDotDirectories = false)
     {
         var excludedPrefixes = new List<string>();
         var excludedExact = new HashSet<string>(VfsPathNormalizer.Comparer);
@@ -192,6 +267,11 @@ public static class HepPackageWriter
 
         return normalizedPath =>
         {
+            if (!includeDotDirectories && HasDotDirectorySegment(normalizedPath))
+            {
+                return false;
+            }
+
             if (normalizedPath.StartsWith("erb/", StringComparison.OrdinalIgnoreCase) ||
                 normalizedPath.StartsWith("erh/", StringComparison.OrdinalIgnoreCase) ||
                 normalizedPath.StartsWith("sav/", StringComparison.OrdinalIgnoreCase))

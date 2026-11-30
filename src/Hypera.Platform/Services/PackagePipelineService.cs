@@ -1021,11 +1021,15 @@ public sealed class PackagePipelineService : IPackagePipelineService, IAsyncDisp
 
             try
             {
-                using (IVirtualFileSystem rawVfs = OpenCompilationSourceVfs(sourceFullPath, localSourcePath))
-                {
-                    IVirtualFileSystem effectiveVfs = UnwrapSingleTopFolderIfNeeded(rawVfs);
+                CompilerOptionsOverride? overrides = CompilerOptionsOverride.FromJson(compilerOptionsJson);
+                bool includeDotDirectories = overrides?.IncludeDotDirectories ?? false;
 
-                    if (!effectiveVfs.EnumerateFiles(string.Empty, "*.erb", recursive: true).Any())
+                using (IVirtualFileSystem rawVfs = OpenCompilationSourceVfs(sourceFullPath, localSourcePath, includeDotDirectories))
+                {
+                    IVirtualFileSystem effectiveVfs = UnwrapSingleTopFolderIfNeeded(rawVfs, includeDotDirectories);
+
+                    if (!effectiveVfs.EnumerateFiles(string.Empty, "*.erb", recursive: true)
+                            .Any(f => includeDotDirectories || !HepPackageWriter.HasDotDirectorySegment(f)))
                     {
                         throw new EmueraCompileException(
                         [
@@ -1038,7 +1042,6 @@ public sealed class PackagePipelineService : IPackagePipelineService, IAsyncDisp
                     }
 
                     ConfigLoadResult config = ConfigLoader.Default.Load(effectiveVfs);
-                    CompilerOptionsOverride? overrides = CompilerOptionsOverride.FromJson(compilerOptionsJson);
                     CompilerOptions effectiveCompilerOptions = overrides is not null
                         ? overrides.ApplyTo(config.CompilerOptions)
                         : config.CompilerOptions;
@@ -1052,7 +1055,11 @@ public sealed class PackagePipelineService : IPackagePipelineService, IAsyncDisp
                     Directory.CreateDirectory(_hostOptions.GetPackagesDirectory());
 
                     using var hepStream = new FileStream(hepFullPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-                    HepPackageWriter.PackVfs(effectiveVfs, hepStream, prebuiltBytecode: prebuiltHeb);
+                    HepPackageWriter.PackVfs(
+                        effectiveVfs,
+                        hepStream,
+                        prebuiltBytecode: prebuiltHeb,
+                        includeDotDirectories: effectiveCompilerOptions.IncludeDotDirectories);
                     hepByteSize = hepStream.Length;
                 }
 
@@ -1140,7 +1147,10 @@ public sealed class PackagePipelineService : IPackagePipelineService, IAsyncDisp
         }
     }
 
-    private static IVirtualFileSystem OpenCompilationSourceVfs(string? sourceZipFullPath, string? localSourcePath)
+    private static IVirtualFileSystem OpenCompilationSourceVfs(
+        string? sourceZipFullPath,
+        string? localSourcePath,
+        bool includeDotDirectories = false)
     {
         if (!string.IsNullOrWhiteSpace(sourceZipFullPath) && File.Exists(sourceZipFullPath))
         {
@@ -1151,7 +1161,7 @@ public sealed class PackagePipelineService : IPackagePipelineService, IAsyncDisp
         {
             if (Directory.Exists(localSourcePath))
             {
-                return new PhysicalDirectoryVfs(localSourcePath);
+                return new PhysicalDirectoryVfs(localSourcePath, includeDotDirectories: includeDotDirectories);
             }
 
             if (File.Exists(localSourcePath))
@@ -1505,7 +1515,9 @@ public sealed class PackagePipelineService : IPackagePipelineService, IAsyncDisp
         }
     }
 
-    private static IVirtualFileSystem UnwrapSingleTopFolderIfNeeded(IVirtualFileSystem rootVfs)
+    private static IVirtualFileSystem UnwrapSingleTopFolderIfNeeded(
+        IVirtualFileSystem rootVfs,
+        bool includeDotDirectories = false)
     {
         if (rootVfs.DirectoryExists("erb") || rootVfs.DirectoryExists("csv"))
         {
@@ -1516,6 +1528,11 @@ public sealed class PackagePipelineService : IPackagePipelineService, IAsyncDisp
         string? singleTopFolder = null;
         foreach (string file in rootVfs.EnumerateFiles(string.Empty, "*", recursive: true))
         {
+            if (!includeDotDirectories && HepPackageWriter.HasDotDirectorySegment(file))
+            {
+                continue;
+            }
+
             int slash = file.IndexOf('/');
             if (slash <= 0)
             {

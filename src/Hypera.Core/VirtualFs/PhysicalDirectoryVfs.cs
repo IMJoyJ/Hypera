@@ -11,13 +11,17 @@ public class PhysicalDirectoryVfs : IVirtualFileSystem
 {
     private readonly string _rootFullPath;
     private readonly IEncodingDetector _encodingDetector;
+    private readonly bool _includeDotDirectories;
     private readonly Dictionary<string, string> _fileIndex;
     private readonly HashSet<string> _directoryIndex;
     private string[] _sortedPaths = [];
     private Dictionary<string, string[]> _directFilesByDir = new(VfsPathNormalizer.Comparer);
     private bool _disposed;
 
-    public PhysicalDirectoryVfs(string rootDirectory, IEncodingDetector? encodingDetector = null)
+    public PhysicalDirectoryVfs(
+        string rootDirectory,
+        IEncodingDetector? encodingDetector = null,
+        bool includeDotDirectories = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(rootDirectory);
         _rootFullPath = Path.GetFullPath(rootDirectory);
@@ -27,12 +31,15 @@ public class PhysicalDirectoryVfs : IVirtualFileSystem
         }
 
         _encodingDetector = encodingDetector ?? EncodingDetector.Default;
+        _includeDotDirectories = includeDotDirectories;
         _fileIndex = new Dictionary<string, string>(VfsPathNormalizer.Comparer);
         _directoryIndex = new HashSet<string>(VfsPathNormalizer.Comparer) { string.Empty };
         RebuildIndex();
     }
 
     public string RootDescription => _rootFullPath;
+
+    public bool IncludeDotDirectories => _includeDotDirectories;
 
     public IReadOnlyCollection<string> Directories => _directoryIndex;
 
@@ -155,17 +162,43 @@ public class PhysicalDirectoryVfs : IVirtualFileSystem
         _directoryIndex.Clear();
         _directoryIndex.Add(string.Empty);
 
-        foreach (string dir in Directory.EnumerateDirectories(_rootFullPath, "*", SearchOption.AllDirectories))
+        // Single-pass native enumeration that prunes dot-prefixed directories (.git, .hg, .svn, .vscode, .github, ...)
+        // at the directory boundary before descending, avoiding unnecessary filesystem I/O and index memory.
+        // AttributesToSkip = None ensures hidden directories (e.g. .git on Windows) are still discoverable when opted in.
+        bool includeDotDirs = _includeDotDirectories;
+        var entries = new FileSystemEnumerable<(string FullPath, bool IsDirectory)>(
+            _rootFullPath,
+            static (ref FileSystemEntry entry) => (entry.ToFullPath(), entry.IsDirectory),
+            new EnumerationOptions
+            {
+                RecurseSubdirectories = true,
+                AttributesToSkip = FileAttributes.None,
+                IgnoreInaccessible = false,
+            })
         {
-            string relative = Path.GetRelativePath(_rootFullPath, dir);
-            _directoryIndex.Add(VfsPathNormalizer.Normalize(relative));
-        }
+            ShouldIncludePredicate = (ref FileSystemEntry entry) =>
+                includeDotDirs || !entry.IsDirectory || entry.FileName.Length == 0 || entry.FileName[0] != '.',
+            ShouldRecursePredicate = (ref FileSystemEntry entry) =>
+                includeDotDirs || entry.FileName.Length == 0 || entry.FileName[0] != '.',
+        };
 
-        foreach (string file in Directory.EnumerateFiles(_rootFullPath, "*", SearchOption.AllDirectories))
+        foreach ((string fullPath, bool isDirectory) in entries)
         {
-            string relative = Path.GetRelativePath(_rootFullPath, file);
+            string relative = Path.GetRelativePath(_rootFullPath, fullPath);
             string normalized = VfsPathNormalizer.Normalize(relative);
-            _fileIndex.TryAdd(normalized, file);
+            if (normalized.Length == 0)
+            {
+                continue;
+            }
+
+            if (isDirectory)
+            {
+                _directoryIndex.Add(normalized);
+            }
+            else
+            {
+                _fileIndex.TryAdd(normalized, fullPath);
+            }
         }
 
         string[] sorted = new string[_fileIndex.Count];

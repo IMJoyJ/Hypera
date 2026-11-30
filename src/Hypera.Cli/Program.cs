@@ -99,7 +99,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera compile <game-directory> [-o <output.heb>] [--new-random | --old-random]");
+            Console.Error.WriteLine("Usage: hypera compile <game-directory> [-o <output.heb>] [--new-random | --old-random] [--include-dot-dirs]");
             return 2;
         }
 
@@ -116,13 +116,14 @@ public static class Program
             return 2;
         }
 
+        bool includeDotDirs = HasIncludeDotDirsFlag(args[1..]);
         string outputPath = ParseOptionValue(args[1..], "-o", "--output")
             ?? Path.Combine(Path.GetFullPath(sourceDir), "game.heb");
 
         BytecodeModule module;
         try
         {
-            module = CliCompilerBridge.CompileDirectory(sourceDir, useNewRandomOverride);
+            module = CliCompilerBridge.CompileDirectory(sourceDir, useNewRandomOverride, includeDotDirs);
         }
         catch (EmueraCompileException ex)
         {
@@ -145,7 +146,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera pack <game-directory> [-o <output.hep>] [--no-compress] [--compiled-only] [--new-random | --old-random] [--exclude <path>]...");
+            Console.Error.WriteLine("Usage: hypera pack <game-directory> [-o <output.hep>] [--no-compress] [--compiled-only] [--new-random | --old-random] [--include-dot-dirs] [--exclude <path>]...");
             return 2;
         }
 
@@ -167,12 +168,13 @@ public static class Program
         bool compress = !args.Contains("--no-compress", StringComparer.OrdinalIgnoreCase);
         bool compiledOnly = args.Contains("--compiled-only", StringComparer.OrdinalIgnoreCase) ||
                             args.Contains("--strip-erb", StringComparer.OrdinalIgnoreCase);
+        bool includeDotDirs = HasIncludeDotDirsFlag(args[1..]);
         List<string> excludes = ParseOptionValues(args[1..], "--exclude", "-x");
 
         BytecodeModule? module;
         try
         {
-            module = CliCompilerBridge.CompileDirectory(sourceDir, useNewRandomOverride);
+            module = CliCompilerBridge.CompileDirectory(sourceDir, useNewRandomOverride, includeDotDirs);
         }
         catch (EmueraCompileException ex)
         {
@@ -187,7 +189,7 @@ public static class Program
         Func<string, bool>? filter = null;
         if (compiledOnly)
         {
-            filter = HepPackageWriter.CreateCompiledDistributionFilter(excludes);
+            filter = HepPackageWriter.CreateCompiledDistributionFilter(excludes, includeDotDirs);
         }
         else if (excludes.Count > 0)
         {
@@ -211,7 +213,7 @@ public static class Program
             };
         }
 
-        ArchivePackageHeader header = HepPackageCodec.PackDirectory(sourceDir, outputPath, compress, module, filter);
+        ArchivePackageHeader header = HepPackageCodec.PackDirectory(sourceDir, outputPath, compress, module, filter, includeDotDirs);
         long sizeBytes = new FileInfo(outputPath).Length;
         Console.WriteLine(
             $"[hypera] Packed '{sourceDir}' ({header.EntryCount} entries, {sizeBytes:N0} bytes, compiledOnly={compiledOnly}) -> '{outputPath}'.");
@@ -358,14 +360,23 @@ public static class Program
         return true;
     }
 
+    private static bool HasIncludeDotDirsFlag(string[] args) =>
+        args.Contains("--include-dot-dirs", StringComparer.OrdinalIgnoreCase) ||
+        args.Contains("--include-vcs", StringComparer.OrdinalIgnoreCase);
+
     private static void PrintUsage()
     {
         Console.WriteLine("Hypera Engine CLI (hypera)");
         Console.WriteLine();
         Console.WriteLine("Usage:");
         Console.WriteLine("  hypera run <path> [--headless-frames <dir>]            Run a game directory, .heb, .hep, or .zip");
-        Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [--new-random|--old-random]  Compile scripts to .heb bytecode");
-        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--compiled-only] [--new-random|--old-random] [--exclude <p>]  Pack into a .hep archive");
+        Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [--new-random|--old-random] [--include-dot-dirs]  Compile scripts to .heb bytecode");
+        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--compiled-only] [--new-random|--old-random] [--include-dot-dirs] [--exclude <p>]  Pack into a .hep archive");
         Console.WriteLine("  hypera bundle <heb-or-hep> --host <exe> -o <Game.exe>  Create single-file HYPRBNDL executable");
+        Console.WriteLine();
+        Console.WriteLine("Directory filtering:");
+        Console.WriteLine("  Dot-prefixed directories (.git, .hg, .svn, .github, .vs, .vscode, etc.) are excluded by default during");
+        Console.WriteLine("  compile and pack to avoid bundling VCS metadata and bloating .hep packages.");
+        Console.WriteLine("  Pass --include-dot-dirs (alias: --include-vcs) to opt in if a project stores assets in dot-prefixed directories.");
     }
 }
