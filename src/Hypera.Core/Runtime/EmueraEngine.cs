@@ -25,7 +25,9 @@ internal sealed record PendingScriptInputMeta(
     int? TargetRegister,
     string? TimeoutMessage = null,
     bool DisplayTime = false,
-    bool NoFocus = false);
+    bool NoFocus = false,
+    bool MouseExtended = false,
+    bool SkipWithDefault = false);
 
 /// <summary>
 /// Fully instance-isolated Hypera execution engine (zero static mutable game state).
@@ -1442,7 +1444,9 @@ public sealed partial class EmueraEngine : IDisposable
         int? targetReg = null,
         bool displayTime = false,
         bool flushPendingLine = true,
-        bool noFocus = false)
+        bool noFocus = false,
+        bool mouseExtended = false,
+        bool skipWithDefault = false)
     {
         SystemFlow.NotifyWaitOccurredInScript();
 
@@ -1452,6 +1456,17 @@ public sealed partial class EmueraEngine : IDisposable
         if (flushPendingLine)
         {
             FlushPendingLine();
+        }
+
+        // EM+EE skip-with-default fast path (TINPUT* arg 6 / INPUT*, ONEINPUT*, BINPUT* arg 3).
+        // Must run BEFORE SnapshotActiveButtonsForGeneration, BINPUT scanning, countdown rendering,
+        // generation increment, or PendingInputRequest allocation.
+        if (skipWithDefault &&
+            (IsSkipDisplay || IsMessageSkip || IsMouseSkip) &&
+            kind is InputRequestKind.IntValue or InputRequestKind.OneInt or InputRequestKind.StringValue or InputRequestKind.OneString)
+        {
+            ApplySkipDefaultScriptInput(kind, defInt, defStr, mouseExtended, targetReg);
+            return false;
         }
 
         IReadOnlyList<ButtonDescriptor> activeButtons = SnapshotActiveButtonsForGeneration();
@@ -1526,7 +1541,18 @@ public sealed partial class EmueraEngine : IDisposable
         }
 
         _inputGeneration++;
-        _pendingScriptInputMeta = new PendingScriptInputMeta(kind, flags, hasDef, defInt, defStr ?? string.Empty, targetReg, timeoutMsg, displayTime, noFocus);
+        _pendingScriptInputMeta = new PendingScriptInputMeta(
+            kind,
+            flags,
+            hasDef,
+            defInt,
+            defStr ?? string.Empty,
+            targetReg,
+            timeoutMsg,
+            displayTime,
+            noFocus,
+            mouseExtended,
+            skipWithDefault);
         PendingInputRequest = new InputRequest(
             _inputGeneration,
             kind,
@@ -1536,7 +1562,9 @@ public sealed partial class EmueraEngine : IDisposable
             ActiveButtons: activeButtons,
             CanSkipWithMessageSkip: (flags & WaitInputFlags.CanSkipWithMessageSkip) != 0,
             DisplayTime: displayTime,
-            NoFocus: noFocus);
+            NoFocus: noFocus,
+            MouseExtended: mouseExtended,
+            SkipWithDefault: skipWithDefault);
         Status = EngineStepStatus.WaitingInput;
         NotifyRedrawFlush();
         EmitSnapshotInternal(DisplayFrameReason.WaitingInput);
@@ -1598,6 +1626,7 @@ public sealed partial class EmueraEngine : IDisposable
         }
 
         bool isMouseInput = response.HitTest.MouseButton != 0 || response.HitTest.HasHitColor;
+        bool isMouseExtendedClick = meta.MouseExtended && !response.IsTimeout && isMouseInput;
         bool isOneInput = meta.Kind is InputRequestKind.OneInt or InputRequestKind.OneString;
         bool isIntInput = meta.Kind is InputRequestKind.IntValue or InputRequestKind.OneInt;
         bool isButtonOnly = (meta.Flags & WaitInputFlags.ButtonInventoryOnly) != 0;
@@ -1613,7 +1642,7 @@ public sealed partial class EmueraEngine : IDisposable
             {
                 resolvedInt = parsed;
             }
-            else if (meta.HasDefault && string.IsNullOrEmpty(response.StringValue) && response.IntValue is null)
+            else if (meta.HasDefault && ((string.IsNullOrEmpty(response.StringValue) && response.IntValue is null) || (isMouseExtendedClick && !isButtonOnly)))
             {
                 resolvedInt = meta.DefaultInt;
             }
@@ -1627,13 +1656,10 @@ public sealed partial class EmueraEngine : IDisposable
                 return false; // BINPUT / ONEBINPUT rejects values not in active button inventory!
             }
 
-            if (vars is not null)
+            WriteResultSlot(0, resolvedInt);
+            if (isMouseExtendedClick)
             {
-                vars.Result = resolvedInt;
-            }
-            else if (Variables is not null && Variables.TryResolveSlot("RESULT", out int rSlot))
-            {
-                Variables.SetInt(rSlot, resolvedInt, [0]);
+                ApplyMouseExtendedSlots(response.HitTest, ExtractClickedButtonValue(response));
             }
 
             if (meta.TargetRegister is int dstIntReg && _callStack.Count > 0 && dstIntReg < _callStack[^1].IntRegisters.Length)
@@ -1646,6 +1672,26 @@ public sealed partial class EmueraEngine : IDisposable
         }
         else
         {
+            if (isMouseExtendedClick)
+            {
+                string clickedButtonStr = ExtractClickedButtonValue(response);
+                if (isButtonOnly && !MatchesActiveStrButton(clickedButtonStr))
+                {
+                    return false; // BINPUTS / ONEBINPUTS rejects clicks not in active button inventory!
+                }
+
+                WriteResultsSlot(0, string.Empty);
+                ApplyMouseExtendedSlots(response.HitTest, clickedButtonStr);
+
+                if (meta.TargetRegister is int dstExtStrReg && _callStack.Count > 0 && dstExtStrReg < _callStack[^1].StrRegisters.Length)
+                {
+                    _callStack[^1].StrRegisters[dstExtStrReg] = string.Empty;
+                }
+
+                ApplyTimedInputDisplayUpdate(meta, isTimeout: false, string.Empty);
+                return true;
+            }
+
             string resolvedStr;
             if (response.IsTimeout)
             {
@@ -1678,14 +1724,7 @@ public sealed partial class EmueraEngine : IDisposable
                 vars.Result = EastAsianStringOps.ParseEmueraInt(resolvedStr, Options.LanguageCodePage);
             }
 
-            if (vars is not null)
-            {
-                vars.Results = resolvedStr;
-            }
-            else if (Variables is not null && Variables.TryResolveSlot("RESULTS", out int rsSlot))
-            {
-                Variables.SetStr(rsSlot, resolvedStr, [0]);
-            }
+            WriteResultsSlot(0, resolvedStr);
 
             if (meta.TargetRegister is int dstStrReg && _callStack.Count > 0 && dstStrReg < _callStack[^1].StrRegisters.Length)
             {
@@ -1694,6 +1733,85 @@ public sealed partial class EmueraEngine : IDisposable
 
             ApplyTimedInputDisplayUpdate(meta, response.IsTimeout, resolvedStr);
             return true;
+        }
+    }
+
+    private void ApplySkipDefaultScriptInput(
+        InputRequestKind kind,
+        long defInt,
+        string defStr,
+        bool mouseExtended,
+        int? targetReg)
+    {
+        bool isIntInput = kind is InputRequestKind.IntValue or InputRequestKind.OneInt;
+        int targetSlotIndex = mouseExtended ? 1 : 0;
+
+        if (FastVariables is not null)
+        {
+            FastVariables.LastInputWasTimeout = false;
+        }
+
+        if (isIntInput)
+        {
+            WriteResultSlot(targetSlotIndex, defInt);
+            if (targetReg is int dstIntReg && _callStack.Count > 0 && dstIntReg < _callStack[^1].IntRegisters.Length)
+            {
+                _callStack[^1].IntRegisters[dstIntReg] = defInt;
+            }
+        }
+        else
+        {
+            string normalizedDef = defStr ?? string.Empty;
+            WriteResultsSlot(targetSlotIndex, normalizedDef);
+            if (targetReg is int dstStrReg && _callStack.Count > 0 && dstStrReg < _callStack[^1].StrRegisters.Length)
+            {
+                _callStack[^1].StrRegisters[dstStrReg] = normalizedDef;
+            }
+        }
+    }
+
+    private void ApplyMouseExtendedSlots(InputHitTestSlots hitTest, string clickedButtonValue)
+    {
+        long mouseBtn = hitTest.MouseButton != 0 ? hitTest.MouseButton : 1L;
+        long modifierBits = hitTest.ModifierKeyBits & InputHitTestSlots.ModifierKeyMask;
+        WriteResultSlot(1, mouseBtn);
+        WriteResultSlot(2, modifierBits);
+        WriteResultsSlot(1, clickedButtonValue);
+    }
+
+    private static string ExtractClickedButtonValue(InputResponse response) =>
+        response.StringValue ?? (response.IntValue.HasValue ? response.IntValue.Value.ToString(CultureInfo.InvariantCulture) : string.Empty);
+
+    private void WriteResultSlot(int index, long value)
+    {
+        if (FastVariables is not null)
+        {
+            Span<long> res = FastVariables.ResultSpan;
+            if ((uint)index < (uint)res.Length)
+            {
+                res[index] = value;
+            }
+        }
+        else if (Variables is not null && Variables.TryResolveSlot("RESULT", out int rSlot))
+        {
+            Variables.SetInt(rSlot, value, [index]);
+        }
+    }
+
+    private void WriteResultsSlot(int index, string value)
+    {
+        string normalized = value ?? string.Empty;
+        if (FastVariables is not null)
+        {
+            Span<string> ress = FastVariables.ResultsSpan;
+            if ((uint)index < (uint)ress.Length)
+            {
+                ress[index] = normalized;
+            }
+        }
+        else if (Variables is not null && Variables.TryResolveSlot("RESULTS", out int rsSlot))
+        {
+            Variables.SetStr(rsSlot, normalized, [index]);
         }
     }
 

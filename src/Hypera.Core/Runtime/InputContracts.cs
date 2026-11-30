@@ -40,10 +40,13 @@ public sealed record InputRequest(
     IReadOnlyList<ButtonDescriptor>? ActiveButtons = null,
     bool CanSkipWithMessageSkip = false,
     bool DisplayTime = false,
-    bool NoFocus = false);
+    bool NoFocus = false,
+    bool MouseExtended = false,
+    bool SkipWithDefault = false);
 
 /// <summary>
-/// Captures CBG button-map and HTML srcm color-pick hit-test slots written to RESULT:3, RESULT:4, and RESULT:6.
+/// Captures CBG button-map and HTML srcm color-pick hit-test slots written to RESULT:3, RESULT:4, and RESULT:6,
+/// plus pointer button and Shift/Ctrl/Alt modifier bits (bits 16/17/18) for EM+EE extended mouse input.
 /// </summary>
 public readonly record struct InputHitTestSlots(
     bool HasHitColor,
@@ -52,7 +55,14 @@ public readonly record struct InputHitTestSlots(
     long Result6HoverOrAuxColor,
     int LogicalX,
     int LogicalY,
-    int MouseButton = 0);
+    int MouseButton = 0,
+    int ModifierKeyBits = 0)
+{
+    public const int ShiftKeyBit = 1 << 16;
+    public const int ControlKeyBit = 1 << 17;
+    public const int AltKeyBit = 1 << 18;
+    public const int ModifierKeyMask = ShiftKeyBit | ControlKeyBit | AltKeyBit;
+}
 
 public sealed record InputResponse(
     long GenerationId,

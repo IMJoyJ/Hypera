@@ -2198,22 +2198,46 @@ internal static partial class VmBuiltinExecutor
                 return EngineStepStatus.Yielded;
 
             case BuiltinInstructionKind.INPUT:
-                return engine.IssueScriptInput(InputRequestKind.IntValue, WaitInputFlags.None, hasDef: w.HasArg(0), defInt: w.GetInt(0))
+                return engine.IssueScriptInput(
+                    InputRequestKind.IntValue,
+                    WaitInputFlags.None,
+                    hasDef: w.HasArg(0),
+                    defInt: w.GetInt(0),
+                    mouseExtended: w.HasArg(1) && w.GetInt(1) != 0,
+                    skipWithDefault: w.HasArg(2) && w.GetInt(2) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.INPUTS:
-                return engine.IssueScriptInput(InputRequestKind.StringValue, WaitInputFlags.None, hasDef: w.HasArg(0), defStr: w.GetStr(0))
+                return engine.IssueScriptInput(
+                    InputRequestKind.StringValue,
+                    WaitInputFlags.None,
+                    hasDef: w.HasArg(0),
+                    defStr: w.GetStr(0),
+                    mouseExtended: w.HasArg(1) && w.GetInt(1) != 0,
+                    skipWithDefault: w.HasArg(2) && w.GetInt(2) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.ONEINPUT:
-                return engine.IssueScriptInput(InputRequestKind.OneInt, WaitInputFlags.None, hasDef: w.HasArg(0), defInt: w.GetInt(0))
+                return engine.IssueScriptInput(
+                    InputRequestKind.OneInt,
+                    WaitInputFlags.None,
+                    hasDef: w.HasArg(0),
+                    defInt: w.GetInt(0),
+                    mouseExtended: w.HasArg(1) && w.GetInt(1) != 0,
+                    skipWithDefault: w.HasArg(2) && w.GetInt(2) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.ONEINPUTS:
-                return engine.IssueScriptInput(InputRequestKind.OneString, WaitInputFlags.None, hasDef: w.HasArg(0), defStr: w.GetStr(0))
+                return engine.IssueScriptInput(
+                    InputRequestKind.OneString,
+                    WaitInputFlags.None,
+                    hasDef: w.HasArg(0),
+                    defStr: w.GetStr(0),
+                    mouseExtended: w.HasArg(1) && w.GetInt(1) != 0,
+                    skipWithDefault: w.HasArg(2) && w.GetInt(2) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
@@ -2227,7 +2251,9 @@ internal static partial class VmBuiltinExecutor
                     timeoutMs: Math.Max(0L, w.GetInt(0)),
                     timeoutMsg: w.HasArg(3) ? w.GetStr(3) : vars.ReplaceConfig.TimeupLabel,
                     displayTime: !w.HasArg(2) || w.GetInt(2) != 0,
-                    noFocus: kind == BuiltinInstructionKind.TINPUTNF)
+                    noFocus: kind == BuiltinInstructionKind.TINPUTNF,
+                    mouseExtended: w.HasArg(4) && w.GetInt(4) != 0,
+                    skipWithDefault: w.HasArg(5) && w.GetInt(5) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
@@ -2241,7 +2267,9 @@ internal static partial class VmBuiltinExecutor
                     timeoutMs: Math.Max(0L, w.GetInt(0)),
                     timeoutMsg: w.HasArg(3) ? w.GetStr(3) : vars.ReplaceConfig.TimeupLabel,
                     displayTime: !w.HasArg(2) || w.GetInt(2) != 0,
-                    noFocus: kind == BuiltinInstructionKind.TINPUTSNF)
+                    noFocus: kind == BuiltinInstructionKind.TINPUTSNF,
+                    mouseExtended: w.HasArg(4) && w.GetInt(4) != 0,
+                    skipWithDefault: w.HasArg(5) && w.GetInt(5) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
@@ -2255,7 +2283,9 @@ internal static partial class VmBuiltinExecutor
                     timeoutMs: Math.Max(0L, w.GetInt(0)),
                     timeoutMsg: w.HasArg(3) ? w.GetStr(3) : vars.ReplaceConfig.TimeupLabel,
                     displayTime: !w.HasArg(2) || w.GetInt(2) != 0,
-                    noFocus: kind == BuiltinInstructionKind.TONEINPUTNF)
+                    noFocus: kind == BuiltinInstructionKind.TONEINPUTNF,
+                    mouseExtended: w.HasArg(4) && w.GetInt(4) != 0,
+                    skipWithDefault: w.HasArg(5) && w.GetInt(5) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
@@ -2269,27 +2299,53 @@ internal static partial class VmBuiltinExecutor
                     timeoutMs: Math.Max(0L, w.GetInt(0)),
                     timeoutMsg: w.HasArg(3) ? w.GetStr(3) : vars.ReplaceConfig.TimeupLabel,
                     displayTime: !w.HasArg(2) || w.GetInt(2) != 0,
-                    noFocus: kind == BuiltinInstructionKind.TONEINPUTSNF)
+                    noFocus: kind == BuiltinInstructionKind.TONEINPUTSNF,
+                    mouseExtended: w.HasArg(4) && w.GetInt(4) != 0,
+                    skipWithDefault: w.HasArg(5) && w.GetInt(5) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.BINPUT:
-                return engine.IssueScriptInput(InputRequestKind.IntValue, WaitInputFlags.ButtonInventoryOnly, hasDef: w.HasArg(0), defInt: w.GetInt(0))
+                return engine.IssueScriptInput(
+                    InputRequestKind.IntValue,
+                    WaitInputFlags.ButtonInventoryOnly,
+                    hasDef: w.HasArg(0),
+                    defInt: w.GetInt(0),
+                    mouseExtended: w.HasArg(1) && w.GetInt(1) != 0,
+                    skipWithDefault: w.HasArg(2) && w.GetInt(2) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.BINPUTS:
-                return engine.IssueScriptInput(InputRequestKind.StringValue, WaitInputFlags.ButtonInventoryOnly, hasDef: w.HasArg(0), defStr: w.GetStr(0))
+                return engine.IssueScriptInput(
+                    InputRequestKind.StringValue,
+                    WaitInputFlags.ButtonInventoryOnly,
+                    hasDef: w.HasArg(0),
+                    defStr: w.GetStr(0),
+                    mouseExtended: w.HasArg(1) && w.GetInt(1) != 0,
+                    skipWithDefault: w.HasArg(2) && w.GetInt(2) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.ONEBINPUT:
-                return engine.IssueScriptInput(InputRequestKind.OneInt, WaitInputFlags.ButtonInventoryOnly, hasDef: w.HasArg(0), defInt: w.GetInt(0))
+                return engine.IssueScriptInput(
+                    InputRequestKind.OneInt,
+                    WaitInputFlags.ButtonInventoryOnly,
+                    hasDef: w.HasArg(0),
+                    defInt: w.GetInt(0),
+                    mouseExtended: w.HasArg(1) && w.GetInt(1) != 0,
+                    skipWithDefault: w.HasArg(2) && w.GetInt(2) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.ONEBINPUTS:
-                return engine.IssueScriptInput(InputRequestKind.OneString, WaitInputFlags.ButtonInventoryOnly, hasDef: w.HasArg(0), defStr: w.GetStr(0))
+                return engine.IssueScriptInput(
+                    InputRequestKind.OneString,
+                    WaitInputFlags.ButtonInventoryOnly,
+                    hasDef: w.HasArg(0),
+                    defStr: w.GetStr(0),
+                    mouseExtended: w.HasArg(1) && w.GetInt(1) != 0,
+                    skipWithDefault: w.HasArg(2) && w.GetInt(2) != 0)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
