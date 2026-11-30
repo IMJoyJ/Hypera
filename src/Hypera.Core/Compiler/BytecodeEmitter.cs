@@ -254,39 +254,134 @@ internal sealed class FunctionBytecodeEmitter
                 continue;
             }
 
-            if (priv.ValueKind == VariableValueKind.Int && priv.DefaultIntValues.Length > 0)
+            bool hasRuntimeInits = !priv.RuntimeInitExprs.IsDefaultOrEmpty;
+            bool hasDeferredInits = !priv.DeferredRuntimeInits.IsDefaultOrEmpty;
+            if (priv.ValueKind == VariableValueKind.Int && (priv.DefaultIntValues.Length > 0 || hasRuntimeInits || hasDeferredInits))
             {
                 var mark = MarkTempRegs();
                 ushort valReg = AllocateIntReg();
                 ushort idxReg = AllocateIntReg();
                 int localSlot = _localSlotMap[priv];
-                for (int i = 0; i < priv.DefaultIntValues.Length; i++)
+                int count = Math.Max(
+                    priv.DefaultIntValues.Length,
+                    Math.Max(
+                        hasRuntimeInits ? priv.RuntimeInitExprs.Length : 0,
+                        hasDeferredInits ? priv.DeferredRuntimeInits.Length : 0));
+                for (int i = 0; i < count; i++)
                 {
-                    if (priv.DefaultIntValues[i] == 0) continue;
-                    EmitLoadIntLiteral(valReg, priv.DefaultIntValues[i]);
-                    EmitLoadIntLiteral(idxReg, i);
-                    _module.Emit(Instruction.Reg2(OpCode.StoreStaticInt1D, valReg, idxReg, localSlot, aux: (ushort)VariableSlotOrigin.FrameLocal));
+                    ExprNode? runtimeExpr = ResolveDynamicInitExpr(priv, i, hasRuntimeInits, hasDeferredInits);
+                    if (runtimeExpr is not null)
+                    {
+                        if (runtimeExpr.Span.FileId >= 0 && runtimeExpr.Span.StartLine > 0)
+                        {
+                            _module.MarkSourceLocation(runtimeExpr.Span.FileId, runtimeExpr.Span.StartLine);
+                        }
+
+                        EmitIntExprInto(runtimeExpr, valReg);
+                        EmitLoadIntLiteral(idxReg, i);
+                        _module.Emit(Instruction.Reg2(OpCode.StoreStaticInt1D, valReg, idxReg, localSlot, aux: (ushort)VariableSlotOrigin.FrameLocal));
+                    }
+                    else if (i < priv.DefaultIntValues.Length && priv.DefaultIntValues[i] != 0)
+                    {
+                        EmitLoadIntLiteral(valReg, priv.DefaultIntValues[i]);
+                        EmitLoadIntLiteral(idxReg, i);
+                        _module.Emit(Instruction.Reg2(OpCode.StoreStaticInt1D, valReg, idxReg, localSlot, aux: (ushort)VariableSlotOrigin.FrameLocal));
+                    }
                 }
 
                 ReleaseTempRegs(mark);
             }
-            else if (priv.ValueKind == VariableValueKind.Str && priv.DefaultStrValues.Length > 0)
+            else if (priv.ValueKind == VariableValueKind.Str && (priv.DefaultStrValues.Length > 0 || hasRuntimeInits || hasDeferredInits))
             {
                 var mark = MarkTempRegs();
                 ushort valReg = AllocateStrReg();
                 ushort idxReg = AllocateIntReg();
                 int localSlot = _localSlotMap[priv];
-                for (int i = 0; i < priv.DefaultStrValues.Length; i++)
+                int count = Math.Max(
+                    priv.DefaultStrValues.Length,
+                    Math.Max(
+                        hasRuntimeInits ? priv.RuntimeInitExprs.Length : 0,
+                        hasDeferredInits ? priv.DeferredRuntimeInits.Length : 0));
+                for (int i = 0; i < count; i++)
                 {
-                    if (string.IsNullOrEmpty(priv.DefaultStrValues[i])) continue;
-                    EmitLoadStrLiteral(valReg, priv.DefaultStrValues[i]);
-                    EmitLoadIntLiteral(idxReg, i);
-                    _module.Emit(Instruction.Reg2(OpCode.StoreStaticStr1D, valReg, idxReg, localSlot, aux: (ushort)VariableSlotOrigin.FrameLocal));
+                    ExprNode? runtimeExpr = ResolveDynamicInitExpr(priv, i, hasRuntimeInits, hasDeferredInits);
+                    if (runtimeExpr is not null)
+                    {
+                        if (runtimeExpr.Span.FileId >= 0 && runtimeExpr.Span.StartLine > 0)
+                        {
+                            _module.MarkSourceLocation(runtimeExpr.Span.FileId, runtimeExpr.Span.StartLine);
+                        }
+
+                        EmitStrExprInto(runtimeExpr, valReg);
+                        EmitLoadIntLiteral(idxReg, i);
+                        _module.Emit(Instruction.Reg2(OpCode.StoreStaticStr1D, valReg, idxReg, localSlot, aux: (ushort)VariableSlotOrigin.FrameLocal));
+                    }
+                    else if (i < priv.DefaultStrValues.Length && !string.IsNullOrEmpty(priv.DefaultStrValues[i]))
+                    {
+                        EmitLoadStrLiteral(valReg, priv.DefaultStrValues[i]);
+                        EmitLoadIntLiteral(idxReg, i);
+                        _module.Emit(Instruction.Reg2(OpCode.StoreStaticStr1D, valReg, idxReg, localSlot, aux: (ushort)VariableSlotOrigin.FrameLocal));
+                    }
                 }
 
                 ReleaseTempRegs(mark);
             }
         }
+    }
+
+    private ExprNode? ResolveDynamicInitExpr(
+        ResolvedVariable priv,
+        int index,
+        bool hasRuntimeInits,
+        bool hasDeferredInits)
+    {
+        if (hasRuntimeInits && index < priv.RuntimeInitExprs.Length && priv.RuntimeInitExprs[index] is { } parsed)
+        {
+            return parsed;
+        }
+
+        if (!hasDeferredInits || index >= priv.DeferredRuntimeInits.Length || priv.DeferredRuntimeInits[index] is not { } deferred)
+        {
+            return null;
+        }
+
+        int preErrors = _diagnostics.ErrorCount;
+        var ts = new TokenStream(deferred.Tokens, deferred.FallbackSpan);
+        ExprNode expr = _exprParser.ParseExpression(
+            ts,
+            _fn,
+            deferred.FilePath,
+            _diagnostics,
+            stopAtComma: true,
+            onUserFunctionReferenced: _onUserFuncReferenced);
+
+        if (!ts.IsAtEnd)
+        {
+            string tokText = ts.Current.Text ?? ts.Current.Kind.ToString();
+            _diagnostics.ReportError("ERA1405", $"Unexpected token '{tokText}' after initializer expression.", ts.Current.Span, deferred.FilePath, deferred.RawLineText, [tokText]);
+        }
+
+        if (expr.ValueKind != priv.ValueKind)
+        {
+            if (_diagnostics.ErrorCount == preErrors)
+            {
+                bool isStr = priv.ValueKind == VariableValueKind.Str;
+                _diagnostics.ReportError(
+                    "ERA1521",
+                    isStr
+                        ? $"#DIMS initializer must be a string expression (got {expr.ValueKind})."
+                        : $"#DIM initializer must be an integer expression (got {expr.ValueKind}).",
+                    expr.Span == default ? deferred.FallbackSpan : expr.Span,
+                    deferred.FilePath,
+                    deferred.RawLineText,
+                    [],
+                    isStr ? "diag.erh.ERA1521.str" : "diag.erh.ERA1521.int");
+            }
+
+            return null;
+        }
+
+        return expr;
     }
 
     public void RecordLabelPc(string labelName)

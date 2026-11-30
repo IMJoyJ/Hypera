@@ -531,8 +531,11 @@ public sealed class ErhCompiler
             }
         }
 
+        bool allowRuntimeInit = isPrivate && isDynamic && !isConst && !isRef;
         var defaultInts = new List<long>();
         var defaultStrs = new List<string>();
+        List<ExprNode?>? runtimeInitExprs = null;
+        List<DeferredRuntimeInitTokens?>? deferredRuntimeInits = null;
 
         if (ts.MatchOperator(OperatorKind.Assign))
         {
@@ -554,85 +557,204 @@ public sealed class ErhCompiler
                 return null;
             }
 
-            ImmutableArray<ExprNode?> initTerms = _expressionParser.ParseArgumentList(
-                ts, closingDelimiter: null, ownerFunction, line.FilePath, diagnostics);
-
-            if (initTerms.Length == 0)
+            if (allowRuntimeInit)
             {
-                diagnostics.ReportError("ERA1517", "Expected at least one constant initializer after '=' in #DIM/#DIMS.", lineSpan, line.FilePath, line.RawLineText, [], "diag.erh.ERA1517");
-                return null;
-            }
-
-            if (explicitDimsSpecified && dimensions.Count == 1)
-            {
-                if (initTerms.Length > dimensions[0])
+                List<ImmutableArray<ErbToken>?> tokenSlices = SplitInitializerTokenSlices(ts);
+                if (tokenSlices.Count == 0)
                 {
-                    diagnostics.ReportError("ERA1518", $"Too many initializers ({initTerms.Length}) for #DIM array of size {dimensions[0]}.", lineSpan, line.FilePath, line.RawLineText, [initTerms.Length.ToString(), dimensions[0].ToString()], "diag.erh.ERA1518");
+                    diagnostics.ReportError("ERA1517", "Expected at least one constant initializer after '=' in #DIM/#DIMS.", lineSpan, line.FilePath, line.RawLineText, [], "diag.erh.ERA1517");
                     return null;
                 }
 
-                if (isConst && initTerms.Length != dimensions[0])
+                if (explicitDimsSpecified && dimensions.Count == 1 && tokenSlices.Count > dimensions[0])
                 {
-                    diagnostics.ReportError("ERA1519", $"#DIM CONST array size ({dimensions[0]}) must match initializer count ({initTerms.Length}).", lineSpan, line.FilePath, line.RawLineText, [dimensions[0].ToString(), initTerms.Length.ToString()], "diag.erh.ERA1519");
-                    return null;
-                }
-            }
-
-            foreach (ExprNode? item in initTerms)
-            {
-                if (item is null)
-                {
-                    diagnostics.ReportError("ERA1520", "Cannot omit elements in #DIM/#DIMS initializer list.", lineSpan, line.FilePath, line.RawLineText, [], "diag.erh.ERA1520");
+                    diagnostics.ReportError("ERA1518", $"Too many initializers ({tokenSlices.Count}) for #DIM array of size {dimensions[0]}.", lineSpan, line.FilePath, line.RawLineText, [tokenSlices.Count.ToString(), dimensions[0].ToString()], "diag.erh.ERA1518");
                     return null;
                 }
 
-                if (isString)
+                VariableValueKind expectedKind = isString ? VariableValueKind.Str : VariableValueKind.Int;
+                for (int initIdx = 0; initIdx < tokenSlices.Count; initIdx++)
                 {
-                    if (_constantFolder.TryFoldStr(item, out string strVal, out SourceSpan failSpan, out string? failReason, ownerFunction, line.FilePath, line.LineNo))
+                    ImmutableArray<ErbToken>? maybeSlice = tokenSlices[initIdx];
+                    if (maybeSlice is not { } elemTokens || elemTokens.Length == 0)
                     {
-                        defaultStrs.Add(strVal);
+                        diagnostics.ReportError("ERA1520", "Cannot omit elements in #DIM/#DIMS initializer list.", lineSpan, line.FilePath, line.RawLineText, [], "diag.erh.ERA1520");
+                        return null;
+                    }
+
+                    var probeDiag = new DiagnosticBag();
+                    var elemStream = new TokenStream(elemTokens, lineSpan);
+                    ExprNode item = _expressionParser.ParseExpression(
+                        elemStream, ownerFunction, line.FilePath, probeDiag, stopAtComma: true);
+
+                    if (!probeDiag.HasErrors && elemStream.IsAtEnd)
+                    {
+                        if (isString)
+                        {
+                            if (_constantFolder.TryFoldStr(item, out string strVal, out _, out _, ownerFunction, line.FilePath, line.LineNo))
+                            {
+                                defaultStrs.Add(strVal);
+                                runtimeInitExprs?.Add(null);
+                                deferredRuntimeInits?.Add(null);
+                            }
+                            else if (item.ValueKind == expectedKind)
+                            {
+                                EnsurePaddedList(ref runtimeInitExprs, initIdx, tokenSlices.Count);
+                                runtimeInitExprs!.Add(item);
+                                deferredRuntimeInits?.Add(null);
+                                defaultStrs.Add(string.Empty);
+                            }
+                            else
+                            {
+                                diagnostics.ReportError(
+                                    "ERA1521",
+                                    $"#DIMS initializer must be a string expression (got {item.ValueKind}).",
+                                    item.Span == default ? lineSpan : item.Span,
+                                    line.FilePath,
+                                    line.RawLineText,
+                                    [],
+                                    "diag.erh.ERA1521.str");
+                                defaultStrs.Add(string.Empty);
+                                runtimeInitExprs?.Add(null);
+                                deferredRuntimeInits?.Add(null);
+                            }
+                        }
+                        else
+                        {
+                            if (_constantFolder.TryFoldInt(item, out long intVal, out _, out _, ownerFunction, line.FilePath, line.LineNo))
+                            {
+                                defaultInts.Add(intVal);
+                                runtimeInitExprs?.Add(null);
+                                deferredRuntimeInits?.Add(null);
+                            }
+                            else if (item.ValueKind == expectedKind)
+                            {
+                                EnsurePaddedList(ref runtimeInitExprs, initIdx, tokenSlices.Count);
+                                runtimeInitExprs!.Add(item);
+                                deferredRuntimeInits?.Add(null);
+                                defaultInts.Add(0L);
+                            }
+                            else
+                            {
+                                diagnostics.ReportError(
+                                    "ERA1521",
+                                    $"#DIM initializer must be an integer expression (got {item.ValueKind}).",
+                                    item.Span == default ? lineSpan : item.Span,
+                                    line.FilePath,
+                                    line.RawLineText,
+                                    [],
+                                    "diag.erh.ERA1521.int");
+                                defaultInts.Add(0L);
+                                runtimeInitExprs?.Add(null);
+                                deferredRuntimeInits?.Add(null);
+                            }
+                        }
                     }
                     else
                     {
-                        string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
-                        diagnostics.ReportError(
-                            "ERA1521",
-                            $"#DIMS initializer must be a compile-time string constant{detail}.",
-                            failSpan == default ? item.Span : failSpan,
-                            line.FilePath,
-                            line.RawLineText,
-                            [],
-                            "diag.erh.ERA1521.str");
-                        // Keep a typed placeholder element so downstream references do not cascade ERA1426/ERA1444/ERA1410.
-                        defaultStrs.Add(string.Empty);
+                        // Symbols such as ARG/ARGS/LOCAL/LOCALS and forward #FUNCTIONs are bound in Phase 3;
+                        // defer parsing/type-checking of this element until Phase 4 prologue emission.
+                        EnsurePaddedList(ref deferredRuntimeInits, initIdx, tokenSlices.Count);
+                        deferredRuntimeInits!.Add(new DeferredRuntimeInitTokens(elemTokens, lineSpan, line.FilePath, line.RawLineText));
+                        runtimeInitExprs?.Add(null);
+                        if (isString)
+                        {
+                            defaultStrs.Add(string.Empty);
+                        }
+                        else
+                        {
+                            defaultInts.Add(0L);
+                        }
                     }
                 }
-                else
+
+                if (!explicitDimsSpecified)
                 {
-                    if (_constantFolder.TryFoldInt(item, out long intVal, out SourceSpan failSpan, out string? failReason, ownerFunction, line.FilePath, line.LineNo))
+                    dimensions.Add(tokenSlices.Count);
+                }
+            }
+            else
+            {
+                ImmutableArray<ExprNode?> initTerms = _expressionParser.ParseArgumentList(
+                    ts, closingDelimiter: null, ownerFunction, line.FilePath, diagnostics);
+
+                if (initTerms.Length == 0)
+                {
+                    diagnostics.ReportError("ERA1517", "Expected at least one constant initializer after '=' in #DIM/#DIMS.", lineSpan, line.FilePath, line.RawLineText, [], "diag.erh.ERA1517");
+                    return null;
+                }
+
+                if (explicitDimsSpecified && dimensions.Count == 1)
+                {
+                    if (initTerms.Length > dimensions[0])
                     {
-                        defaultInts.Add(intVal);
+                        diagnostics.ReportError("ERA1518", $"Too many initializers ({initTerms.Length}) for #DIM array of size {dimensions[0]}.", lineSpan, line.FilePath, line.RawLineText, [initTerms.Length.ToString(), dimensions[0].ToString()], "diag.erh.ERA1518");
+                        return null;
+                    }
+
+                    if (isConst && initTerms.Length != dimensions[0])
+                    {
+                        diagnostics.ReportError("ERA1519", $"#DIM CONST array size ({dimensions[0]}) must match initializer count ({initTerms.Length}).", lineSpan, line.FilePath, line.RawLineText, [dimensions[0].ToString(), initTerms.Length.ToString()], "diag.erh.ERA1519");
+                        return null;
+                    }
+                }
+
+                foreach (ExprNode? item in initTerms)
+                {
+                    if (item is null)
+                    {
+                        diagnostics.ReportError("ERA1520", "Cannot omit elements in #DIM/#DIMS initializer list.", lineSpan, line.FilePath, line.RawLineText, [], "diag.erh.ERA1520");
+                        return null;
+                    }
+
+                    if (isString)
+                    {
+                        if (_constantFolder.TryFoldStr(item, out string strVal, out SourceSpan failSpan, out string? failReason, ownerFunction, line.FilePath, line.LineNo))
+                        {
+                            defaultStrs.Add(strVal);
+                        }
+                        else
+                        {
+                            string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
+                            diagnostics.ReportError(
+                                "ERA1521",
+                                $"#DIMS initializer must be a compile-time string constant{detail}.",
+                                failSpan == default ? item.Span : failSpan,
+                                line.FilePath,
+                                line.RawLineText,
+                                [],
+                                "diag.erh.ERA1521.str");
+                            // Keep a typed placeholder element so downstream references do not cascade ERA1426/ERA1444/ERA1410.
+                            defaultStrs.Add(string.Empty);
+                        }
                     }
                     else
                     {
-                        string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
-                        diagnostics.ReportError(
-                            "ERA1521",
-                            $"#DIM initializer must be a compile-time integer constant{detail}.",
-                            failSpan == default ? item.Span : failSpan,
-                            line.FilePath,
-                            line.RawLineText,
-                            [],
-                            "diag.erh.ERA1521.int");
-                        // Keep a typed placeholder element so downstream references do not cascade ERA1426/ERA1444/ERA1410.
-                        defaultInts.Add(0L);
+                        if (_constantFolder.TryFoldInt(item, out long intVal, out SourceSpan failSpan, out string? failReason, ownerFunction, line.FilePath, line.LineNo))
+                        {
+                            defaultInts.Add(intVal);
+                        }
+                        else
+                        {
+                            string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
+                            diagnostics.ReportError(
+                                "ERA1521",
+                                $"#DIM initializer must be a compile-time integer constant{detail}.",
+                                failSpan == default ? item.Span : failSpan,
+                                line.FilePath,
+                                line.RawLineText,
+                                [],
+                                "diag.erh.ERA1521.int");
+                            // Keep a typed placeholder element so downstream references do not cascade ERA1426/ERA1444/ERA1410.
+                            defaultInts.Add(0L);
+                        }
                     }
                 }
-            }
 
-            if (!explicitDimsSpecified)
-            {
-                dimensions.Add(initTerms.Length);
+                if (!explicitDimsSpecified)
+                {
+                    dimensions.Add(initTerms.Length);
+                }
             }
         }
         else if (isConst)
@@ -714,10 +836,78 @@ public sealed class ErhCompiler
             IsRegisterPromoted = false,
             DefaultIntValues = [.. defaultInts],
             DefaultStrValues = [.. defaultStrs],
+            RuntimeInitExprs = runtimeInitExprs is not null ? [.. runtimeInitExprs] : [],
+            DeferredRuntimeInits = deferredRuntimeInits is not null ? [.. deferredRuntimeInits] : [],
         };
 
         void ReportDup(string kw, SourceSpan span) =>
             diagnostics.ReportError("ERA1527", $"Duplicate modifier '{kw}' in #DIM/#DIMS declaration.", span, line.FilePath, line.RawLineText, [kw], "diag.erh.ERA1527");
+    }
+
+    private static List<ImmutableArray<ErbToken>?> SplitInitializerTokenSlices(TokenStream ts)
+    {
+        var slices = new List<ImmutableArray<ErbToken>?>();
+        if (ts.IsAtEnd)
+        {
+            return slices;
+        }
+
+        var current = new List<ErbToken>();
+        int parenDepth = 0;
+        int bracketDepth = 0;
+
+        while (!ts.IsAtEnd)
+        {
+            ErbToken tok = ts.Advance();
+            if (tok.Kind == ErbTokenKind.OpenParen)
+            {
+                parenDepth++;
+                current.Add(tok);
+            }
+            else if (tok.Kind == ErbTokenKind.CloseParen)
+            {
+                if (parenDepth > 0) parenDepth--;
+                current.Add(tok);
+            }
+            else if (tok.Kind == ErbTokenKind.OpenBracket)
+            {
+                bracketDepth++;
+                current.Add(tok);
+            }
+            else if (tok.Kind == ErbTokenKind.CloseBracket)
+            {
+                if (bracketDepth > 0) bracketDepth--;
+                current.Add(tok);
+            }
+            else if (tok.Kind == ErbTokenKind.Comma && parenDepth == 0 && bracketDepth == 0)
+            {
+                slices.Add(current.Count == 0 ? null : [.. current]);
+                current.Clear();
+            }
+            else
+            {
+                current.Add(tok);
+            }
+        }
+
+        if (current.Count > 0)
+        {
+            slices.Add([.. current]);
+        }
+
+        return slices;
+    }
+
+    private static void EnsurePaddedList<T>(ref List<T?>? list, int index, int capacity) where T : class
+    {
+        if (list is null)
+        {
+            list = new List<T?>(capacity);
+            for (int pad = 0; pad < index; pad++)
+            {
+                list.Add(null);
+            }
+        }
     }
 
     private ImmutableArray<ErbToken> ExpandTokensNow(

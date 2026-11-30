@@ -537,32 +537,25 @@ public sealed class CompileTimeConstantFolder
                 literal = new StrLiteralExpr(rep.MoneyLabel, span);
                 return true;
             case "DRAWLINESTR":
-                literal = new StrLiteralExpr(rep.DrawLineString, span);
+                literal = new StrLiteralExpr(
+                    BuildCompileTimeLineString(string.IsNullOrEmpty(rep.DrawLineString) ? "-" : rep.DrawLineString),
+                    span);
                 return true;
             case "__FILE__":
-                if (filePath is not null)
-                {
-                    literal = new StrLiteralExpr(filePath, span);
-                    return true;
-                }
-
-                return false;
+                literal = new StrLiteralExpr(
+                    _symbols.External.IsDebugMode ? ExtractFileName(filePath) : string.Empty,
+                    span);
+                return true;
             case "__FUNCTION__":
-                if (activeFunction is not null)
-                {
-                    literal = new StrLiteralExpr(activeFunction.Name, span);
-                    return true;
-                }
-
-                return false;
+                literal = new StrLiteralExpr(
+                    _symbols.External.IsDebugMode ? (activeFunction?.Name ?? string.Empty) : string.Empty,
+                    span);
+                return true;
             case "__LINE__":
-                if (lineNo > 0)
-                {
-                    literal = new IntLiteralExpr(lineNo, span);
-                    return true;
-                }
-
-                return false;
+                literal = new IntLiteralExpr(
+                    _symbols.External.IsDebugMode ? (lineNo > 0 ? lineNo : -1L) : 0L,
+                    span);
+                return true;
             default:
                 return false;
         }
@@ -1866,6 +1859,17 @@ public sealed class CompileTimeConstantFolder
         }
 
         return sb.ToString();
+    }
+
+    private static string ExtractFileName(string? filePath)
+    {
+        if (string.IsNullOrEmpty(filePath))
+        {
+            return string.Empty;
+        }
+
+        int sep = filePath.LastIndexOfAny(['/', '\\']);
+        return sep < 0 ? filePath : filePath[(sep + 1)..];
     }
 
     private static ResolvedVariable? ExtractVariableReference(ExprNode node) =>

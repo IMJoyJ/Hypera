@@ -564,7 +564,7 @@ public sealed partial class ErbPreprocessor
 
                 if (_stack.Count == 0 || !_stack.Peek().IsSkipStart)
                 {
-                    diagnostics.ReportError("ERA1008", "Unexpected [SKIPEND] without matching [SKIPSTART].", span, filePath, rawLine);
+                    diagnostics.ReportWarning("ERA1008", "Unexpected [SKIPEND] without matching [SKIPSTART].", span, filePath, rawLine);
                     return;
                 }
 

@@ -279,6 +279,11 @@ public sealed class SystemFlowController
     /// </summary>
     public void BeginPhase(SystemPhaseKind phase, bool isForceBegin = false)
     {
+        if (phase == SystemPhaseKind.Unknown)
+        {
+            throw new InvalidOperationException("Unknown BEGIN system phase.");
+        }
+
         if (!isForceBegin && _engine.IsInsideMethodFunction())
         {
             throw new InvalidOperationException($"Cannot execute BEGIN {phase} inside a #FUNCTION/#FUNCTIONS method (use FORCE_BEGIN if intended).");
@@ -297,12 +302,7 @@ public sealed class SystemFlowController
             return;
         }
 
-        _suspendedModalState = null;
-        IsAwaitingSystemInput = false;
-        _engine.UnwindAllFramesForBegin();
-        CurrentPhase = phase;
-
-        State = phase switch
+        SystemFlowState nextState = phase switch
         {
             SystemPhaseKind.Title => SystemFlowState.TitleBegin,
             SystemPhaseKind.First => SystemFlowState.FirstBegin,
@@ -313,6 +313,12 @@ public sealed class SystemFlowController
             SystemPhaseKind.TurnEnd => SystemFlowState.TurnEndBegin,
             _ => throw new ArgumentOutOfRangeException(nameof(phase), phase, $"Unsupported BEGIN phase '{phase}'."),
         };
+
+        _suspendedModalState = null;
+        IsAwaitingSystemInput = false;
+        _engine.UnwindAllFramesForBegin();
+        CurrentPhase = phase;
+        State = nextState;
     }
 
     public void BeginPhaseByName(string phaseKeyword, bool isForceBegin = false)

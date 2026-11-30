@@ -129,6 +129,71 @@ public sealed class PreprocessorAndLexerTests
     }
 
     [Fact]
+    public void Preprocessor_UnmatchedSkipEnd_EmitsWarningOnly_AndPreservesBlockState()
+    {
+        string erh = "#DEFINE FEATURE_ON\n";
+        string erbWithStraySkipEnds = """
+            @MAIN
+            [SKIPSTART]
+            BROKEN SYNTAX SKIPPED @#$%
+            [SKIPEND]
+            A:0 = 10
+            [SKIPEND]
+            A:1 = 20
+            [IF FEATURE_OFF]
+                [SKIPEND]
+                A:2 = 999
+            [ELSE]
+                A:2 = 30
+            [ENDIF]
+            [IF FEATURE_ON]
+                A:3 = 40
+                [SKIPEND]
+                A:4 = 50
+            [ELSE]
+                A:4 = 999
+            [ENDIF]
+            """;
+
+        string erbClean = """
+            @MAIN
+            [SKIPSTART]
+            BROKEN SYNTAX SKIPPED @#$%
+            [SKIPEND]
+            A:0 = 10
+            A:1 = 20
+            [IF FEATURE_OFF]
+                A:2 = 999
+            [ELSE]
+                A:2 = 30
+            [ENDIF]
+            [IF FEATURE_ON]
+                A:3 = 40
+                A:4 = 50
+            [ELSE]
+                A:4 = 999
+            [ENDIF]
+            """;
+
+        CompilationResult strayRes = CompilerTestHarness.CompileSingleErb(erbWithStraySkipEnds, erhSource: erh, throwOnError: true);
+        Assert.DoesNotContain(strayRes.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        var skipEndWarnings = strayRes.Diagnostics.Where(d => d.Code == "ERA1008").ToList();
+        Assert.Equal(3, skipEndWarnings.Count);
+        Assert.All(skipEndWarnings, w => Assert.Equal(DiagnosticSeverity.Warning, w.Severity));
+
+        // Stray [SKIPEND] emits zero bytecode instructions (identical instruction stream to clean script).
+        CompilationResult cleanRes = CompilerTestHarness.CompileSingleErb(erbClean, erhSource: erh, throwOnError: true);
+        Assert.Equal(cleanRes.Module.Instructions.ToArray(), strayRes.Module.Instructions.ToArray());
+
+        ExecutedRun run = CompilerTestHarness.CompileAndRun(erbWithStraySkipEnds, erhSource: erh);
+        Assert.Equal(10L, run.GetInt("A", 0));
+        Assert.Equal(20L, run.GetInt("A", 1));
+        Assert.Equal(30L, run.GetInt("A", 2));
+        Assert.Equal(40L, run.GetInt("A", 3));
+        Assert.Equal(50L, run.GetInt("A", 4));
+    }
+
+    [Fact]
     public void Lexer_ParsesHex_Binary_BitShift1pN_Exponent1eN_AndFullWidthSpaceSwitch()
     {
         string erb = """

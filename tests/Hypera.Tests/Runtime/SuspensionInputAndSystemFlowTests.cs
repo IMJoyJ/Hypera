@@ -329,4 +329,57 @@ public sealed class SuspensionInputAndSystemFlowTests
 
         Assert.Equal(12345678L, engine.FastVariables.GetInt("FLAG", 10));
     }
+
+    [Fact]
+    public void SystemFlowController_BeginUnknownPhase_FaultsBeforeUnwindingCallStackOrMutatingState()
+    {
+        var mb = new TestModuleBuilder();
+
+        int innerId = mb.AddFunction("INNER", b =>
+        {
+            b.Emit(Instruction.Simple(OpCode.BeginSystemPhase, immediate: (int)SystemPhaseKind.Unknown));
+            b.Emit(Instruction.Simple(OpCode.ReturnVoid));
+        });
+
+        int outerId = mb.AddFunction("OUTER", b =>
+        {
+            b.Emit(Instruction.Reg4(OpCode.Call, a: 0, b: 0, c: 0, d: 0, immediate: innerId));
+            b.Emit(Instruction.Simple(OpCode.ReturnVoid));
+        });
+
+        int skippedId = mb.AddFunction("SKIPPED_UNKNOWN_BEGIN", b =>
+        {
+            int jumpIdx = b.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
+            b.Emit(Instruction.Simple(OpCode.BeginSystemPhase, immediate: (int)SystemPhaseKind.Unknown));
+            int endPc = b.Emit(Instruction.Simple(OpCode.ReturnVoid));
+            b.Patch(jumpIdx, Instruction.Simple(OpCode.Jump, immediate: endPc));
+        });
+
+        using EmueraEngine engine = mb.BuildEngine();
+
+        // Unexecuted Unknown BEGIN does not fault.
+        engine.PushEntryFrame(engine.Module.Functions[skippedId]);
+        Assert.Equal(EngineStepStatus.Completed, engine.Step());
+        Assert.Null(engine.FaultException);
+
+        // Executing Unknown BEGIN inside nested frames faults BEFORE unwinding call stack or mutating SystemFlow state.
+        engine.PushEntryFrame(engine.Module.Functions[outerId]);
+        SystemFlowState stateBefore = engine.SystemFlow.State;
+        SystemPhaseKind phaseBefore = engine.SystemFlow.CurrentPhase;
+
+        Assert.Equal(EngineStepStatus.Faulted, engine.Step());
+        Assert.IsType<InvalidOperationException>(engine.FaultException);
+        Assert.Equal(2, engine.CallStack.Count);
+        Assert.Equal("OUTER", engine.CallStack[0].FunctionName);
+        Assert.Equal("INNER", engine.CallStack[1].FunctionName);
+        Assert.Equal(stateBefore, engine.SystemFlow.State);
+        Assert.Equal(phaseBefore, engine.SystemFlow.CurrentPhase);
+
+        // Direct BeginPhase(Unknown) and unsupported enum value also throw without unwinding.
+        Assert.Throws<InvalidOperationException>(() => engine.SystemFlow.BeginPhase(SystemPhaseKind.Unknown));
+        Assert.Throws<ArgumentOutOfRangeException>(() => engine.SystemFlow.BeginPhase((SystemPhaseKind)99));
+        Assert.Equal(2, engine.CallStack.Count);
+        Assert.Equal(stateBefore, engine.SystemFlow.State);
+        Assert.Equal(phaseBefore, engine.SystemFlow.CurrentPhase);
+    }
 }

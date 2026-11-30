@@ -151,6 +151,20 @@ public sealed class ResolvedVariable
     public ImmutableArray<long> DefaultIntValues { get; init; } = [];
     public ImmutableArray<string> DefaultStrValues { get; init; } = [];
 
+    /// <summary>
+    /// Compile-time-only runtime initializer expressions for non-CONST <c>FunctionDynamic</c>
+    /// <c>#DIM</c>/<c>#DIMS</c> elements that cannot fold at compile time (never serialized into <c>.heb</c>).
+    /// </summary>
+    public ImmutableArray<ExprNode?> RuntimeInitExprs { get; init; } = [];
+
+    /// <summary>
+    /// Compile-time-only deferred initializer token slices for non-CONST <c>FunctionDynamic</c>
+    /// <c>#DIM</c>/<c>#DIMS</c> elements referencing symbols bound after Phase 2
+    /// (e.g., <c>ARG</c>, <c>ARGS</c>, <c>LOCAL</c>, <c>LOCALS</c>, or forward-declared <c>#FUNCTION</c>s).
+    /// Never serialized into <c>.heb</c>.
+    /// </summary>
+    public ImmutableArray<DeferredRuntimeInitTokens?> DeferredRuntimeInits { get; init; } = [];
+
     public bool IsScalarZeroDim => !IsCharaData && ArrayRank == 0;
 
     public VariableSlotDescriptor ToDescriptor() =>
@@ -167,6 +181,16 @@ public sealed class ResolvedVariable
             DefaultIntValues,
             DefaultStrValues);
 }
+
+/// <summary>
+/// Compile-time-only deferred token slice for a non-CONST <c>FunctionDynamic</c> <c>#DIM</c>/<c>#DIMS</c>
+/// initializer element parsed during Phase 4 prologue emission after <c>ARG</c>/<c>LOCAL</c> binding.
+/// </summary>
+public sealed record DeferredRuntimeInitTokens(
+    ImmutableArray<ErbToken> Tokens,
+    SourceSpan FallbackSpan,
+    string? FilePath,
+    string? RawLineText);
 
 /// <summary>
 /// Represents a <c>#DEFINE</c> token-replacement macro declared in an <c>.ERH</c> header.
