@@ -1,4 +1,8 @@
 using System.IO;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Hypera.Configuration;
+using Hypera.Data;
 
 namespace Hypera.Packager;
 
@@ -22,7 +26,8 @@ public sealed record PackagerLaunchOptions(
     IReadOnlyList<string>? ExcludePaths = null,
     string LanguageCode = PackagerStrings.DefaultLanguage,
     string? CliErrorMessage = null,
-    bool IncludeDotDirectories = false);
+    bool IncludeDotDirectories = false,
+    CompilerOptionsOverride? CompilerOptionsOverride = null);
 
 /// <summary>
 /// Parses command-line arguments for both Windows Explorer <c>%1</c> drag-drop auto-pack
@@ -30,6 +35,12 @@ public sealed record PackagerLaunchOptions(
 /// </summary>
 public static class PackagerCliArgs
 {
+    private static readonly JsonSerializerOptions StrictOverrideJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
     public static PackagerLaunchOptions Parse(string[] args)
     {
         if (args is null || args.Length == 0)
@@ -43,9 +54,18 @@ public static class PackagerCliArgs
         bool hasVersion = false;
         bool compiledOnly = true;
         bool compress = true;
-        bool includeDotDirectories = false;
+        bool includeDotDirectoriesFlag = false;
         bool hasNewRandom = false;
         bool hasOldRandom = false;
+        bool hasSkiaReal = false;
+        bool hasNoSkiaReal = false;
+        bool hasCompatiErrorLine = false;
+        bool hasNoCompatiErrorLine = false;
+        bool hasUseScopedVar = false;
+        bool hasNoUseScopedVar = false;
+        ReduceArgumentOnLoadFlag? reduceArgOnLoad = null;
+        DisplayWarningFlag? functionNotFoundWarning = null;
+        CompilerOptionsOverride? jsonBaseOverride = null;
         string? explicitOutput = null;
         string? positionalPath = null;
         var excludes = new List<string>();
@@ -128,7 +148,100 @@ public static class PackagerCliArgs
             if (arg.Equals("--include-dot-dirs", StringComparison.OrdinalIgnoreCase) ||
                 arg.Equals("--include-vcs", StringComparison.OrdinalIgnoreCase))
             {
-                includeDotDirectories = true;
+                includeDotDirectoriesFlag = true;
+                continue;
+            }
+
+            if (arg.Equals("--skia-real", StringComparison.OrdinalIgnoreCase))
+            {
+                hasSkiaReal = true;
+                continue;
+            }
+
+            if (arg.Equals("--no-skia-real", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoSkiaReal = true;
+                continue;
+            }
+
+            if (arg.Equals("--compati-error-line", StringComparison.OrdinalIgnoreCase))
+            {
+                hasCompatiErrorLine = true;
+                continue;
+            }
+
+            if (arg.Equals("--no-compati-error-line", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoCompatiErrorLine = true;
+                continue;
+            }
+
+            if (arg.Equals("--use-scoped-var", StringComparison.OrdinalIgnoreCase))
+            {
+                hasUseScopedVar = true;
+                continue;
+            }
+
+            if (arg.Equals("--no-use-scoped-var", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoUseScopedVar = true;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, "--reduce-arg-on-load", out string? rawReduceArg, out bool missingReduceArg))
+            {
+                if (missingReduceArg)
+                {
+                    return Invalid("Missing value for '--reduce-arg-on-load'. Expected one of: no, once, yes.");
+                }
+
+                if (!TryParseReduceArgOnLoad(rawReduceArg!, out ReduceArgumentOnLoadFlag parsedReduceArg))
+                {
+                    return Invalid($"Invalid value '{rawReduceArg}' for '--reduce-arg-on-load'. Expected one of: no, once, yes.");
+                }
+
+                reduceArgOnLoad = parsedReduceArg;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, "--function-not-found", out string? rawFnNotFound, out bool missingFnNotFound))
+            {
+                if (missingFnNotFound)
+                {
+                    return Invalid("Missing value for '--function-not-found'. Expected one of: ignore, later, once, display.");
+                }
+
+                if (!TryParseFunctionNotFoundWarning(rawFnNotFound!, out DisplayWarningFlag parsedFnNotFound))
+                {
+                    return Invalid($"Invalid value '{rawFnNotFound}' for '--function-not-found'. Expected one of: ignore, later, once, display.");
+                }
+
+                functionNotFoundWarning = parsedFnNotFound;
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, "--compiler-options-json", out string? rawJson, out bool missingJson))
+            {
+                if (missingJson || string.IsNullOrWhiteSpace(rawJson))
+                {
+                    return Invalid("Missing value for '--compiler-options-json'.");
+                }
+
+                try
+                {
+                    CompilerOptionsOverride? parsed = JsonSerializer.Deserialize<CompilerOptionsOverride>(rawJson, StrictOverrideJsonOptions);
+                    if (parsed is null)
+                    {
+                        return Invalid("Invalid JSON object for '--compiler-options-json'.");
+                    }
+
+                    jsonBaseOverride = jsonBaseOverride is null ? parsed : jsonBaseOverride.MergeWith(parsed);
+                }
+                catch (JsonException ex)
+                {
+                    return Invalid($"Invalid JSON for '--compiler-options-json': {ex.Message}");
+                }
+
                 continue;
             }
 
@@ -184,17 +297,48 @@ public static class PackagerCliArgs
             return Invalid("Cannot specify both '--new-random' and '--old-random' at the same time.");
         }
 
-        RandomModeOverride randomMode = hasNewRandom
-            ? RandomModeOverride.NewRandom
-            : hasOldRandom
-                ? RandomModeOverride.OldSfmt
-                : RandomModeOverride.FollowSettingJson;
+        if (hasSkiaReal && hasNoSkiaReal)
+        {
+            return Invalid("Cannot specify both '--skia-real' and '--no-skia-real' at the same time.");
+        }
+
+        if (hasCompatiErrorLine && hasNoCompatiErrorLine)
+        {
+            return Invalid("Cannot specify both '--compati-error-line' and '--no-compati-error-line' at the same time.");
+        }
+
+        if (hasUseScopedVar && hasNoUseScopedVar)
+        {
+            return Invalid("Cannot specify both '--use-scoped-var' and '--no-use-scoped-var' at the same time.");
+        }
+
+        var cliOverlay = new CompilerOptionsOverride
+        {
+            UseNewRandom = hasNewRandom ? true : hasOldRandom ? false : null,
+            IncludeDotDirectories = includeDotDirectoriesFlag ? true : null,
+            ReduceArgumentOnLoad = reduceArgOnLoad,
+            FunctionNotFoundWarning = functionNotFoundWarning,
+            SkiaRealNumericProfile = hasSkiaReal ? true : hasNoSkiaReal ? false : null,
+            CompatiErrorLine = hasCompatiErrorLine ? true : hasNoCompatiErrorLine ? false : null,
+            UseScopedVariableInstruction = hasUseScopedVar ? true : hasNoUseScopedVar ? false : null,
+        };
+
+        CompilerOptionsOverride merged = (jsonBaseOverride ?? new CompilerOptionsOverride()).MergeWith(cliOverlay);
+        CompilerOptionsOverride? effectiveOverride = merged.HasAnyOverride ? merged : null;
+
+        RandomModeOverride randomMode = effectiveOverride?.UseNewRandom switch
+        {
+            true => RandomModeOverride.NewRandom,
+            false => RandomModeOverride.OldSfmt,
+            null => RandomModeOverride.FollowSettingJson,
+        };
+        bool effectiveIncludeDotDirectories = effectiveOverride?.IncludeDotDirectories == true;
 
         if (hasCliPack)
         {
             if (string.IsNullOrWhiteSpace(positionalPath))
             {
-                return Invalid("Usage: Hypera.Packager --cli-pack <game-directory> [-o <output.hep>] [--no-compress] [--no-compiled-only] [--new-random|--old-random] [--include-dot-dirs] [--exclude <path>]");
+                return Invalid("Usage: Hypera.Packager --cli-pack <game-directory> [-o <output.hep>] [--no-compress] [--no-compiled-only] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--include-dot-dirs] [--exclude <path>]");
             }
 
             string resolvedSource = TryGetFullPath(positionalPath);
@@ -212,7 +356,8 @@ public static class PackagerCliArgs
                 RandomMode: randomMode,
                 ExcludePaths: excludes,
                 LanguageCode: language,
-                IncludeDotDirectories: includeDotDirectories);
+                IncludeDotDirectories: effectiveIncludeDotDirectories,
+                CompilerOptionsOverride: effectiveOverride);
         }
 
         if (!string.IsNullOrWhiteSpace(positionalPath))
@@ -232,7 +377,8 @@ public static class PackagerCliArgs
                 RandomMode: randomMode,
                 ExcludePaths: excludes,
                 LanguageCode: language,
-                IncludeDotDirectories: includeDotDirectories);
+                IncludeDotDirectories: effectiveIncludeDotDirectories,
+                CompilerOptionsOverride: effectiveOverride);
         }
 
         return new PackagerLaunchOptions(
@@ -245,7 +391,97 @@ public static class PackagerCliArgs
             RandomMode: randomMode,
             ExcludePaths: excludes,
             LanguageCode: language,
-            IncludeDotDirectories: includeDotDirectories);
+            IncludeDotDirectories: effectiveIncludeDotDirectories,
+            CompilerOptionsOverride: effectiveOverride);
+    }
+
+    private static bool TryReadOptionValue(
+        string[] args,
+        ref int index,
+        string optionName,
+        out string? value,
+        out bool missingValue)
+    {
+        string arg = args[index];
+        if (arg.Equals(optionName, StringComparison.OrdinalIgnoreCase))
+        {
+            if (index + 1 >= args.Length)
+            {
+                value = null;
+                missingValue = true;
+                return true;
+            }
+
+            value = args[++index];
+            missingValue = false;
+            return true;
+        }
+
+        string prefix = optionName + "=";
+        if (arg.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+        {
+            value = arg[prefix.Length..];
+            missingValue = value.Length == 0;
+            return true;
+        }
+
+        value = null;
+        missingValue = false;
+        return false;
+    }
+
+    private static bool TryParseReduceArgOnLoad(string raw, out ReduceArgumentOnLoadFlag result)
+    {
+        if (raw.Equals("no", StringComparison.OrdinalIgnoreCase))
+        {
+            result = ReduceArgumentOnLoadFlag.NO;
+            return true;
+        }
+
+        if (raw.Equals("once", StringComparison.OrdinalIgnoreCase))
+        {
+            result = ReduceArgumentOnLoadFlag.ONCE;
+            return true;
+        }
+
+        if (raw.Equals("yes", StringComparison.OrdinalIgnoreCase))
+        {
+            result = ReduceArgumentOnLoadFlag.YES;
+            return true;
+        }
+
+        result = default;
+        return false;
+    }
+
+    private static bool TryParseFunctionNotFoundWarning(string raw, out DisplayWarningFlag result)
+    {
+        if (raw.Equals("ignore", StringComparison.OrdinalIgnoreCase))
+        {
+            result = DisplayWarningFlag.IGNORE;
+            return true;
+        }
+
+        if (raw.Equals("later", StringComparison.OrdinalIgnoreCase))
+        {
+            result = DisplayWarningFlag.LATER;
+            return true;
+        }
+
+        if (raw.Equals("once", StringComparison.OrdinalIgnoreCase))
+        {
+            result = DisplayWarningFlag.ONCE;
+            return true;
+        }
+
+        if (raw.Equals("display", StringComparison.OrdinalIgnoreCase))
+        {
+            result = DisplayWarningFlag.DISPLAY;
+            return true;
+        }
+
+        result = default;
+        return false;
     }
 
     private static PackagerLaunchOptions Invalid(string message) =>

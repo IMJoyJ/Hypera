@@ -282,11 +282,14 @@ public sealed partial class EmueraEngine
             case ConfigCode.CompatiCALLNAME: return comp.CompatiCALLNAME ? 1L : 0L;
             case ConfigCode.CompatiCallEvent: return comp.CompatiCallEvent ? 1L : 0L;
             case ConfigCode.CompatiSPChara: return comp.CompatiSPChara ? 1L : 0L;
+            case ConfigCode.CompatiLinefeedAs1739: return comp.CompatiLinefeedAs1739 ? 1L : 0L;
             case ConfigCode.CompatiFuncArgOptional: return comp.CompatiFuncArgOptional ? 1L : 0L;
             case ConfigCode.CompatiFuncArgAutoConvert: return comp.CompatiFuncArgAutoConvert ? 1L : 0L;
             case ConfigCode.TimesNotRigorousCalculation: return comp.TimesNotRigorousCalculation ? 1L : 0L;
             case ConfigCode.SystemNoTarget: return comp.SystemNoTarget ? 1L : 0L;
             case ConfigCode.SystemIgnoreStringSet: return comp.SystemIgnoreStringSet ? 1L : 0L;
+            case ConfigCode.ReduceArgumentOnLoad: return (long)comp.ReduceArgumentOnLoad;
+            case ConfigCode.FunctionNotFoundWarning: return (long)comp.FunctionNotFoundWarning;
             case ConfigCode.UseERD: return comp.UseERD ? 1L : 0L;
             case ConfigCode.VarsizeDimConfig: return comp.VarsizeDimConfig ? 1L : 0L;
             case ConfigCode.CheckDuplicateIdentifier: return comp.CheckDuplicateIdentifier ? 1L : 0L;
@@ -294,6 +297,10 @@ public sealed partial class EmueraEngine
             case ConfigCode.AllowFunctionOverloading: return comp.AllowFunctionOverloading ? 1L : 0L;
             case ConfigCode.WarnFunctionOverloading: return comp.WarnFunctionOverloading ? 1L : 0L;
             case ConfigCode.WarnNormalFunctionOverloading: return comp.WarnNormalFunctionOverloading ? 1L : 0L;
+            case ConfigCode.SearchSubdirectory: return comp.SearchSubdirectory ? 1L : 0L;
+            case ConfigCode.SortWithFilename: return comp.SortWithFilename ? 1L : 0L;
+            case ConfigCode.UseRenameFile: return comp.UseRenameFile ? 1L : 0L;
+            case ConfigCode.UseReplaceFile: return comp.UseReplaceFile ? 1L : 0L;
         }
 
         object? raw = null;
@@ -338,6 +345,8 @@ public sealed partial class EmueraEngine
             case ConfigCode.TitleMenuString1: return rep.TitleMenuString1;
             case ConfigCode.TimeupLabel: return rep.TimeupLabel;
             case ConfigCode.ReplaceContinuationBR: return Module.CompilerOptions.ReplaceContinuationBR;
+            case ConfigCode.ReduceArgumentOnLoad: return Module.CompilerOptions.ReduceArgumentOnLoad.ToString();
+            case ConfigCode.FunctionNotFoundWarning: return Module.CompilerOptions.FunctionNotFoundWarning.ToString();
         }
 
         object? raw = null;

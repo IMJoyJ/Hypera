@@ -89,23 +89,25 @@ public static class PackagerService
             return ValidationFailure(sourceDir, outputHepPath, "ValidationOutputIsDirectory", $"Output path is an existing directory: '{outputHepPath}'.");
         }
 
+        IReadOnlyList<(string Key, string Value)>? appliedOverrides = null;
         try
         {
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new PackProgress("StageLoadingConfig"));
 
-            using var vfs = new PhysicalDirectoryVfs(sourceDir, includeDotDirectories: request.IncludeDotDirectories);
+            CompilerOptionsOverride? effectiveOverride = ResolveEffectiveOverride(request);
+            appliedOverrides = effectiveOverride?.DescribeOverrides();
+            bool initialIncludeDotDirs = effectiveOverride?.IncludeDotDirectories ?? false;
+
+            using var vfs = new PhysicalDirectoryVfs(sourceDir, includeDotDirectories: initialIncludeDotDirs);
             ConfigLoadResult config = ConfigLoader.Default.Load(vfs);
-            CompilerOptions compilerOptions = request.RandomMode switch
-            {
-                RandomModeOverride.OldSfmt => config.CompilerOptions with { UseNewRandom = false },
-                RandomModeOverride.NewRandom => config.CompilerOptions with { UseNewRandom = true },
-                _ => config.CompilerOptions,
-            };
-            if (request.IncludeDotDirectories)
-            {
-                compilerOptions = compilerOptions with { IncludeDotDirectories = true };
-            }
+            CompilerOptions compilerOptions = effectiveOverride is not null
+                ? effectiveOverride.ApplyTo(config.CompilerOptions)
+                : config.CompilerOptions;
+            ConfigLoadResult effectiveConfig = ReferenceEquals(compilerOptions, config.CompilerOptions)
+                ? config
+                : config with { CompilerOptions = compilerOptions };
+            bool effectiveIncludeDotDirs = compilerOptions.IncludeDotDirectories;
 
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new PackProgress("StageLoadingCsv"));
@@ -114,7 +116,7 @@ public static class PackagerService
             cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new PackProgress("StageCompiling"));
             CompilerExternalContext external = CompilerExternalContext.FromGameData(gameData, compilerOptions.IgnoreCase);
-            var compiler = new ErbProjectCompiler(compilerOptions, external);
+            var compiler = new ErbProjectCompiler(compilerOptions, external, effectiveConfig, gameData);
             CompilationResult compileResult = compiler.CompileProject(vfs, throwOnError: true);
 
             cancellationToken.ThrowIfCancellationRequested();
@@ -130,7 +132,7 @@ public static class PackagerService
                 outputHepPath,
                 request.CompiledOnly,
                 request.ExcludePaths,
-                request.IncludeDotDirectories);
+                effectiveIncludeDotDirs);
 
             ArchivePackageHeader header = HepPackageWriter.PackDirectory(
                 sourceDirectory: sourceDir,
@@ -139,7 +141,7 @@ public static class PackagerService
                 prebuiltBytecodeVirtualPath: HepPackageWriter.DefaultPrebuiltBytecodePath,
                 compress: request.Compress,
                 includeFileFilter: filter,
-                includeDotDirectories: request.IncludeDotDirectories);
+                includeDotDirectories: effectiveIncludeDotDirs);
 
             long sizeBytes = new FileInfo(outputHepPath).Length;
             int warnings = compileResult.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
@@ -155,7 +157,8 @@ public static class PackagerService
                 IncludesPrebuiltBytecode: hasBytecode,
                 WarningCount: warnings,
                 ErrorCount: 0,
-                Diagnostics: compileResult.Diagnostics);
+                Diagnostics: compileResult.Diagnostics,
+                AppliedCompilerOverrides: appliedOverrides);
         }
         catch (OperationCanceledException)
         {
@@ -178,7 +181,8 @@ public static class PackagerService
                 ErrorCount: errors,
                 Diagnostics: ex.Diagnostics,
                 ErrorMessage: ex.Message,
-                Exception: ex);
+                Exception: ex,
+                AppliedCompilerOverrides: appliedOverrides);
         }
         catch (Exception ex)
         {
@@ -197,6 +201,26 @@ public static class PackagerService
                 ErrorMessage: ex.Message,
                 Exception: ex);
         }
+    }
+
+    internal static CompilerOptionsOverride? ResolveEffectiveOverride(PackRequest request)
+    {
+        CompilerOptionsOverride effective = request.CompilerOptionsOverride ?? new CompilerOptionsOverride();
+        if (request.RandomMode == RandomModeOverride.OldSfmt)
+        {
+            effective = effective with { UseNewRandom = false };
+        }
+        else if (request.RandomMode == RandomModeOverride.NewRandom)
+        {
+            effective = effective with { UseNewRandom = true };
+        }
+
+        if (request.IncludeDotDirectories)
+        {
+            effective = effective with { IncludeDotDirectories = true };
+        }
+
+        return effective.HasAnyOverride ? effective : null;
     }
 
     private static Func<string, bool>? BuildIncludeFilter(

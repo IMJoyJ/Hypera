@@ -2,10 +2,10 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Hypera HEP Packager"
-        Width="900"
-        Height="720"
-        MinWidth="720"
-        MinHeight="580"
+        Width="940"
+        Height="790"
+        MinWidth="740"
+        MinHeight="620"
         WindowStartupLocation="CenterScreen"
         Background="{StaticResource BgRootBrush}"
         Foreground="{StaticResource TextPrimaryBrush}"
@@ -197,25 +197,220 @@
 
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
-                        <ColumnDefinition Width="230" />
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="14" />
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="Auto" />
+                        <RowDefinition Height="8" />
+                        <RowDefinition Height="Auto" />
+                    </Grid.RowDefinitions>
 
-                    <TextBlock x:Name="RandomModeLabelText"
-                               Grid.Column="0"
-                               VerticalAlignment="Center"
-                               FontSize="13"
-                               Foreground="{StaticResource TextSecondaryBrush}" />
-                    <ComboBox x:Name="RandomModeComboBox"
-                              Grid.Column="1"
-                              Height="32"
-                              Style="{StaticResource ModernComboBoxStyle}"
-                              SelectedIndex="0">
-                        <ComboBoxItem x:Name="RandomFollowItem" Tag="FollowSettingJson" />
-                        <ComboBoxItem x:Name="RandomOldSfmtItem" Tag="OldSfmt" />
-                        <ComboBoxItem x:Name="RandomNewItem" Tag="NewRandom" />
-                    </ComboBox>
+                    <!-- Row 0, Col 0: UseNewRandom -->
+                    <StackPanel Grid.Row="0" Grid.Column="0">
+                        <TextBlock x:Name="RandomModeLabelText"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Margin="0,0,0,4" />
+                        <ComboBox x:Name="RandomModeComboBox"
+                                  Height="30"
+                                  Style="{StaticResource ModernComboBoxStyle}"
+                                  SelectedIndex="0"
+                                  SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                            <ComboBoxItem x:Name="RandomFollowItem" Tag="FollowSettingJson" />
+                            <ComboBoxItem x:Name="RandomOldSfmtItem" Tag="OldSfmt" />
+                            <ComboBoxItem x:Name="RandomNewItem" Tag="NewRandom" />
+                        </ComboBox>
+                    </StackPanel>
+
+                    <!-- Row 0, Col 2: SkiaRealNumericProfile -->
+                    <StackPanel Grid.Row="0" Grid.Column="2">
+                        <TextBlock x:Name="SkiaRealProfileLabelText"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Margin="0,0,0,4" />
+                        <ComboBox x:Name="SkiaRealProfileComboBox"
+                                  Height="30"
+                                  Style="{StaticResource ModernComboBoxStyle}"
+                                  SelectedIndex="0"
+                                  SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                            <ComboBoxItem Tag="Default" />
+                            <ComboBoxItem Tag="True" />
+                            <ComboBoxItem Tag="False" />
+                        </ComboBox>
+                    </StackPanel>
+
+                    <!-- Row 2, Col 0: ReduceArgumentOnLoad -->
+                    <StackPanel Grid.Row="2" Grid.Column="0">
+                        <TextBlock x:Name="ReduceArgOnLoadLabelText"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Margin="0,0,0,4" />
+                        <ComboBox x:Name="ReduceArgOnLoadComboBox"
+                                  Height="30"
+                                  Style="{StaticResource ModernComboBoxStyle}"
+                                  SelectedIndex="0"
+                                  SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                            <ComboBoxItem x:Name="ReduceArgFollowItem" Tag="Default" />
+                            <ComboBoxItem x:Name="ReduceArgNoItem" Tag="NO" />
+                            <ComboBoxItem x:Name="ReduceArgOnceItem" Tag="ONCE" />
+                            <ComboBoxItem x:Name="ReduceArgYesItem" Tag="YES" />
+                        </ComboBox>
+                    </StackPanel>
+
+                    <!-- Row 2, Col 2: FunctionNotFoundWarning -->
+                    <StackPanel Grid.Row="2" Grid.Column="2">
+                        <TextBlock x:Name="FunctionNotFoundLabelText"
+                                   FontSize="12"
+                                   Foreground="{StaticResource TextSecondaryBrush}"
+                                   Margin="0,0,0,4" />
+                        <ComboBox x:Name="FunctionNotFoundComboBox"
+                                  Height="30"
+                                  Style="{StaticResource ModernComboBoxStyle}"
+                                  SelectedIndex="0"
+                                  SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                            <ComboBoxItem x:Name="FnNotFoundFollowItem" Tag="Default" />
+                            <ComboBoxItem x:Name="FnNotFoundIgnoreItem" Tag="IGNORE" />
+                            <ComboBoxItem x:Name="FnNotFoundLaterItem" Tag="LATER" />
+                            <ComboBoxItem x:Name="FnNotFoundOnceItem" Tag="ONCE" />
+                            <ComboBoxItem x:Name="FnNotFoundDisplayItem" Tag="DISPLAY" />
+                        </ComboBox>
+                    </StackPanel>
                 </Grid>
+
+                <!-- Collapsible Advanced Compile-Time Constant Overrides -->
+                <Expander x:Name="AdvancedCompilerExpander"
+                          Style="{StaticResource ModernExpanderStyle}"
+                          IsExpanded="False"
+                          Margin="0,0,0,10">
+                    <StackPanel>
+                        <ScrollViewer MaxHeight="165" VerticalScrollBarVisibility="Auto">
+                            <Grid Margin="0,2,6,4">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="*" />
+                                    <ColumnDefinition Width="14" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="6" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="6" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="6" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="6" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="6" />
+                                    <RowDefinition Height="Auto" />
+                                </Grid.RowDefinitions>
+
+                                <StackPanel Grid.Row="0" Grid.Column="0">
+                                    <TextBlock x:Name="OptCompatiErrorLineLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="CompatiErrorLineComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Row="0" Grid.Column="2">
+                                    <TextBlock x:Name="OptIgnoreUncalledFunctionLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="IgnoreUncalledFunctionComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="2" Grid.Column="0">
+                                    <TextBlock x:Name="OptAllowFunctionOverloadingLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="AllowFunctionOverloadingComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Row="2" Grid.Column="2">
+                                    <TextBlock x:Name="OptCompatiFuncArgOptionalLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="CompatiFuncArgOptionalComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="4" Grid.Column="0">
+                                    <TextBlock x:Name="OptCompatiFuncArgAutoConvertLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="CompatiFuncArgAutoConvertComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Row="4" Grid.Column="2">
+                                    <TextBlock x:Name="OptCompatiCallEventLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="CompatiCallEventComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="6" Grid.Column="0">
+                                    <TextBlock x:Name="OptUseErdLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="UseErdComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Row="6" Grid.Column="2">
+                                    <TextBlock x:Name="OptUseScopedVarLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="UseScopedVarComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="8" Grid.Column="0">
+                                    <TextBlock x:Name="OptUseButtonFocusBgLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="UseButtonFocusBgComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Row="8" Grid.Column="2">
+                                    <TextBlock x:Name="OptIgnoreCaseLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="IgnoreCaseComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="10" Grid.Column="0">
+                                    <TextBlock x:Name="OptSifBlankLineLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="SifBlankLineComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem x:Name="SifFollowItem" Tag="Default" />
+                                        <ComboBoxItem x:Name="SifStandardItem" Tag="Standard" />
+                                        <ComboBoxItem x:Name="SifEramakerItem" Tag="Eramaker" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Row="10" Grid.Column="2" VerticalAlignment="Bottom">
+                                    <Button x:Name="ResetCompilerOverridesButton"
+                                            Style="{StaticResource SecondaryButtonStyle}"
+                                            Padding="10,4"
+                                            FontSize="12"
+                                            HorizontalAlignment="Right"
+                                            Click="ResetCompilerOverridesButton_Click" />
+                                </StackPanel>
+                            </Grid>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Expander>
 
                 <Grid>
                     <Grid.ColumnDefinitions>
@@ -233,7 +428,7 @@
                     <Grid Grid.Column="1">
                         <TextBox x:Name="ExcludesTextBox"
                                  Style="{StaticResource ModernTextBoxStyle}"
-                                 Height="48"
+                                 Height="40"
                                  AcceptsReturn="True"
                                  VerticalContentAlignment="Top"
                                  VerticalScrollBarVisibility="Auto"

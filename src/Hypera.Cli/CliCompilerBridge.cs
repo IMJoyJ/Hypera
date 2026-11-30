@@ -1,5 +1,6 @@
 using Hypera.Bytecode;
 using Hypera.Compiler;
+using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.VirtualFs;
 
@@ -16,29 +17,38 @@ public static class CliCompilerBridge
         bool? useNewRandomOverride = null,
         bool includeDotDirectories = false,
         ReduceArgumentOnLoadFlag? reduceArgumentOnLoadOverride = null,
-        bool? skiaRealNumericProfileOverride = null) =>
+        bool? skiaRealNumericProfileOverride = null,
+        DisplayWarningFlag? functionNotFoundWarningOverride = null,
+        CompilerOptionsOverride? compilerOptionsOverride = null) =>
         CompileDirectoryWithResult(
             gameDirectory,
             useNewRandomOverride,
             includeDotDirectories,
             reduceArgumentOnLoadOverride,
-            skiaRealNumericProfileOverride).Module;
+            skiaRealNumericProfileOverride,
+            functionNotFoundWarningOverride,
+            compilerOptionsOverride).Module;
 
     public static CompilationResult CompileDirectoryWithResult(
         string gameDirectory,
         bool? useNewRandomOverride = null,
         bool includeDotDirectories = false,
         ReduceArgumentOnLoadFlag? reduceArgumentOnLoadOverride = null,
-        bool? skiaRealNumericProfileOverride = null)
+        bool? skiaRealNumericProfileOverride = null,
+        DisplayWarningFlag? functionNotFoundWarningOverride = null,
+        CompilerOptionsOverride? compilerOptionsOverride = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gameDirectory);
-        using var vfs = new PhysicalDirectoryVfs(gameDirectory, includeDotDirectories: includeDotDirectories);
+        bool effectiveIncludeDotDirs = includeDotDirectories || (compilerOptionsOverride?.IncludeDotDirectories == true);
+        using var vfs = new PhysicalDirectoryVfs(gameDirectory, includeDotDirectories: effectiveIncludeDotDirs);
         return CompileVfsWithResult(
             vfs,
             useNewRandomOverride,
             includeDotDirectories,
             reduceArgumentOnLoadOverride,
-            skiaRealNumericProfileOverride);
+            skiaRealNumericProfileOverride,
+            functionNotFoundWarningOverride,
+            compilerOptionsOverride);
     }
 
     public static BytecodeModule CompileVfs(
@@ -46,33 +56,46 @@ public static class CliCompilerBridge
         bool? useNewRandomOverride = null,
         bool includeDotDirectories = false,
         ReduceArgumentOnLoadFlag? reduceArgumentOnLoadOverride = null,
-        bool? skiaRealNumericProfileOverride = null) =>
+        bool? skiaRealNumericProfileOverride = null,
+        DisplayWarningFlag? functionNotFoundWarningOverride = null,
+        CompilerOptionsOverride? compilerOptionsOverride = null) =>
         CompileVfsWithResult(
             vfs,
             useNewRandomOverride,
             includeDotDirectories,
             reduceArgumentOnLoadOverride,
-            skiaRealNumericProfileOverride).Module;
+            skiaRealNumericProfileOverride,
+            functionNotFoundWarningOverride,
+            compilerOptionsOverride).Module;
 
     public static CompilationResult CompileVfsWithResult(
         IVirtualFileSystem vfs,
         bool? useNewRandomOverride = null,
         bool includeDotDirectories = false,
         ReduceArgumentOnLoadFlag? reduceArgumentOnLoadOverride = null,
-        bool? skiaRealNumericProfileOverride = null)
+        bool? skiaRealNumericProfileOverride = null,
+        DisplayWarningFlag? functionNotFoundWarningOverride = null,
+        CompilerOptionsOverride? compilerOptionsOverride = null)
     {
         ArgumentNullException.ThrowIfNull(vfs);
         ConfigLoadResult config = ConfigLoader.Default.Load(vfs);
-        Configuration.CompilerOptions compilerOptions = config.CompilerOptions with
+        CompilerOptions baseOptions = compilerOptionsOverride is not null
+            ? compilerOptionsOverride.ApplyTo(config.CompilerOptions)
+            : config.CompilerOptions;
+        CompilerOptions compilerOptions = baseOptions with
         {
-            UseNewRandom = useNewRandomOverride ?? config.CompilerOptions.UseNewRandom,
-            IncludeDotDirectories = includeDotDirectories || config.CompilerOptions.IncludeDotDirectories,
-            ReduceArgumentOnLoad = reduceArgumentOnLoadOverride ?? config.CompilerOptions.ReduceArgumentOnLoad,
-            SkiaRealNumericProfile = skiaRealNumericProfileOverride ?? config.CompilerOptions.SkiaRealNumericProfile,
+            UseNewRandom = useNewRandomOverride ?? baseOptions.UseNewRandom,
+            IncludeDotDirectories = includeDotDirectories || baseOptions.IncludeDotDirectories,
+            ReduceArgumentOnLoad = reduceArgumentOnLoadOverride ?? baseOptions.ReduceArgumentOnLoad,
+            FunctionNotFoundWarning = functionNotFoundWarningOverride ?? baseOptions.FunctionNotFoundWarning,
+            SkiaRealNumericProfile = skiaRealNumericProfileOverride ?? baseOptions.SkiaRealNumericProfile,
         };
+        ConfigLoadResult effectiveConfig = ReferenceEquals(compilerOptions, config.CompilerOptions)
+            ? config
+            : config with { CompilerOptions = compilerOptions };
         GameData gameData = CsvGameDataLoader.Default.Load(vfs, compilerOptions);
         CompilerExternalContext external = CompilerExternalContext.FromGameData(gameData, compilerOptions.IgnoreCase);
-        var compiler = new ErbProjectCompiler(compilerOptions, external, config, gameData);
+        var compiler = new ErbProjectCompiler(compilerOptions, external, effectiveConfig, gameData);
         return compiler.CompileProject(vfs, throwOnError: true);
     }
 }

@@ -1,5 +1,7 @@
 using System.IO;
 using Hypera.Bytecode;
+using Hypera.Configuration;
+using Hypera.Data;
 using Hypera.Persistence;
 using Hypera.VirtualFs;
 using Xunit;
@@ -247,6 +249,93 @@ public sealed class PackagerServiceTests : IDisposable
             Assert.True(archive.FileExists(".vscode/settings.json"));
             BytecodeModule mod = BytecodeSerializer.Deserialize(archive.ReadAllBytes("game.heb"));
             Assert.True(mod.CompilerOptions.IncludeDotDirectories);
+        }
+    }
+
+    [Fact]
+    public void ExecutePack_NewCompileTimeConstants_HonorsReduceArgFunctionNotFoundSkiaRealAndConstantFolding()
+    {
+        // 1. ReduceArgumentOnLoad override: NO defers undeclared assignment arg; YES hard-fails at compile time
+        string deferDir = Path.Combine(_tempRoot, "ReduceArgGame");
+        Directory.CreateDirectory(Path.Combine(deferDir, "ERB"));
+        File.WriteAllText(
+            Path.Combine(deferDir, "ERB", "Title.erb"),
+            "@SYSTEM_TITLE\nIF 0\n    A:0 = UNDECLARED_DEFERRED_SYMBOL\nENDIF\nCALL MISSING_OPTIONAL_FN\nQUIT\n");
+
+        string noReduceHep = Path.Combine(_tempRoot, "no_reduce.hep");
+        PackResult noReduceResult = PackagerService.ExecutePack(new PackRequest(
+            SourceDirectory: deferDir,
+            OutputHepPath: noReduceHep,
+            CompilerOptionsOverride: new CompilerOptionsOverride
+            {
+                ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.NO,
+                FunctionNotFoundWarning = DisplayWarningFlag.DISPLAY,
+            }));
+        Assert.True(noReduceResult.Success, noReduceResult.ErrorMessage);
+        Assert.True(noReduceResult.WarningCount >= 1);
+        using (var archive = new HepArchiveVfs(noReduceHep))
+        {
+            BytecodeModule mod = BytecodeSerializer.Deserialize(archive.ReadAllBytes("game.heb"));
+            Assert.Equal(ReduceArgumentOnLoadFlag.NO, mod.CompilerOptions.ReduceArgumentOnLoad);
+            Assert.Equal(DisplayWarningFlag.DISPLAY, mod.CompilerOptions.FunctionNotFoundWarning);
+        }
+
+        foreach (string lang in new[] { "ja", "zh-CN", "en" })
+        {
+            string summary = DiagnosticFormatter.FormatResult(noReduceResult, lang);
+            Assert.Contains("ReduceArgumentOnLoad=NO", summary, StringComparison.Ordinal);
+            Assert.Contains("FunctionNotFoundWarning=DISPLAY", summary, StringComparison.Ordinal);
+        }
+
+        string eagerReduceHep = Path.Combine(_tempRoot, "eager_reduce.hep");
+        PackResult eagerResult = PackagerService.ExecutePack(new PackRequest(
+            SourceDirectory: deferDir,
+            OutputHepPath: eagerReduceHep,
+            CompilerOptionsOverride: new CompilerOptionsOverride
+            {
+                ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
+            }));
+        Assert.False(eagerResult.Success);
+        Assert.True(eagerResult.HasCompileFailure);
+        Assert.False(File.Exists(eagerReduceHep));
+
+        // 2. SkiaRealNumericProfile + DRAWLINESTR / GETCONFIG constant folding
+        string skiaDir = Path.Combine(_tempRoot, "SkiaAndConfigGame");
+        Directory.CreateDirectory(Path.Combine(skiaDir, "ERB"));
+        Directory.CreateDirectory(Path.Combine(skiaDir, "CSV"));
+        File.WriteAllText(Path.Combine(skiaDir, "CSV", "GameBase.csv"), "タイトル,SkiaPackTest\nバージョン,123\n");
+        File.WriteAllText(
+            Path.Combine(skiaDir, "ERB", "Defs.erh"),
+            "#DIM CONST VER_CONST = GAMEBASE_VERSION\n#DIM CONST LINE_LEN = STRLENS(DRAWLINESTR)\n");
+        File.WriteAllText(
+            Path.Combine(skiaDir, "ERB", "Title.erb"),
+            "@SYSTEM_TITLE\n#DIMF DYNAMIC R = 2.5\nPRINTVL VER_CONST\nPRINTVL LINE_LEN\nPRINTVL R\nQUIT\n");
+
+        string skiaFailHep = Path.Combine(_tempRoot, "skia_off.hep");
+        PackResult skiaOff = PackagerService.ExecutePack(new PackRequest(skiaDir, skiaFailHep));
+        Assert.False(skiaOff.Success);
+
+        string skiaOkHep = Path.Combine(_tempRoot, "skia_on.hep");
+        using var outSkia = new StringWriter();
+        using var errSkia = new StringWriter();
+        int exitCode = Program.ExecuteNonGui(
+            PackagerCliArgs.Parse([
+                "--cli-pack", skiaDir,
+                "-o", skiaOkHep,
+                "--skia-real",
+                "--reduce-arg-on-load", "yes",
+                "--function-not-found", "once",
+            ]),
+            outSkia,
+            errSkia);
+        Assert.Equal(0, exitCode);
+        Assert.True(File.Exists(skiaOkHep));
+        using (var archive = new HepArchiveVfs(skiaOkHep))
+        {
+            BytecodeModule mod = BytecodeSerializer.Deserialize(archive.ReadAllBytes("game.heb"));
+            Assert.True(mod.CompilerOptions.SkiaRealNumericProfile);
+            Assert.Equal(ReduceArgumentOnLoadFlag.YES, mod.CompilerOptions.ReduceArgumentOnLoad);
+            Assert.Equal(DisplayWarningFlag.ONCE, mod.CompilerOptions.FunctionNotFoundWarning);
         }
     }
 }

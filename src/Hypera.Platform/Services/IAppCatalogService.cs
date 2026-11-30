@@ -1,3 +1,4 @@
+using Hypera.Configuration;
 using Hypera.Platform.Domain;
 
 namespace Hypera.Platform.Services;
@@ -58,6 +59,7 @@ public interface IAppCatalogService
         Stream zipArchiveStream,
         string initialChangelog = "",
         long? declaredByteLength = null,
+        CompilerOptionsOverride? compilerOptions = null,
         CancellationToken cancellationToken = default);
 
     Task<GameApp> UpdateAppMetadataAsync(

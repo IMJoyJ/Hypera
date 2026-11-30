@@ -110,6 +110,10 @@
                 }
             </div>
 
+            <CompilerOptionsEditor @bind-Value="_compilerOptions"
+                                   Collapsible="true"
+                                   Disabled="@_submitting" />
+
             @if (_submitting)
             {
                 <MudProgressLinear Indeterminate="true" Color="Color.Primary" />
@@ -148,6 +152,7 @@
     private string _targetLanguageCode = "ja";
     private bool _allowSourceDownload = true;
     private IBrowserFile? _zipFile;
+    private CompilerOptionsOverride? _compilerOptions;
     private long _maxUploadBytes = PlatformSettings.DefaultMaxUploadBytes;
     private bool _submitting;
     private string? _error;
@@ -196,6 +201,7 @@
         {
             PlatformSettings settings = await AuthService.GetSettingsAsync();
             _maxUploadBytes = settings.MaxUploadBytes;
+            _compilerOptions = CompilerOptionsOverride.FromJson(settings.DefaultCompilerOptionsJson);
         }
         catch
         {
@@ -228,6 +234,7 @@
         _error = null;
         try
         {
+            CompilerOptionsOverride effectiveOptions = _compilerOptions ?? new CompilerOptionsOverride();
             await using Stream stream = _zipFile.OpenReadStream(_maxUploadBytes);
             ForkAppResult result = await CatalogService.ForkAppWithPackageAsync(
                 userId: UserId,
@@ -240,7 +247,8 @@
                 allowSourceDownload: _allowSourceDownload,
                 zipArchiveStream: stream,
                 initialChangelog: string.Empty,
-                declaredByteLength: _zipFile.Size);
+                declaredByteLength: _zipFile.Size,
+                compilerOptions: effectiveOptions);
 
             Snackbar.Add(Ui.T("appDetail.uploaded"), Severity.Success);
             MudDialog.Close(DialogResult.Ok(result.App.Id));

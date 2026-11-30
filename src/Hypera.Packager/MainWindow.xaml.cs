@@ -4,6 +4,8 @@ using System.Text;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Media;
+using Hypera.Configuration;
+using Hypera.Data;
 using Microsoft.Win32;
 
 namespace Hypera.Packager;
@@ -19,6 +21,8 @@ public partial class MainWindow : Window
     private bool _updatingOutputInternally;
     private bool _outputPathManuallyEdited;
     private bool _isCopyFeedbackActive;
+    private bool _suppressOverrideEvents;
+    private CompilerOptionsOverride? _baseCompilerOptionsOverride;
 
     public MainWindow(PackagerLaunchOptions launchOptions)
     {
@@ -36,35 +40,85 @@ public partial class MainWindow : Window
 
     private void ApplyInitialLaunchOptions()
     {
-        CompiledOnlyCheckBox.IsChecked = _launchOptions.CompiledOnly;
-        CompressCheckBox.IsChecked = _launchOptions.Compress;
-        IncludeDotDirsCheckBox.IsChecked = _launchOptions.IncludeDotDirectories;
-
-        RandomModeComboBox.SelectedIndex = _launchOptions.RandomMode switch
+        _suppressOverrideEvents = true;
+        try
         {
-            RandomModeOverride.OldSfmt => 1,
-            RandomModeOverride.NewRandom => 2,
-            _ => 0,
-        };
+            _baseCompilerOptionsOverride = _launchOptions.CompilerOptionsOverride;
+            CompilerOptionsOverride? o = _baseCompilerOptionsOverride;
 
-        if (_launchOptions.ExcludePaths is { Count: > 0 } excludes)
-        {
-            ExcludesTextBox.Text = string.Join("; ", excludes);
+            CompiledOnlyCheckBox.IsChecked = _launchOptions.CompiledOnly;
+            CompressCheckBox.IsChecked = _launchOptions.Compress;
+            IncludeDotDirsCheckBox.IsChecked = _launchOptions.IncludeDotDirectories || (o?.IncludeDotDirectories == true);
+
+            RandomModeComboBox.SelectedIndex = _launchOptions.RandomMode switch
+            {
+                RandomModeOverride.OldSfmt => 1,
+                RandomModeOverride.NewRandom => 2,
+                _ => o?.UseNewRandom switch
+                {
+                    false => 1,
+                    true => 2,
+                    null => 0,
+                },
+            };
+
+            SetTriStateBoolIndex(SkiaRealProfileComboBox, o?.SkiaRealNumericProfile);
+            ReduceArgOnLoadComboBox.SelectedIndex = o?.ReduceArgumentOnLoad switch
+            {
+                ReduceArgumentOnLoadFlag.NO => 1,
+                ReduceArgumentOnLoadFlag.ONCE => 2,
+                ReduceArgumentOnLoadFlag.YES => 3,
+                _ => 0,
+            };
+            FunctionNotFoundComboBox.SelectedIndex = o?.FunctionNotFoundWarning switch
+            {
+                DisplayWarningFlag.IGNORE => 1,
+                DisplayWarningFlag.LATER => 2,
+                DisplayWarningFlag.ONCE => 3,
+                DisplayWarningFlag.DISPLAY => 4,
+                _ => 0,
+            };
+
+            SetTriStateBoolIndex(CompatiErrorLineComboBox, o?.CompatiErrorLine);
+            SetTriStateBoolIndex(IgnoreUncalledFunctionComboBox, o?.IgnoreUncalledFunction);
+            SetTriStateBoolIndex(AllowFunctionOverloadingComboBox, o?.AllowFunctionOverloading);
+            SetTriStateBoolIndex(CompatiFuncArgOptionalComboBox, o?.CompatiFuncArgOptional);
+            SetTriStateBoolIndex(CompatiFuncArgAutoConvertComboBox, o?.CompatiFuncArgAutoConvert);
+            SetTriStateBoolIndex(CompatiCallEventComboBox, o?.CompatiCallEvent);
+            SetTriStateBoolIndex(UseErdComboBox, o?.UseERD);
+            SetTriStateBoolIndex(UseScopedVarComboBox, o?.UseScopedVariableInstruction);
+            SetTriStateBoolIndex(UseButtonFocusBgComboBox, o?.UseButtonFocusBackgroundColor);
+            SetTriStateBoolIndex(IgnoreCaseComboBox, o?.IgnoreCase);
+            SifBlankLineComboBox.SelectedIndex = o?.SifBlankLineBehavior switch
+            {
+                SifBlankLineBehavior.EmueraStandard => 1,
+                SifBlankLineBehavior.EramakerBlankLineConsumesCondition => 2,
+                _ => 0,
+            };
+
+            if (_launchOptions.ExcludePaths is { Count: > 0 } excludes)
+            {
+                ExcludesTextBox.Text = string.Join("; ", excludes);
+            }
+
+            if (!string.IsNullOrWhiteSpace(_launchOptions.InitialSourceDirectory))
+            {
+                SourceDirTextBox.Text = _launchOptions.InitialSourceDirectory;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_launchOptions.InitialOutputHepPath))
+            {
+                _updatingOutputInternally = true;
+                OutputPathTextBox.Text = _launchOptions.InitialOutputHepPath;
+                _updatingOutputInternally = false;
+            }
+
+            UpdateExcludesPlaceholderVisibility();
         }
-
-        if (!string.IsNullOrWhiteSpace(_launchOptions.InitialSourceDirectory))
+        finally
         {
-            SourceDirTextBox.Text = _launchOptions.InitialSourceDirectory;
+            _suppressOverrideEvents = false;
         }
-
-        if (!string.IsNullOrWhiteSpace(_launchOptions.InitialOutputHepPath))
-        {
-            _updatingOutputInternally = true;
-            OutputPathTextBox.Text = _launchOptions.InitialOutputHepPath;
-            _updatingOutputInternally = false;
-        }
-
-        UpdateExcludesPlaceholderVisibility();
     }
 
     private async void Window_Loaded(object sender, RoutedEventArgs e)
@@ -134,6 +188,55 @@ public partial class MainWindow : Window
         RandomFollowItem.Content = PackagerStrings.Get(lang, "RandomModeFollow");
         RandomOldSfmtItem.Content = PackagerStrings.Get(lang, "RandomModeOldSfmt");
         RandomNewItem.Content = PackagerStrings.Get(lang, "RandomModeNewRandom");
+
+        SkiaRealProfileLabelText.Text = PackagerStrings.Get(lang, "SkiaRealProfileLabel");
+        SkiaRealProfileComboBox.ToolTip = PackagerStrings.Get(lang, "SkiaRealProfileTooltip");
+        LocalizeTriStateBoolComboBox(SkiaRealProfileComboBox, lang);
+
+        ReduceArgOnLoadLabelText.Text = PackagerStrings.Get(lang, "ReduceArgOnLoadLabel");
+        ReduceArgOnLoadComboBox.ToolTip = PackagerStrings.Get(lang, "ReduceArgOnLoadTooltip");
+        ReduceArgFollowItem.Content = PackagerStrings.Get(lang, "CompilerFollowGame");
+        ReduceArgNoItem.Content = PackagerStrings.Get(lang, "ReduceArgOnLoadNo");
+        ReduceArgOnceItem.Content = PackagerStrings.Get(lang, "ReduceArgOnLoadOnce");
+        ReduceArgYesItem.Content = PackagerStrings.Get(lang, "ReduceArgOnLoadYes");
+
+        FunctionNotFoundLabelText.Text = PackagerStrings.Get(lang, "FunctionNotFoundLabel");
+        FunctionNotFoundComboBox.ToolTip = PackagerStrings.Get(lang, "FunctionNotFoundTooltip");
+        FnNotFoundFollowItem.Content = PackagerStrings.Get(lang, "CompilerFollowGame");
+        FnNotFoundIgnoreItem.Content = PackagerStrings.Get(lang, "FunctionNotFoundIgnore");
+        FnNotFoundLaterItem.Content = PackagerStrings.Get(lang, "FunctionNotFoundLater");
+        FnNotFoundOnceItem.Content = PackagerStrings.Get(lang, "FunctionNotFoundOnce");
+        FnNotFoundDisplayItem.Content = PackagerStrings.Get(lang, "FunctionNotFoundDisplay");
+
+        OptCompatiErrorLineLabelText.Text = PackagerStrings.Get(lang, "OptCompatiErrorLineLabel");
+        LocalizeTriStateBoolComboBox(CompatiErrorLineComboBox, lang);
+        OptIgnoreUncalledFunctionLabelText.Text = PackagerStrings.Get(lang, "OptIgnoreUncalledFunctionLabel");
+        LocalizeTriStateBoolComboBox(IgnoreUncalledFunctionComboBox, lang);
+        OptAllowFunctionOverloadingLabelText.Text = PackagerStrings.Get(lang, "OptAllowFunctionOverloadingLabel");
+        LocalizeTriStateBoolComboBox(AllowFunctionOverloadingComboBox, lang);
+        OptCompatiFuncArgOptionalLabelText.Text = PackagerStrings.Get(lang, "OptCompatiFuncArgOptionalLabel");
+        LocalizeTriStateBoolComboBox(CompatiFuncArgOptionalComboBox, lang);
+        OptCompatiFuncArgAutoConvertLabelText.Text = PackagerStrings.Get(lang, "OptCompatiFuncArgAutoConvertLabel");
+        LocalizeTriStateBoolComboBox(CompatiFuncArgAutoConvertComboBox, lang);
+        OptCompatiCallEventLabelText.Text = PackagerStrings.Get(lang, "OptCompatiCallEventLabel");
+        LocalizeTriStateBoolComboBox(CompatiCallEventComboBox, lang);
+        OptUseErdLabelText.Text = PackagerStrings.Get(lang, "OptUseErdLabel");
+        LocalizeTriStateBoolComboBox(UseErdComboBox, lang);
+        OptUseScopedVarLabelText.Text = PackagerStrings.Get(lang, "OptUseScopedVarLabel");
+        LocalizeTriStateBoolComboBox(UseScopedVarComboBox, lang);
+        OptUseButtonFocusBgLabelText.Text = PackagerStrings.Get(lang, "OptUseButtonFocusBgLabel");
+        LocalizeTriStateBoolComboBox(UseButtonFocusBgComboBox, lang);
+        OptIgnoreCaseLabelText.Text = PackagerStrings.Get(lang, "OptIgnoreCaseLabel");
+        LocalizeTriStateBoolComboBox(IgnoreCaseComboBox, lang);
+
+        OptSifBlankLineLabelText.Text = PackagerStrings.Get(lang, "OptSifBlankLineLabel");
+        SifFollowItem.Content = PackagerStrings.Get(lang, "CompilerFollowGame");
+        SifStandardItem.Content = PackagerStrings.Get(lang, "OptSifBlankLineStandard");
+        SifEramakerItem.Content = PackagerStrings.Get(lang, "OptSifBlankLineEramaker");
+
+        ResetCompilerOverridesButton.Content = PackagerStrings.Get(lang, "ResetCompilerOverridesButton");
+        ResetCompilerOverridesButton.ToolTip = PackagerStrings.Get(lang, "ResetCompilerOverridesTooltip");
+        UpdateAdvancedCompilerHeader();
 
         ExcludesLabelText.Text = PackagerStrings.Get(lang, "ExcludesLabel");
         ExcludesTextBox.ToolTip = PackagerStrings.Get(lang, "ExcludesTooltip");
@@ -411,7 +514,8 @@ public partial class MainWindow : Window
             Compress: CompressCheckBox.IsChecked == true,
             RandomMode: randomMode,
             ExcludePaths: PackagerPathHelper.ParseExcludePaths(ExcludesTextBox.Text),
-            IncludeDotDirectories: IncludeDotDirsCheckBox.IsChecked == true);
+            IncludeDotDirectories: IncludeDotDirsCheckBox.IsChecked == true,
+            CompilerOptionsOverride: BuildCompilerOptionsOverride());
 
         SetPackingState(true);
         _lastResult = null;
@@ -458,6 +562,22 @@ public partial class MainWindow : Window
         CompressCheckBox.IsEnabled = !packing;
         IncludeDotDirsCheckBox.IsEnabled = !packing;
         RandomModeComboBox.IsEnabled = !packing;
+        SkiaRealProfileComboBox.IsEnabled = !packing;
+        ReduceArgOnLoadComboBox.IsEnabled = !packing;
+        FunctionNotFoundComboBox.IsEnabled = !packing;
+        AdvancedCompilerExpander.IsEnabled = !packing;
+        CompatiErrorLineComboBox.IsEnabled = !packing;
+        IgnoreUncalledFunctionComboBox.IsEnabled = !packing;
+        AllowFunctionOverloadingComboBox.IsEnabled = !packing;
+        CompatiFuncArgOptionalComboBox.IsEnabled = !packing;
+        CompatiFuncArgAutoConvertComboBox.IsEnabled = !packing;
+        CompatiCallEventComboBox.IsEnabled = !packing;
+        UseErdComboBox.IsEnabled = !packing;
+        UseScopedVarComboBox.IsEnabled = !packing;
+        UseButtonFocusBgComboBox.IsEnabled = !packing;
+        IgnoreCaseComboBox.IsEnabled = !packing;
+        SifBlankLineComboBox.IsEnabled = !packing;
+        ResetCompilerOverridesButton.IsEnabled = !packing;
         ExcludesTextBox.IsEnabled = !packing;
 
         if (packing)
@@ -467,6 +587,150 @@ public partial class MainWindow : Window
             PackProgressBar.Foreground = (Brush)FindResource("AccentPrimaryBrush");
         }
     }
+
+    private void CompilerOverrideComboBox_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (!IsLoaded || _suppressOverrideEvents)
+        {
+            return;
+        }
+
+        UpdateAdvancedCompilerHeader();
+    }
+
+    private void ResetCompilerOverridesButton_Click(object sender, RoutedEventArgs e)
+    {
+        if (_isPacking)
+        {
+            return;
+        }
+
+        _suppressOverrideEvents = true;
+        try
+        {
+            _baseCompilerOptionsOverride = null;
+            IncludeDotDirsCheckBox.IsChecked = false;
+            RandomModeComboBox.SelectedIndex = 0;
+            SkiaRealProfileComboBox.SelectedIndex = 0;
+            ReduceArgOnLoadComboBox.SelectedIndex = 0;
+            FunctionNotFoundComboBox.SelectedIndex = 0;
+            CompatiErrorLineComboBox.SelectedIndex = 0;
+            IgnoreUncalledFunctionComboBox.SelectedIndex = 0;
+            AllowFunctionOverloadingComboBox.SelectedIndex = 0;
+            CompatiFuncArgOptionalComboBox.SelectedIndex = 0;
+            CompatiFuncArgAutoConvertComboBox.SelectedIndex = 0;
+            CompatiCallEventComboBox.SelectedIndex = 0;
+            UseErdComboBox.SelectedIndex = 0;
+            UseScopedVarComboBox.SelectedIndex = 0;
+            UseButtonFocusBgComboBox.SelectedIndex = 0;
+            IgnoreCaseComboBox.SelectedIndex = 0;
+            SifBlankLineComboBox.SelectedIndex = 0;
+        }
+        finally
+        {
+            _suppressOverrideEvents = false;
+        }
+
+        UpdateAdvancedCompilerHeader();
+    }
+
+    private CompilerOptionsOverride? BuildCompilerOptionsOverride()
+    {
+        CompilerOptionsOverride baseObj = _baseCompilerOptionsOverride ?? new CompilerOptionsOverride();
+        CompilerOptionsOverride combined = baseObj with
+        {
+            UseNewRandom = RandomModeComboBox.SelectedIndex switch
+            {
+                1 => false,
+                2 => true,
+                _ => null,
+            },
+            IncludeDotDirectories = IncludeDotDirsCheckBox.IsChecked == true ? true : null,
+            SkiaRealNumericProfile = GetTriStateBoolValue(SkiaRealProfileComboBox),
+            ReduceArgumentOnLoad = ReduceArgOnLoadComboBox.SelectedIndex switch
+            {
+                1 => ReduceArgumentOnLoadFlag.NO,
+                2 => ReduceArgumentOnLoadFlag.ONCE,
+                3 => ReduceArgumentOnLoadFlag.YES,
+                _ => null,
+            },
+            FunctionNotFoundWarning = FunctionNotFoundComboBox.SelectedIndex switch
+            {
+                1 => DisplayWarningFlag.IGNORE,
+                2 => DisplayWarningFlag.LATER,
+                3 => DisplayWarningFlag.ONCE,
+                4 => DisplayWarningFlag.DISPLAY,
+                _ => null,
+            },
+            CompatiErrorLine = GetTriStateBoolValue(CompatiErrorLineComboBox),
+            IgnoreUncalledFunction = GetTriStateBoolValue(IgnoreUncalledFunctionComboBox),
+            AllowFunctionOverloading = GetTriStateBoolValue(AllowFunctionOverloadingComboBox),
+            CompatiFuncArgOptional = GetTriStateBoolValue(CompatiFuncArgOptionalComboBox),
+            CompatiFuncArgAutoConvert = GetTriStateBoolValue(CompatiFuncArgAutoConvertComboBox),
+            CompatiCallEvent = GetTriStateBoolValue(CompatiCallEventComboBox),
+            UseERD = GetTriStateBoolValue(UseErdComboBox),
+            UseScopedVariableInstruction = GetTriStateBoolValue(UseScopedVarComboBox),
+            UseButtonFocusBackgroundColor = GetTriStateBoolValue(UseButtonFocusBgComboBox),
+            IgnoreCase = GetTriStateBoolValue(IgnoreCaseComboBox),
+            SifBlankLineBehavior = SifBlankLineComboBox.SelectedIndex switch
+            {
+                1 => SifBlankLineBehavior.EmueraStandard,
+                2 => SifBlankLineBehavior.EramakerBlankLineConsumesCondition,
+                _ => null,
+            },
+        };
+
+        return combined.HasAnyOverride ? combined : null;
+    }
+
+    private void UpdateAdvancedCompilerHeader()
+    {
+        int count = 0;
+        if (GetTriStateBoolValue(CompatiErrorLineComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(IgnoreUncalledFunctionComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(AllowFunctionOverloadingComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(CompatiFuncArgOptionalComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(CompatiFuncArgAutoConvertComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(CompatiCallEventComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(UseErdComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(UseScopedVarComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(UseButtonFocusBgComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(IgnoreCaseComboBox).HasValue) count++;
+        if (SifBlankLineComboBox.SelectedIndex > 0) count++;
+
+        AdvancedCompilerExpander.Header = count > 0
+            ? PackagerStrings.Format(_currentLanguage, "AdvancedCompilerHeaderCount", count)
+            : PackagerStrings.Get(_currentLanguage, "AdvancedCompilerHeader");
+    }
+
+    private static void LocalizeTriStateBoolComboBox(ComboBox box, string lang)
+    {
+        if (box.Items.Count < 3)
+        {
+            return;
+        }
+
+        if (box.Items[0] is ComboBoxItem follow) follow.Content = PackagerStrings.Get(lang, "CompilerFollowGame");
+        if (box.Items[1] is ComboBoxItem enabled) enabled.Content = PackagerStrings.Get(lang, "CompilerEnabled");
+        if (box.Items[2] is ComboBoxItem disabled) disabled.Content = PackagerStrings.Get(lang, "CompilerDisabled");
+    }
+
+    private static void SetTriStateBoolIndex(ComboBox box, bool? value)
+    {
+        box.SelectedIndex = value switch
+        {
+            true => 1,
+            false => 2,
+            null => 0,
+        };
+    }
+
+    private static bool? GetTriStateBoolValue(ComboBox box) => box.SelectedIndex switch
+    {
+        1 => true,
+        2 => false,
+        _ => null,
+    };
 
     private void OpenOutputButton_Click(object sender, RoutedEventArgs e)
     {

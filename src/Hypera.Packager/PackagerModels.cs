@@ -1,3 +1,4 @@
+using Hypera.Configuration;
 using Hypera.Diagnostics;
 
 namespace Hypera.Packager;
@@ -27,7 +28,8 @@ public sealed record PackRequest(
     bool Compress = true,
     RandomModeOverride RandomMode = RandomModeOverride.FollowSettingJson,
     IReadOnlyList<string>? ExcludePaths = null,
-    bool IncludeDotDirectories = false);
+    bool IncludeDotDirectories = false,
+    CompilerOptionsOverride? CompilerOptionsOverride = null);
 
 /// <summary>
 /// Progress notification emitted by <see cref="PackagerService"/> during compile and pack phases.
@@ -51,7 +53,8 @@ public sealed record PackResult(
     IReadOnlyList<Diagnostic> Diagnostics,
     string? ValidationErrorKey = null,
     string? ErrorMessage = null,
-    Exception? Exception = null)
+    Exception? Exception = null,
+    IReadOnlyList<(string Key, string Value)>? AppliedCompilerOverrides = null)
 {
     public bool HasCompileFailure => !Success && Exception is EmueraCompileException;
 }

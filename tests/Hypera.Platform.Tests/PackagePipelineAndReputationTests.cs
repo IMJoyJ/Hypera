@@ -354,4 +354,118 @@ public sealed class PackagePipelineAndReputationTests
             Assert.Equal(DisplayWarningFlag.DISPLAY, mod.CompilerOptions.FunctionNotFoundWarning);
         }
     }
+
+    [Fact]
+    public async Task PackagePipelineAndFork_HonorsAllNewCompileTimeConstantsAcrossZipLocalDirRecompileAndFork()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync(PlatformHostMode.SingleUserLocalAdmin);
+        AppUser localAdmin = await ws.Auth.GetOrEnsureLocalAdminAsync();
+        GameApp app = await ws.Catalog.CreateAppAsync(localAdmin.Id, "ConstantsMatrixApp");
+        GameVersion v1 = await ws.Catalog.InsertVersionAsync(localAdmin.Id, app.Id, "v1.0");
+
+        Dictionary<string, string> skiaFiles = new()
+        {
+            ["CSV/GameBase.csv"] = "タイトル,ConstantsMatrix\nバージョン,201\n",
+            ["ERB/Defs.erh"] = "#DIM CONST VER = GAMEBASE_VERSION\n#DIM CONST DLEN = STRLENS(DRAWLINESTR)\n",
+            ["ERB/Main.erb"] = "@SYSTEM_TITLE\n#DIMF DYNAMIC R = 1.5\nIF 0\n    A:0 = UNDECLARED_DEFERRED_VAR\nENDIF\nPRINTVL VER\nPRINTVL DLEN\nPRINTVL R\nQUIT\n",
+            [".dotassets/info.txt"] = "dot-asset",
+        };
+
+        // 1. Local directory import (MAUI mode) with default options fails on 1.5 literal without SkiaRealNumericProfile
+        string scratchDir = Path.Combine(Path.GetTempPath(), "hypera_constants_local_" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            foreach ((string rel, string content) in skiaFiles)
+            {
+                string full = Path.Combine(scratchDir, rel.Replace('/', Path.DirectorySeparatorChar));
+                Directory.CreateDirectory(Path.GetDirectoryName(full)!);
+                await File.WriteAllTextAsync(full, content);
+            }
+
+            GameLanguageSubmission localFail = await ws.Pipeline.SubmitLocalDirectoryAsync(new LocalDirectoryImportRequest(
+                VersionId: v1.Id,
+                LanguageCode: "ja",
+                UploadedByUserId: localAdmin.Id,
+                DirectoryPath: scratchDir));
+            localFail = await ws.Pipeline.WaitForCompilationAsync(localFail.Id);
+            Assert.Equal(SubmissionStatus.CompileFailed, localFail.Status);
+
+            // 2. Recompile with SkiaRealNumericProfile=true + ReduceArgumentOnLoad=YES fails on UNDECLARED_DEFERRED_VAR
+            GameLanguageSubmission eagerFail = await ws.Pipeline.RecompileSubmissionAsync(
+                localAdmin.Id,
+                localFail.Id,
+                new CompilerOptionsOverride
+                {
+                    SkiaRealNumericProfile = true,
+                    ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
+                });
+            eagerFail = await ws.Pipeline.WaitForCompilationAsync(eagerFail.Id);
+            Assert.Equal(SubmissionStatus.CompileFailed, eagerFail.Status);
+
+            // 3. Recompile with SkiaRealNumericProfile=true + ReduceArgumentOnLoad=NO + FunctionNotFoundWarning=LATER + IncludeDotDirectories=true succeeds
+            GameLanguageSubmission localOk = await ws.Pipeline.RecompileSubmissionAsync(
+                localAdmin.Id,
+                eagerFail.Id,
+                new CompilerOptionsOverride
+                {
+                    SkiaRealNumericProfile = true,
+                    ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.NO,
+                    FunctionNotFoundWarning = DisplayWarningFlag.LATER,
+                    IncludeDotDirectories = true,
+                });
+            localOk = await ws.Pipeline.WaitForCompilationAsync(localOk.Id);
+            Assert.Equal(SubmissionStatus.Published, localOk.Status);
+
+            string localHepPath = Path.Combine(ws.DataRoot, localOk.HepStoragePath!.Replace('/', Path.DirectorySeparatorChar));
+            using (var hep = new HepArchiveVfs(localHepPath))
+            {
+                Assert.True(hep.FileExists(".dotassets/info.txt"));
+                BytecodeModule mod = BytecodeSerializer.Deserialize(hep.ReadAllBytes("game.heb"));
+                Assert.True(mod.CompilerOptions.SkiaRealNumericProfile);
+                Assert.Equal(ReduceArgumentOnLoadFlag.NO, mod.CompilerOptions.ReduceArgumentOnLoad);
+                Assert.Equal(DisplayWarningFlag.LATER, mod.CompilerOptions.FunctionNotFoundWarning);
+                Assert.True(mod.CompilerOptions.IncludeDotDirectories);
+            }
+
+            // 4. ForkAppWithPackageAsync propagates CompilerOptionsOverride end-to-end
+            using MemoryStream forkZip = PlatformTestWorkspace.CreateZipStream(skiaFiles);
+            ForkAppResult forked = await ws.Catalog.ForkAppWithPackageAsync(
+                userId: localAdmin.Id,
+                sourceAppId: app.Id,
+                sourceVersionId: v1.Id,
+                newTitle: "ConstantsMatrixFork",
+                summary: "Fork with compile-time constants",
+                initialVersionLabel: "v1.0-fork",
+                initialLanguageCode: "zh-CN",
+                allowSourceDownload: true,
+                zipArchiveStream: forkZip,
+                compilerOptions: new CompilerOptionsOverride
+                {
+                    SkiaRealNumericProfile = true,
+                    ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.NO,
+                    FunctionNotFoundWarning = DisplayWarningFlag.ONCE,
+                    IncludeDotDirectories = true,
+                });
+            GameLanguageSubmission forkedSub = await ws.Pipeline.WaitForCompilationAsync(forked.InitialSubmission.Id);
+            Assert.Equal(SubmissionStatus.Published, forkedSub.Status);
+
+            string forkedHepPath = Path.Combine(ws.DataRoot, forkedSub.HepStoragePath!.Replace('/', Path.DirectorySeparatorChar));
+            using (var hep = new HepArchiveVfs(forkedHepPath))
+            {
+                Assert.True(hep.FileExists(".dotassets/info.txt"));
+                BytecodeModule mod = BytecodeSerializer.Deserialize(hep.ReadAllBytes("game.heb"));
+                Assert.True(mod.CompilerOptions.SkiaRealNumericProfile);
+                Assert.Equal(ReduceArgumentOnLoadFlag.NO, mod.CompilerOptions.ReduceArgumentOnLoad);
+                Assert.Equal(DisplayWarningFlag.ONCE, mod.CompilerOptions.FunctionNotFoundWarning);
+                Assert.True(mod.CompilerOptions.IncludeDotDirectories);
+            }
+        }
+        finally
+        {
+            if (Directory.Exists(scratchDir))
+            {
+                Directory.Delete(scratchDir, recursive: true);
+            }
+        }
+    }
 }

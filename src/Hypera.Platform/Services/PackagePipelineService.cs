@@ -1045,10 +1045,13 @@ public sealed class PackagePipelineService : IPackagePipelineService, IAsyncDisp
                     CompilerOptions effectiveCompilerOptions = overrides is not null
                         ? overrides.ApplyTo(config.CompilerOptions)
                         : config.CompilerOptions;
+                    ConfigLoadResult effectiveConfig = ReferenceEquals(effectiveCompilerOptions, config.CompilerOptions)
+                        ? config
+                        : config with { CompilerOptions = effectiveCompilerOptions };
 
                     GameData gameData = CsvGameDataLoader.Default.Load(effectiveVfs, effectiveCompilerOptions);
                     CompilerExternalContext external = CompilerExternalContext.FromGameData(gameData, effectiveCompilerOptions.IgnoreCase);
-                    var compiler = new ErbProjectCompiler(effectiveCompilerOptions, external);
+                    var compiler = new ErbProjectCompiler(effectiveCompilerOptions, external, effectiveConfig, gameData);
                     CompilationResult compilation = compiler.CompileProject(effectiveVfs, throwOnError: true);
 
                     byte[] prebuiltHeb = BytecodeSerializer.Serialize(compilation.Module);

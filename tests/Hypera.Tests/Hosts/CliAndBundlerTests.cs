@@ -1,6 +1,8 @@
 using System.Buffers.Binary;
 using System.Diagnostics;
 using Hypera.Bytecode;
+using Hypera.Data;
+using Hypera.Persistence;
 using Hypera.VirtualFs;
 using Xunit;
 
@@ -177,6 +179,93 @@ public sealed class CliAndBundlerTests
                 workDir);
             Assert.Equal(1, runExit);
             AssertContainsAllOrderedDiagnostics(runStderr);
+        }
+        finally
+        {
+            if (Directory.Exists(workDir))
+            {
+                Directory.Delete(workDir, recursive: true);
+            }
+        }
+    }
+
+    [Fact]
+    public void HyperaCli_CompileAndPack_HonorFunctionNotFoundSkiaRealReduceArgAndJsonOverrides()
+    {
+        string cliBinDir = LocateHyperaCliOutputDirectory();
+        string hyperaDll = Path.Combine(cliBinDir, "hypera.dll");
+        Assert.True(File.Exists(hyperaDll), $"Expected hypera.dll at '{hyperaDll}'.");
+
+        string workDir = Path.Combine(Path.GetTempPath(), $"hypera_cli_opts_test_{Guid.NewGuid():N}");
+        string gameDir = Path.Combine(workDir, "Game");
+        string erbDir = Path.Combine(gameDir, "ERB");
+        Directory.CreateDirectory(erbDir);
+
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(erbDir, "Defs.erh"),
+                """
+                #DIM CONST REDUCE_VAL = GETCONFIG("ロード時に引数を解析する")
+                #DIMS CONST FNW_STR = GETCONFIGS("関数が見つからない警告の扱い")
+                """);
+            File.WriteAllText(
+                Path.Combine(erbDir, "Title.erb"),
+                """
+                @SYSTEM_TITLE
+                #DIMF DYNAMIC R = 3.25
+                PRINTFORML REDUCE=%TOSTR(REDUCE_VAL)% FNW=%FNW_STR%
+                IF 0
+                    CALL MISSING_CLI_TARGET
+                ENDIF
+                QUIT
+                """);
+
+            string hebPath = Path.Combine(workDir, "opts.heb");
+            string hepPath = Path.Combine(workDir, "opts.hep");
+
+            string compileStdout = RunProcess(
+                "dotnet",
+                [
+                    hyperaDll, "compile", gameDir,
+                    "-o", hebPath,
+                    "--skia-real",
+                    "--reduce-arg-on-load", "yes",
+                    "--function-not-found", "display",
+                    "--compati-error-line",
+                    "--compiler-options-json", "{\"CompatiCallEvent\":true}",
+                ],
+                workDir);
+            Assert.Contains("1 warning(s)", compileStdout, StringComparison.Ordinal);
+
+            BytecodeModule hebMod = BytecodeSerializer.Deserialize(File.ReadAllBytes(hebPath));
+            Assert.True(hebMod.CompilerOptions.SkiaRealNumericProfile);
+            Assert.Equal(ReduceArgumentOnLoadFlag.YES, hebMod.CompilerOptions.ReduceArgumentOnLoad);
+            Assert.Equal(DisplayWarningFlag.DISPLAY, hebMod.CompilerOptions.FunctionNotFoundWarning);
+            Assert.True(hebMod.CompilerOptions.CompatiErrorLine);
+            Assert.True(hebMod.CompilerOptions.CompatiCallEvent);
+
+            RunProcess(
+                "dotnet",
+                [
+                    hyperaDll, "pack", gameDir,
+                    "-o", hepPath,
+                    "--compiled-only",
+                    "--skia-real",
+                    "--function-not-found=once",
+                    "--reduce-arg-on-load=once",
+                ],
+                workDir);
+
+            using var hep = new HepArchiveVfs(hepPath);
+            BytecodeModule hepMod = BytecodeSerializer.Deserialize(hep.ReadAllBytes("game.heb"));
+            Assert.True(hepMod.CompilerOptions.SkiaRealNumericProfile);
+            Assert.Equal(ReduceArgumentOnLoadFlag.ONCE, hepMod.CompilerOptions.ReduceArgumentOnLoad);
+            Assert.Equal(DisplayWarningFlag.ONCE, hepMod.CompilerOptions.FunctionNotFoundWarning);
+
+            // Verify runtime execution of folded GETCONFIG / GETCONFIGS values
+            string runStdout = RunProcess("dotnet", [hyperaDll, "run", hebPath], workDir);
+            Assert.Contains("REDUCE=0 FNW=DISPLAY", runStdout, StringComparison.Ordinal);
         }
         finally
         {

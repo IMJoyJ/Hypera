@@ -1,3 +1,4 @@
+using Hypera.Configuration;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -204,6 +205,7 @@ public sealed class AppCatalogService : IAppCatalogService
         Stream zipArchiveStream,
         string initialChangelog = "",
         long? declaredByteLength = null,
+        CompilerOptionsOverride? compilerOptions = null,
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(zipArchiveStream);
@@ -244,7 +246,8 @@ public sealed class AppCatalogService : IAppCatalogService
                     UploadedByUserId: userId,
                     AllowSourceDownload: allowSourceDownload,
                     ZipArchiveStream: zipArchiveStream,
-                    DeclaredByteLength: declaredByteLength),
+                    DeclaredByteLength: declaredByteLength,
+                    CompilerOptions: compilerOptions),
                 cancellationToken).ConfigureAwait(false);
 
             return new ForkAppResult(forkedApp, initialVersion, submission);

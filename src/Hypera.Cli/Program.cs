@@ -1,6 +1,9 @@
 using System.Reflection;
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
+using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Diagnostics;
 using Hypera.Runtime;
@@ -10,6 +13,11 @@ namespace Hypera.Cli;
 
 public static class Program
 {
+    private static readonly JsonSerializerOptions StrictOverrideJsonOptions = new()
+    {
+        PropertyNameCaseInsensitive = true,
+        Converters = { new JsonStringEnumConverter() },
+    };
     public static int Main(string[] args)
     {
         // Self-detect YU-RIS style HYPRBNDL trailer appended to the running executable (e.g., Game.exe).
@@ -101,7 +109,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera compile <game-directory> [-o <output.heb>] [--new-random | --old-random] [--reduce-arg-on-load <no|once|yes>] [--skia-real] [--include-dot-dirs]");
+            Console.Error.WriteLine("Usage: hypera compile <game-directory> [-o <output.heb>] [--new-random | --old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>]");
             return 2;
         }
 
@@ -125,12 +133,31 @@ public static class Program
             return 2;
         }
 
+        if (!TryParseFunctionNotFoundWarningOverride(flagArgs, out DisplayWarningFlag? fnNotFoundOverride, out string? fnNotFoundError))
+        {
+            Console.Error.WriteLine($"[hypera] {fnNotFoundError}");
+            return 2;
+        }
+
         if (!TryParseSkiaRealOverride(flagArgs, out bool? skiaRealOverride, out string? skiaRealError))
         {
             Console.Error.WriteLine($"[hypera] {skiaRealError}");
             return 2;
         }
 
+        if (!TryParseCompatiErrorLineOverride(flagArgs, out bool? compatiErrorLineOverride, out string? compatiErrorLineError))
+        {
+            Console.Error.WriteLine($"[hypera] {compatiErrorLineError}");
+            return 2;
+        }
+
+        if (!TryParseCompilerOptionsJson(flagArgs, out CompilerOptionsOverride? jsonOverride, out string? jsonError))
+        {
+            Console.Error.WriteLine($"[hypera] {jsonError}");
+            return 2;
+        }
+
+        CompilerOptionsOverride? mergedOverride = MergeExtraOverrides(jsonOverride, compatiErrorLineOverride);
         bool includeDotDirs = HasIncludeDotDirsFlag(flagArgs);
         string outputPath = ParseOptionValue(flagArgs, "-o", "--output")
             ?? Path.Combine(Path.GetFullPath(sourceDir), "game.heb");
@@ -143,7 +170,9 @@ public static class Program
                 useNewRandomOverride,
                 includeDotDirs,
                 reduceArgOverride,
-                skiaRealOverride);
+                skiaRealOverride,
+                fnNotFoundOverride,
+                mergedOverride);
         }
         catch (EmueraCompileException ex)
         {
@@ -169,7 +198,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera pack <game-directory> [-o <output.hep>] [--no-compress] [--compiled-only] [--new-random | --old-random] [--reduce-arg-on-load <no|once|yes>] [--skia-real] [--include-dot-dirs] [--exclude <path>]...");
+            Console.Error.WriteLine("Usage: hypera pack <game-directory> [-o <output.hep>] [--no-compress] [--compiled-only] [--new-random | --old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>] [--exclude <path>]...");
             return 2;
         }
 
@@ -193,18 +222,37 @@ public static class Program
             return 2;
         }
 
+        if (!TryParseFunctionNotFoundWarningOverride(flagArgs, out DisplayWarningFlag? fnNotFoundOverride, out string? fnNotFoundError))
+        {
+            Console.Error.WriteLine($"[hypera] {fnNotFoundError}");
+            return 2;
+        }
+
         if (!TryParseSkiaRealOverride(flagArgs, out bool? skiaRealOverride, out string? skiaRealError))
         {
             Console.Error.WriteLine($"[hypera] {skiaRealError}");
             return 2;
         }
 
+        if (!TryParseCompatiErrorLineOverride(flagArgs, out bool? compatiErrorLineOverride, out string? compatiErrorLineError))
+        {
+            Console.Error.WriteLine($"[hypera] {compatiErrorLineError}");
+            return 2;
+        }
+
+        if (!TryParseCompilerOptionsJson(flagArgs, out CompilerOptionsOverride? jsonOverride, out string? jsonError))
+        {
+            Console.Error.WriteLine($"[hypera] {jsonError}");
+            return 2;
+        }
+
+        CompilerOptionsOverride? mergedOverride = MergeExtraOverrides(jsonOverride, compatiErrorLineOverride);
         string outputPath = ParseOptionValue(flagArgs, "-o", "--output")
             ?? Path.Combine(Directory.GetCurrentDirectory(), Path.GetFileName(Path.GetFullPath(sourceDir).TrimEnd('\\', '/')) + ".hep");
         bool compress = !args.Contains("--no-compress", StringComparer.OrdinalIgnoreCase);
         bool compiledOnly = args.Contains("--compiled-only", StringComparer.OrdinalIgnoreCase) ||
                             args.Contains("--strip-erb", StringComparer.OrdinalIgnoreCase);
-        bool includeDotDirs = HasIncludeDotDirsFlag(flagArgs);
+        bool includeDotDirs = HasIncludeDotDirsFlag(flagArgs) || (mergedOverride?.IncludeDotDirectories == true);
         List<string> excludes = ParseOptionValues(flagArgs, "--exclude", "-x");
 
         CompilationResult compilation;
@@ -215,7 +263,9 @@ public static class Program
                 useNewRandomOverride,
                 includeDotDirs,
                 reduceArgOverride,
-                skiaRealOverride);
+                skiaRealOverride,
+                fnNotFoundOverride,
+                mergedOverride);
         }
         catch (EmueraCompileException ex)
         {
@@ -469,6 +519,145 @@ public static class Program
         return true;
     }
 
+    private static bool TryParseFunctionNotFoundWarningOverride(string[] args, out DisplayWarningFlag? value, out string? error)
+    {
+        value = null;
+        error = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            string? raw = null;
+            if (arg.Equals("--function-not-found", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    error = "Missing value for '--function-not-found'. Expected one of: ignore, later, once, display.";
+                    return false;
+                }
+
+                raw = args[++i];
+            }
+            else if (arg.StartsWith("--function-not-found=", StringComparison.OrdinalIgnoreCase))
+            {
+                raw = arg["--function-not-found=".Length..];
+            }
+            else
+            {
+                continue;
+            }
+
+            if (raw.Equals("ignore", StringComparison.OrdinalIgnoreCase))
+            {
+                value = DisplayWarningFlag.IGNORE;
+            }
+            else if (raw.Equals("later", StringComparison.OrdinalIgnoreCase))
+            {
+                value = DisplayWarningFlag.LATER;
+            }
+            else if (raw.Equals("once", StringComparison.OrdinalIgnoreCase))
+            {
+                value = DisplayWarningFlag.ONCE;
+            }
+            else if (raw.Equals("display", StringComparison.OrdinalIgnoreCase))
+            {
+                value = DisplayWarningFlag.DISPLAY;
+            }
+            else
+            {
+                error = $"Invalid value '{raw}' for '--function-not-found'. Expected one of: ignore, later, once, display.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryParseCompatiErrorLineOverride(string[] args, out bool? compatiErrorLine, out string? error)
+    {
+        bool hasOn = args.Contains("--compati-error-line", StringComparer.OrdinalIgnoreCase);
+        bool hasOff = args.Contains("--no-compati-error-line", StringComparer.OrdinalIgnoreCase);
+        if (hasOn && hasOff)
+        {
+            compatiErrorLine = null;
+            error = "Cannot specify both '--compati-error-line' and '--no-compati-error-line' at the same time.";
+            return false;
+        }
+
+        compatiErrorLine = hasOn ? true : hasOff ? false : null;
+        error = null;
+        return true;
+    }
+
+    private static bool TryParseCompilerOptionsJson(string[] args, out CompilerOptionsOverride? value, out string? error)
+    {
+        value = null;
+        error = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            string? raw = null;
+            if (arg.Equals("--compiler-options-json", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    error = "Missing value for '--compiler-options-json'.";
+                    return false;
+                }
+
+                raw = args[++i];
+            }
+            else if (arg.StartsWith("--compiler-options-json=", StringComparison.OrdinalIgnoreCase))
+            {
+                raw = arg["--compiler-options-json=".Length..];
+            }
+            else
+            {
+                continue;
+            }
+
+            if (string.IsNullOrWhiteSpace(raw))
+            {
+                error = "Missing value for '--compiler-options-json'.";
+                return false;
+            }
+
+            try
+            {
+                CompilerOptionsOverride? parsed = JsonSerializer.Deserialize<CompilerOptionsOverride>(raw, StrictOverrideJsonOptions);
+                if (parsed is null)
+                {
+                    error = "Invalid JSON object for '--compiler-options-json'.";
+                    return false;
+                }
+
+                value = value is null ? parsed : value.MergeWith(parsed);
+            }
+            catch (JsonException ex)
+            {
+                error = $"Invalid JSON for '--compiler-options-json': {ex.Message}";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static CompilerOptionsOverride? MergeExtraOverrides(
+        CompilerOptionsOverride? jsonOverride,
+        bool? compatiErrorLineOverride)
+    {
+        if (jsonOverride is null && !compatiErrorLineOverride.HasValue)
+        {
+            return null;
+        }
+
+        CompilerOptionsOverride merged = (jsonOverride ?? new CompilerOptionsOverride()) with
+        {
+            CompatiErrorLine = compatiErrorLineOverride ?? jsonOverride?.CompatiErrorLine,
+        };
+        return merged.HasAnyOverride ? merged : null;
+    }
+
     private static bool HasIncludeDotDirsFlag(string[] args) =>
         args.Contains("--include-dot-dirs", StringComparer.OrdinalIgnoreCase) ||
         args.Contains("--include-vcs", StringComparer.OrdinalIgnoreCase);
@@ -479,8 +668,8 @@ public static class Program
         Console.WriteLine();
         Console.WriteLine("Usage:");
         Console.WriteLine("  hypera run <path> [--headless-frames <dir>]            Run a game directory, .heb, .hep, or .zip");
-        Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--skia-real] [--include-dot-dirs]  Compile scripts to .heb bytecode");
-        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--compiled-only] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--skia-real] [--include-dot-dirs] [--exclude <p>]  Pack into a .hep archive");
+        Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>]  Compile scripts to .heb bytecode");
+        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--compiled-only] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>] [--exclude <p>]  Pack into a .hep archive");
         Console.WriteLine("  hypera bundle <heb-or-hep> --host <exe> -o <Game.exe>  Create single-file HYPRBNDL executable");
         Console.WriteLine();
         Console.WriteLine("Directory filtering:");

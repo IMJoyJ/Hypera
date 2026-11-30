@@ -27,6 +27,7 @@ public static class DiagnosticFormatter
                 ? PackagerStrings.Format(lang, "SummaryBytecode", result.FunctionCount, result.InstructionCount)
                 : PackagerStrings.Get(lang, "SummaryBytecodeNone"));
             sb.AppendLine(PackagerStrings.Format(lang, "SummaryWarnings", result.WarningCount));
+            AppendAppliedOverrides(sb, result.AppliedCompilerOverrides, lang);
 
             if (result.Diagnostics.Count > 0)
             {
@@ -46,6 +47,7 @@ public static class DiagnosticFormatter
             sb.AppendLine(PackagerStrings.Format(lang, "SummaryErrors", result.ErrorCount));
             sb.AppendLine(PackagerStrings.Format(lang, "SummaryWarnings", result.WarningCount));
             sb.AppendLine(PackagerStrings.Format(lang, "SummaryFileCount", fileCount));
+            AppendAppliedOverrides(sb, result.AppliedCompilerOverrides, lang);
             sb.AppendLine();
             sb.AppendLine(PackagerStrings.Get(lang, "SummaryDiagnosticsHeader"));
             AppendDiagnostics(sb, result.Diagnostics, lang);
@@ -121,6 +123,20 @@ public static class DiagnosticFormatter
         }
 
         return PackagerStrings.Format(lang, "StatusError", GetLocalizedErrorMessage(result, lang));
+    }
+
+    private static void AppendAppliedOverrides(
+        StringBuilder sb,
+        IReadOnlyList<(string Key, string Value)>? overrides,
+        string lang)
+    {
+        if (overrides is not { Count: > 0 })
+        {
+            return;
+        }
+
+        string formatted = string.Join(", ", overrides.Select(static kv => $"{kv.Key}={kv.Value}"));
+        sb.AppendLine(PackagerStrings.Format(lang, "SummaryCompilerOverrides", formatted));
     }
 
     private static void AppendDiagnostics(StringBuilder sb, IReadOnlyList<Diagnostic> diagnostics, string lang)

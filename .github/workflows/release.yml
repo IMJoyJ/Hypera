@@ -302,7 +302,7 @@ jobs:
           New-Item -ItemType Directory -Path "$validDir\ERB" -Force | Out-Null
           New-Item -ItemType Directory -Path "$invalidDir\ERB" -Force | Out-Null
           Set-Content -Path "$validDir\ERB\Title.erb" -Value "@SYSTEM_TITLE`nPRINTL Hypera Packager CI Smoke`nWAIT`nQUIT" -Encoding utf8
-          Set-Content -Path "$invalidDir\ERB\Broken.erb" -Value "@SYSTEM_TITLE`nCALL MISSING_SMOKE_TARGET" -Encoding utf8
+          Set-Content -Path "$invalidDir\ERB\Broken.erb" -Value "@SYSTEM_TITLE`nIF MISSING_SMOKE_TARGET`nENDIF" -Encoding utf8
 
           $exe = (Resolve-Path "publish\packager\Hypera.Packager.exe").Path
           $outHep = Join-Path $tmp "ValidGame.hep"
@@ -315,6 +315,21 @@ jobs:
           if ($pOk.ExitCode -ne 0 -or -not (Test-Path $outHep) -or (Get-Item $outHep).Length -le 0) {
             Get-Content $okErr
             throw "Packager valid smoke test failed with exit code $($pOk.ExitCode)"
+          }
+
+          $skiaDir = Join-Path $tmp "SkiaRealGame"
+          New-Item -ItemType Directory -Path "$skiaDir\ERB" -Force | Out-Null
+          Set-Content -Path "$skiaDir\ERB\Title.erb" -Value "@SYSTEM_TITLE`n#DIMF DYNAMIC R = 1.5`nPRINTVL R`nQUIT" -Encoding utf8
+          $skiaHep = Join-Path $tmp "SkiaRealGame.hep"
+          $skiaOut = Join-Path $tmp "skia_stdout.txt"
+          $skiaErr = Join-Path $tmp "skia_stderr.txt"
+          $pSkia = Start-Process -FilePath $exe `
+            -ArgumentList "--cli-pack", $skiaDir, "-o", $skiaHep, "--skia-real", "--reduce-arg-on-load", "yes", "--function-not-found", "display" `
+            -Wait -PassThru -RedirectStandardOutput $skiaOut -RedirectStandardError $skiaErr
+          Get-Content $skiaOut
+          if ($pSkia.ExitCode -ne 0 -or -not (Test-Path $skiaHep) -or (Get-Item $skiaHep).Length -le 0) {
+            Get-Content $skiaErr
+            throw "Packager compile-options smoke test failed with exit code $($pSkia.ExitCode)"
           }
 
           $badHep = Join-Path $tmp "InvalidGame.hep"

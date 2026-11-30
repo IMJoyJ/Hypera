@@ -58,7 +58,8 @@ public static class Program
             Compress: launch.Compress,
             RandomMode: launch.RandomMode,
             ExcludePaths: launch.ExcludePaths,
-            IncludeDotDirectories: launch.IncludeDotDirectories);
+            IncludeDotDirectories: launch.IncludeDotDirectories,
+            CompilerOptionsOverride: launch.CompilerOptionsOverride);
 
         PackResult result = PackagerService.ExecutePack(request);
         if (result.Success)
@@ -106,11 +107,17 @@ public static class Program
         stdout.WriteLine("  --compiled-only           Strip ERB/ERH/sav/binaries (default)");
         stdout.WriteLine("  --no-compiled-only        Include raw ERB/ERH source files");
         stdout.WriteLine("  --no-compress             Disable Deflate compression");
-        stdout.WriteLine("  --new-random              Force UseNewRandom = true");
-        stdout.WriteLine("  --old-random              Force UseNewRandom = false (Old SFMT)");
-        stdout.WriteLine("  --include-dot-dirs        Include dot-prefixed directories (.git/.hg/.svn/.vscode, etc.; alias: --include-vcs)");
-        stdout.WriteLine("  -x, --exclude <paths>     Semicolon-separated extra exclude paths");
-        stdout.WriteLine("  --lang <ja|zh-CN|en>      UI / diagnostic language (default: ja)");
+        stdout.WriteLine("  --new-random                      Force UseNewRandom = true");
+        stdout.WriteLine("  --old-random                      Force UseNewRandom = false (Old SFMT)");
+        stdout.WriteLine("  --reduce-arg-on-load <no|once|yes> Override ReduceArgumentOnLoad (NO / ONCE / YES)");
+        stdout.WriteLine("  --function-not-found <ignore|later|once|display> Override FunctionNotFoundWarning");
+        stdout.WriteLine("  --skia-real / --no-skia-real      Enable/disable SkiaRealNumericProfile");
+        stdout.WriteLine("  --compati-error-line / --no-compati-error-line  Enable/disable CompatiErrorLine");
+        stdout.WriteLine("  --use-scoped-var / --no-use-scoped-var          Enable/disable UseScopedVariableInstruction");
+        stdout.WriteLine("  --include-dot-dirs                Include dot-prefixed directories (.git/.hg/.svn/.vscode, etc.; alias: --include-vcs)");
+        stdout.WriteLine("  --compiler-options-json <json>    Apply full CompilerOptionsOverride JSON (CLI flags override JSON fields)");
+        stdout.WriteLine("  -x, --exclude <paths>             Semicolon-separated extra exclude paths");
+        stdout.WriteLine("  --lang <ja|zh-CN|en>              UI / diagnostic language (default: ja)");
     }
 
     private static void TryConfigureUtf8Console()

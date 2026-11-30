@@ -1963,11 +1963,14 @@ public sealed class CompileTimeConstantFolder
             case ConfigCode.CompatiCALLNAME: value = comp.CompatiCALLNAME ? 1L : 0L; return true;
             case ConfigCode.CompatiCallEvent: value = comp.CompatiCallEvent ? 1L : 0L; return true;
             case ConfigCode.CompatiSPChara: value = comp.CompatiSPChara ? 1L : 0L; return true;
+            case ConfigCode.CompatiLinefeedAs1739: value = comp.CompatiLinefeedAs1739 ? 1L : 0L; return true;
             case ConfigCode.CompatiFuncArgOptional: value = comp.CompatiFuncArgOptional ? 1L : 0L; return true;
             case ConfigCode.CompatiFuncArgAutoConvert: value = comp.CompatiFuncArgAutoConvert ? 1L : 0L; return true;
             case ConfigCode.TimesNotRigorousCalculation: value = comp.TimesNotRigorousCalculation ? 1L : 0L; return true;
             case ConfigCode.SystemNoTarget: value = comp.SystemNoTarget ? 1L : 0L; return true;
             case ConfigCode.SystemIgnoreStringSet: value = comp.SystemIgnoreStringSet ? 1L : 0L; return true;
+            case ConfigCode.ReduceArgumentOnLoad: value = (long)comp.ReduceArgumentOnLoad; return true;
+            case ConfigCode.FunctionNotFoundWarning: value = (long)comp.FunctionNotFoundWarning; return true;
             case ConfigCode.UseERD: value = comp.UseERD ? 1L : 0L; return true;
             case ConfigCode.VarsizeDimConfig: value = comp.VarsizeDimConfig ? 1L : 0L; return true;
             case ConfigCode.CheckDuplicateIdentifier: value = comp.CheckDuplicateIdentifier ? 1L : 0L; return true;
@@ -2029,6 +2032,8 @@ public sealed class CompileTimeConstantFolder
             case ConfigCode.TitleMenuString1: value = rep.TitleMenuString1; return true;
             case ConfigCode.TimeupLabel: value = rep.TimeupLabel; return true;
             case ConfigCode.ReplaceContinuationBR: value = _symbols.Options.ReplaceContinuationBR; return true;
+            case ConfigCode.ReduceArgumentOnLoad: value = _symbols.Options.ReduceArgumentOnLoad.ToString(); return true;
+            case ConfigCode.FunctionNotFoundWarning: value = _symbols.Options.FunctionNotFoundWarning.ToString(); return true;
         }
 
         object? raw = null;

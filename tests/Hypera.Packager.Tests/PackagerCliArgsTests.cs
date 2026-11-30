@@ -1,4 +1,5 @@
 using System.IO;
+using Hypera.Data;
 using Xunit;
 
 namespace Hypera.Packager.Tests;
@@ -74,5 +75,72 @@ public sealed class PackagerCliArgsTests
         PackagerLaunchOptions opts = PackagerCliArgs.Parse(["--cli-pack", gameDir, flag]);
         Assert.Equal(PackagerLaunchMode.CliPack, opts.Mode);
         Assert.True(opts.IncludeDotDirectories);
+    }
+
+    [Fact]
+    public void Parse_NewCompileTimeConstantFlags_PopulatesCompilerOptionsOverride()
+    {
+        string gameDir = Path.Combine(Path.GetTempPath(), "ConstantsGame");
+        PackagerLaunchOptions opts = PackagerCliArgs.Parse([
+            "--cli-pack", gameDir,
+            "--reduce-arg-on-load", "yes",
+            "--function-not-found=display",
+            "--skia-real",
+            "--compati-error-line",
+            "--use-scoped-var",
+            "--include-dot-dirs",
+        ]);
+
+        Assert.Equal(PackagerLaunchMode.CliPack, opts.Mode);
+        Assert.NotNull(opts.CompilerOptionsOverride);
+        Assert.Equal(ReduceArgumentOnLoadFlag.YES, opts.CompilerOptionsOverride!.ReduceArgumentOnLoad);
+        Assert.Equal(DisplayWarningFlag.DISPLAY, opts.CompilerOptionsOverride.FunctionNotFoundWarning);
+        Assert.True(opts.CompilerOptionsOverride.SkiaRealNumericProfile);
+        Assert.True(opts.CompilerOptionsOverride.CompatiErrorLine);
+        Assert.True(opts.CompilerOptionsOverride.UseScopedVariableInstruction);
+        Assert.True(opts.CompilerOptionsOverride.IncludeDotDirectories);
+        Assert.True(opts.IncludeDotDirectories);
+    }
+
+    [Fact]
+    public void Parse_CompilerOptionsJson_MergesWithCliFlagsTakingPrecedence()
+    {
+        string gameDir = Path.Combine(Path.GetTempPath(), "JsonGame");
+        PackagerLaunchOptions opts = PackagerCliArgs.Parse([
+            "--cli-pack", gameDir,
+            "--compiler-options-json", "{\"UseNewRandom\":true,\"ReduceArgumentOnLoad\":\"ONCE\",\"CompatiCallEvent\":true,\"SkiaRealNumericProfile\":true}",
+            "--old-random",
+            "--no-skia-real",
+        ]);
+
+        Assert.Equal(PackagerLaunchMode.CliPack, opts.Mode);
+        Assert.Equal(RandomModeOverride.OldSfmt, opts.RandomMode);
+        Assert.NotNull(opts.CompilerOptionsOverride);
+        Assert.False(opts.CompilerOptionsOverride!.UseNewRandom);
+        Assert.Equal(ReduceArgumentOnLoadFlag.ONCE, opts.CompilerOptionsOverride.ReduceArgumentOnLoad);
+        Assert.True(opts.CompilerOptionsOverride.CompatiCallEvent);
+        Assert.False(opts.CompilerOptionsOverride.SkiaRealNumericProfile);
+    }
+
+    [Theory]
+    [InlineData("--skia-real", "--no-skia-real")]
+    [InlineData("--compati-error-line", "--no-compati-error-line")]
+    [InlineData("--use-scoped-var", "--no-use-scoped-var")]
+    public void Parse_ConflictingBooleanFlags_ReturnsInvalidCli(string first, string second)
+    {
+        PackagerLaunchOptions opts = PackagerCliArgs.Parse(["--cli-pack", "game", first, second]);
+        Assert.Equal(PackagerLaunchMode.InvalidCli, opts.Mode);
+        Assert.NotNull(opts.CliErrorMessage);
+    }
+
+    [Theory]
+    [InlineData("--reduce-arg-on-load", "bogus")]
+    [InlineData("--function-not-found", "bogus")]
+    [InlineData("--compiler-options-json", "{invalid-json")]
+    public void Parse_InvalidOptionValues_ReturnsInvalidCli(string flag, string badValue)
+    {
+        PackagerLaunchOptions opts = PackagerCliArgs.Parse(["--cli-pack", "game", flag, badValue]);
+        Assert.Equal(PackagerLaunchMode.InvalidCli, opts.Mode);
+        Assert.NotNull(opts.CliErrorMessage);
     }
 }
