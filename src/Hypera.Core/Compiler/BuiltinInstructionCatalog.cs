@@ -225,6 +225,10 @@ public static class BuiltinInstructionCatalog
         list.Add(new(BuiltinInstructionKind.TINPUTS, "TINPUTS", InstructionArgumentPattern.TimedInputStr, Prn | Inp | Ext));
         list.Add(new(BuiltinInstructionKind.TONEINPUT, "TONEINPUT", InstructionArgumentPattern.TimedInputInt, Prn | Inp | Ext));
         list.Add(new(BuiltinInstructionKind.TONEINPUTS, "TONEINPUTS", InstructionArgumentPattern.TimedInputStr, Prn | Inp | Ext));
+        list.Add(new(BuiltinInstructionKind.TINPUTNF, "TINPUTNF", InstructionArgumentPattern.TimedInputInt, Prn | Inp | Ext));
+        list.Add(new(BuiltinInstructionKind.TINPUTSNF, "TINPUTSNF", InstructionArgumentPattern.TimedInputStr, Prn | Inp | Ext));
+        list.Add(new(BuiltinInstructionKind.TONEINPUTNF, "TONEINPUTNF", InstructionArgumentPattern.TimedInputInt, Prn | Inp | Ext));
+        list.Add(new(BuiltinInstructionKind.TONEINPUTSNF, "TONEINPUTSNF", InstructionArgumentPattern.TimedInputStr, Prn | Inp | Ext));
         list.Add(new(BuiltinInstructionKind.BINPUT, "BINPUT", InstructionArgumentPattern.InputInt, Prn | Inp));
         list.Add(new(BuiltinInstructionKind.BINPUTS, "BINPUTS", InstructionArgumentPattern.InputStr, Prn | Inp));
         list.Add(new(BuiltinInstructionKind.ONEBINPUT, "ONEBINPUT", InstructionArgumentPattern.InputInt, Prn | Inp));

@@ -2760,6 +2760,8 @@ public sealed class ErbProjectCompiler
 
                 case BuiltinInstructionKind.TINPUT:
                 case BuiltinInstructionKind.TONEINPUT:
+                case BuiltinInstructionKind.TINPUTNF:
+                case BuiltinInstructionKind.TONEINPUTNF:
                 {
                     List<ExprNode?> args = ParseCommaExprList(
                         line,
@@ -2767,7 +2769,7 @@ public sealed class ErbProjectCompiler
                         argCol,
                         lineSpan,
                         minCount: 2,
-                        maxCount: 5,
+                        maxCount: 6,
                         static i => i == 3 ? VariableValueKind.Str : VariableValueKind.Int);
                     _emitter.EmitBuiltinInstruction(spec.Kind, args);
                     return;
@@ -2775,6 +2777,8 @@ public sealed class ErbProjectCompiler
 
                 case BuiltinInstructionKind.TINPUTS:
                 case BuiltinInstructionKind.TONEINPUTS:
+                case BuiltinInstructionKind.TINPUTSNF:
+                case BuiltinInstructionKind.TONEINPUTSNF:
                 {
                     List<ExprNode?> args = ParseCommaExprList(
                         line,
@@ -2782,7 +2786,7 @@ public sealed class ErbProjectCompiler
                         argCol,
                         lineSpan,
                         minCount: 2,
-                        maxCount: 5,
+                        maxCount: 6,
                         static i => i is 1 or 3 ? VariableValueKind.Str : VariableValueKind.Int);
                     _emitter.EmitBuiltinInstruction(spec.Kind, args);
                     return;

@@ -105,7 +105,8 @@ public sealed partial class EmueraEngine
     /// <summary>
     /// Rolls back engine state (variables, CoW character roster, call stack, system flow, console buffer,
     /// graphics/sprites, and SFMT-19937 RNG state) to immediately before the most recent accepted <c>INPUT*</c>.
-    /// Live <c>System.Random</c> (<c>UseNewRandom</c> / <c>RandNew</c>) is intentionally NOT rolled back.
+    /// Live <c>System.Random</c> (<c>UseNewRandom</c> / <c>RandNew</c>) and external SQLite handles
+    /// (<see cref="SqliteStore"/>, owned by the engine and cleaned up in <see cref="Dispose"/>) are intentionally NOT rolled back.
     /// </summary>
     public bool TryUndo()
     {

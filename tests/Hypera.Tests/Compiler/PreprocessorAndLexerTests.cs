@@ -10,8 +10,8 @@ public sealed class PreprocessorAndLexerTests
     [Fact]
     public void Catalogs_ContainExactUpstreamCounts()
     {
-        Assert.Equal(304, BuiltinInstructionCatalog.All.Length);
-        Assert.Equal(270, BuiltinMethodCatalog.All.Length);
+        Assert.Equal(308, BuiltinInstructionCatalog.All.Length);
+        Assert.Equal(289, BuiltinMethodCatalog.All.Length);
         Assert.Equal(171, BuiltinVariableCatalog.All.Length);
     }
 

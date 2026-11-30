@@ -24,7 +24,8 @@ internal sealed record PendingScriptInputMeta(
     string DefaultStr,
     int? TargetRegister,
     string? TimeoutMessage = null,
-    bool DisplayTime = false);
+    bool DisplayTime = false,
+    bool NoFocus = false);
 
 /// <summary>
 /// Fully instance-isolated Hypera execution engine (zero static mutable game state).
@@ -46,6 +47,7 @@ public sealed partial class EmueraEngine : IDisposable
     private PendingScriptInputMeta? _pendingScriptInputMeta;
     private IWritableUserStorage? _writableStorage;
     private EraSaveSnapshot? _memoryGlobalSnapshot;
+    private SqliteStore? _sqliteStore;
     private bool _disposed;
 
     public EmueraEngine(
@@ -174,7 +176,10 @@ public sealed partial class EmueraEngine : IDisposable
     public ISharpPluginHost? SharpPluginHost { get; set; }
     public IWritableUserStorage? WritableStorage => _writableStorage;
     public WritableSaveDirectory? SaveDirectory => _writableStorage as WritableSaveDirectory;
+    public SqliteStore? Sqlite => _sqliteStore;
     internal bool OwnsFileSystem { get; set; }
+
+    internal SqliteStore GetOrCreateSqliteStore() => _sqliteStore ??= new SqliteStore(this);
 
     public FontRegistry Fonts { get; }
     public GlyphMeasurer Glyphs { get; }
@@ -1416,7 +1421,8 @@ public sealed partial class EmueraEngine : IDisposable
         string? timeoutMsg = null,
         int? targetReg = null,
         bool displayTime = false,
-        bool flushPendingLine = true)
+        bool flushPendingLine = true,
+        bool noFocus = false)
     {
         SystemFlow.NotifyWaitOccurredInScript();
 
@@ -1500,7 +1506,7 @@ public sealed partial class EmueraEngine : IDisposable
         }
 
         _inputGeneration++;
-        _pendingScriptInputMeta = new PendingScriptInputMeta(kind, flags, hasDef, defInt, defStr ?? string.Empty, targetReg, timeoutMsg, displayTime);
+        _pendingScriptInputMeta = new PendingScriptInputMeta(kind, flags, hasDef, defInt, defStr ?? string.Empty, targetReg, timeoutMsg, displayTime, noFocus);
         PendingInputRequest = new InputRequest(
             _inputGeneration,
             kind,
@@ -1509,7 +1515,8 @@ public sealed partial class EmueraEngine : IDisposable
             AllowMouseHitTest: Options.UseMouse && (flags & WaitInputFlags.DisableMouseHitTest) == 0,
             ActiveButtons: activeButtons,
             CanSkipWithMessageSkip: (flags & WaitInputFlags.CanSkipWithMessageSkip) != 0,
-            DisplayTime: displayTime);
+            DisplayTime: displayTime,
+            NoFocus: noFocus);
         Status = EngineStepStatus.WaitingInput;
         NotifyRedrawFlush();
         EmitSnapshotInternal(DisplayFrameReason.WaitingInput);
@@ -3118,6 +3125,8 @@ public sealed partial class EmueraEngine : IDisposable
 
         _disposed = true;
         ClearUndoHistory();
+        _sqliteStore?.Dispose();
+        _sqliteStore = null;
         Graphics.Dispose();
         Sprites.Dispose();
         Fonts.Dispose();

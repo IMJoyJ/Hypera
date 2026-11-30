@@ -898,4 +898,83 @@ internal static partial class VmBuiltinExecutor
             cdown[i] = 0;
         }
     }
+
+    // -------------------------------------------------------------------------
+    // EE SQLite Extension Family (SQL_*)
+    // -------------------------------------------------------------------------
+
+    private static long EvalSqliteInt(EmueraEngine engine, BuiltinMethodKind kind, CallWindow w)
+    {
+        SqliteStore store = engine.GetOrCreateSqliteStore();
+
+        return kind switch
+        {
+            BuiltinMethodKind.SQL_CONNECTION_OPEN => store.OpenDefaultConnection(w.GetStr(0)),
+            BuiltinMethodKind.SQL_CONNECT => store.Connect(w.GetStr(0), w.HasArg(1) ? w.GetStr(1) : null),
+            BuiltinMethodKind.SQL_CLOSE or BuiltinMethodKind.SQL_DISCONNECT =>
+                store.CloseConnection(w.HasArg(0) ? w.GetStr(0) : null),
+            BuiltinMethodKind.SQL_EXECUTE_NONQUERY => w.Count >= 2
+                ? store.ExecuteNonQuery(w.GetStr(0), w.GetStr(1), ReadOnlySpan<object?>.Empty)
+                : store.ExecuteNonQueryDefault(w.GetStr(0)),
+            BuiltinMethodKind.SQL_EXECUTE_READER => w.GetTag(0) == CallArgTag.Str
+                ? store.ExecuteReader(w.GetStr(0), w.GetStr(1), ReadOnlySpan<object?>.Empty)
+                : store.ExecuteReaderLegacy(w.GetInt(0), w.GetStr(1)),
+            BuiltinMethodKind.SQL_EXECUTE_SCALAR_LONG => w.Count >= 2
+                ? store.ExecuteScalarLong(w.GetStr(0), w.GetStr(1), ReadOnlySpan<object?>.Empty)
+                : store.ExecuteScalarLongDefault(w.GetStr(0)),
+            BuiltinMethodKind.SQL_P_EXECUTE_NONQUERY =>
+                store.ExecuteNonQuery(w.GetStr(0), w.GetStr(1), ExtractSqlParameters(w, 2)),
+            BuiltinMethodKind.SQL_P_EXECUTE_READER =>
+                store.ExecuteReader(w.GetStr(0), w.GetStr(1), ExtractSqlParameters(w, 2)),
+            BuiltinMethodKind.SQL_P_EXECUTE_SCALAR_LONG =>
+                store.ExecuteScalarLong(w.GetStr(0), w.GetStr(1), ExtractSqlParameters(w, 2)),
+            BuiltinMethodKind.SQL_READER_READ => store.ReaderRead(w.GetInt(0)),
+            BuiltinMethodKind.SQL_READER_GET_LONG => store.ReaderGetLong(w.GetInt(0), w.GetInt(1)),
+            BuiltinMethodKind.SQL_READER_IS_NULL or BuiltinMethodKind.SQL_READER_ISNULL =>
+                store.ReaderIsNull(w.GetInt(0), w.GetInt(1)),
+            BuiltinMethodKind.SQL_READER_CLOSE => store.ReaderClose(w.GetInt(0)),
+            BuiltinMethodKind.SQL_IMPORT_MAP_XML => store.ImportMapXml(w.GetStr(0), w.GetStr(1), w.GetStr(2)),
+            _ => 0L,
+        };
+    }
+
+    private static string EvalSqliteStr(EmueraEngine engine, BuiltinMethodKind kind, CallWindow w)
+    {
+        SqliteStore store = engine.GetOrCreateSqliteStore();
+
+        return kind switch
+        {
+            BuiltinMethodKind.SQL_EXECUTE_SCALAR_STRING => w.Count >= 2
+                ? store.ExecuteScalarString(w.GetStr(0), w.GetStr(1), ReadOnlySpan<object?>.Empty)
+                : store.ExecuteScalarStringDefault(w.GetStr(0)),
+            BuiltinMethodKind.SQL_P_EXECUTE_SCALAR_STRING =>
+                store.ExecuteScalarString(w.GetStr(0), w.GetStr(1), ExtractSqlParameters(w, 2)),
+            BuiltinMethodKind.SQL_READER_GET_STRING => store.ReaderGetString(w.GetInt(0), w.GetInt(1)),
+            _ => string.Empty,
+        };
+    }
+
+    private static object?[] ExtractSqlParameters(CallWindow w, int startIndex)
+    {
+        int paramCount = Math.Max(0, w.Count - startIndex);
+        if (paramCount == 0)
+        {
+            return [];
+        }
+
+        object?[] values = new object?[paramCount];
+        for (int i = 0; i < paramCount; i++)
+        {
+            int argIdx = startIndex + i;
+            values[i] = w.GetTag(argIdx) switch
+            {
+                CallArgTag.Str => w.GetStr(argIdx),
+                CallArgTag.Int => w.GetInt(argIdx),
+                CallArgTag.ByRef => w.GetAnyAsKeyString(argIdx),
+                _ => null,
+            };
+        }
+
+        return values;
+    }
 }

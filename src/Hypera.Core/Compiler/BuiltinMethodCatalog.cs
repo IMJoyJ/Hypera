@@ -433,6 +433,27 @@ public static class BuiltinMethodCatalog
             M(BuiltinMethodKind.DT_SELECT, VariableValueKind.Int, Ov([S, S, S, RI1], opt: 1, allowConstRef: false)),
             M(BuiltinMethodKind.DT_TOXML, VariableValueKind.Str, Ov([S, RS], opt: 1, allowConstRef: false)),
             M(BuiltinMethodKind.DT_FROMXML, VariableValueKind.Int, Ov([S, S, S], opt: 2)),
+
+            // SQLite Extensions (19) -> Total = 289
+            M(BuiltinMethodKind.SQL_CONNECTION_OPEN, VariableValueKind.Int, Ov([S])),
+            M(BuiltinMethodKind.SQL_CONNECT, VariableValueKind.Int, Ov([S, S], opt: 1)),
+            M(BuiltinMethodKind.SQL_CLOSE, VariableValueKind.Int, Ov([S], opt: 0)),
+            M(BuiltinMethodKind.SQL_DISCONNECT, VariableValueKind.Int, Ov([S], opt: 0)),
+            M2(BuiltinMethodKind.SQL_EXECUTE_NONQUERY, VariableValueKind.Int, Ov([S]), Ov([S, S])),
+            M2(BuiltinMethodKind.SQL_EXECUTE_READER, VariableValueKind.Int, Ov([I, S]), Ov([S, S])),
+            M2(BuiltinMethodKind.SQL_EXECUTE_SCALAR_LONG, VariableValueKind.Int, Ov([S]), Ov([S, S])),
+            M2(BuiltinMethodKind.SQL_EXECUTE_SCALAR_STRING, VariableValueKind.Str, Ov([S]), Ov([S, S])),
+            M(BuiltinMethodKind.SQL_P_EXECUTE_NONQUERY, VariableValueKind.Int, Ov([S, S, A], opt: 2, variadic: true)),
+            M(BuiltinMethodKind.SQL_P_EXECUTE_READER, VariableValueKind.Int, Ov([S, S, A], opt: 2, variadic: true)),
+            M(BuiltinMethodKind.SQL_P_EXECUTE_SCALAR_LONG, VariableValueKind.Int, Ov([S, S, A], opt: 2, variadic: true)),
+            M(BuiltinMethodKind.SQL_P_EXECUTE_SCALAR_STRING, VariableValueKind.Str, Ov([S, S, A], opt: 2, variadic: true)),
+            M(BuiltinMethodKind.SQL_READER_READ, VariableValueKind.Int, Ov([I])),
+            M(BuiltinMethodKind.SQL_READER_GET_LONG, VariableValueKind.Int, Ov([I, I])),
+            M(BuiltinMethodKind.SQL_READER_GET_STRING, VariableValueKind.Str, Ov([I, I])),
+            M(BuiltinMethodKind.SQL_READER_IS_NULL, VariableValueKind.Int, Ov([I, I])),
+            M(BuiltinMethodKind.SQL_READER_ISNULL, VariableValueKind.Int, Ov([I, I])),
+            M(BuiltinMethodKind.SQL_READER_CLOSE, VariableValueKind.Int, Ov([I])),
+            M(BuiltinMethodKind.SQL_IMPORT_MAP_XML, VariableValueKind.Int, Ov([S, S, S])),
         ];
     }
 

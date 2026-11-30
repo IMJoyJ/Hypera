@@ -354,6 +354,15 @@
 | **PRINTDATAL** | PRINTDATA | `PRINT_DATA_Instruction` | `IS_PRINT`, `IS_PRINTDATA` | - |
 | **PRINTDATAW** | PRINTDATA | `PRINT_DATA_Instruction` | `IS_PRINT`, `IS_PRINTDATA` | - |
 
+### 1.4 EE 社区扩展指令 (Timed Input No-Focus 变体，共 4 项)
+
+| 命令代码 (FunctionCode) | 类别 (Category) | 参数模式 | 标志位 (Flags) | 说明与语法特征 |
+|---|---|---|---|---|
+| **TINPUTNF** | EE Input Extension | `TimedInputInt` (2–6 args) | `IS_PRINT`, `IS_INPUT`, `EXTENDED` | 限时整数输入（无焦点 / NoFocus 提示，语义同 `TINPUT`） |
+| **TINPUTSNF** | EE Input Extension | `TimedInputStr` (2–6 args) | `IS_PRINT`, `IS_INPUT`, `EXTENDED` | 限时字符串输入（无焦点 / NoFocus 提示，语义同 `TINPUTS`） |
+| **TONEINPUTNF** | EE Input Extension | `TimedInputInt` (2–6 args) | `IS_PRINT`, `IS_INPUT`, `EXTENDED` | 限时单字符整数输入（无焦点 / NoFocus 提示，语义同 `TONEINPUT`） |
+| **TONEINPUTSNF** | EE Input Extension | `TimedInputStr` (2–6 args) | `IS_PRINT`, `IS_INPUT`, `EXTENDED` | 限时单字符字符串输入（无焦点 / NoFocus 提示，语义同 `TONEINPUTS`） |
+
 ---
 
 ## 2. 全量内置式中函数 (~266项，实际 270 项注册方法)
@@ -635,6 +644,30 @@
 | **NOSAMES** | Variable & Array Operations | `Int (Int64)` | `( types: [ Any, VariadicSameAsFirst } },` | `NosamesMethod` |
 | **SUMARRAY** | Variable & Array Operations | `Int (Int64)` | `( types: [ RefIntArray, Int, Int }, optFrom: 1 },` | `SumArrayMethod` |
 | **SUMCARRAY** | Variable & Array Operations | `Int (Int64)` | `( types: [ RefIntArray, Int, Int }, optFrom: 1 },` | `SumArrayMethod` (ctor: `true`) |
+
+### 2.1 EE SQLite 扩展式中函数 (共 19 项，同时支持裸语句与表达式调用)
+
+| 函数名 (Method) | 分类 (Category) | 返回类型 | 参数签名 / 重载 | 语义说明 |
+|---|---|---|---|---|
+| **SQL_CONNECTION_OPEN** | EE SQLite | `Int (Int64)` | `string` | 旧方言：打开默认连接（映射至 `<saveDir>/<dbName>.db` 或 `:memory:`） |
+| **SQL_CONNECT** | EE SQLite | `Int (Int64)` | `string [, string]` | 命名连接：省略或 `:memory:` 为实例隔离内存库；相对路径受沙盒与 VFS 预置文件约束 |
+| **SQL_CLOSE** | EE SQLite | `Int (Int64)` | `[string]` | 关闭命名连接（省略参数时关闭默认连接）及关联读取器 |
+| **SQL_DISCONNECT** | EE SQLite | `Int (Int64)` | `[string]` | `SQL_CLOSE` 别名 |
+| **SQL_EXECUTE_NONQUERY** | EE SQLite | `Int (Int64)` | `(string)` / `(string, string)` | 在默认连接或命名连接上执行非查询语句，返回受影响行数 |
+| **SQL_EXECUTE_READER** | EE SQLite | `Int (Int64)` | `(long, string)` / `(string, string)` | 旧方言按调用方 `readerId` 打开（`READ` 有行返 0/EOF 返 1）；命名方言分配正句柄（`READ` 有行返 1/EOF 返 0） |
+| **SQL_EXECUTE_SCALAR_LONG** | EE SQLite | `Int (Int64)` | `(string)` / `(string, string)` | 执行标量查询并返回 `Int64`（空结果或 NULL 返回 `0`） |
+| **SQL_EXECUTE_SCALAR_STRING** | EE SQLite | `Str (String)` | `(string)` / `(string, string)` | 执行标量查询并返回字符串（空结果或 NULL 返回 `""`） |
+| **SQL_P_EXECUTE_NONQUERY** | EE SQLite | `Int (Int64)` | `(string, string, params any[])` | 参数化非查询，位置参数依次绑定为 `@0, @1, ...` |
+| **SQL_P_EXECUTE_READER** | EE SQLite | `Int (Int64)` | `(string, string, params any[])` | 参数化读取器，分配并返回正 `readerId` |
+| **SQL_P_EXECUTE_SCALAR_LONG** | EE SQLite | `Int (Int64)` | `(string, string, params any[])` | 参数化标量整数查询 |
+| **SQL_P_EXECUTE_SCALAR_STRING** | EE SQLite | `Str (String)` | `(string, string, params any[])` | 参数化标量字符串查询 |
+| **SQL_READER_READ** | EE SQLite | `Int (Int64)` | `long` | 推进读取器至下一行（自动按读取器创建方言返回 0/1 极性） |
+| **SQL_READER_GET_LONG** | EE SQLite | `Int (Int64)` | `long, long` | 读取当前行指定列的整数值（NULL 或越界返回 `0`） |
+| **SQL_READER_GET_STRING** | EE SQLite | `Str (String)` | `long, long` | 读取当前行指定列的字符串值（NULL 或越界返回 `""`） |
+| **SQL_READER_IS_NULL** | EE SQLite | `Int (Int64)` | `long, long` | 当前行指定列为 NULL、越界或无活动行时返回 `1`，否则返回 `0` |
+| **SQL_READER_ISNULL** | EE SQLite | `Int (Int64)` | `long, long` | `SQL_READER_IS_NULL` 别名 |
+| **SQL_READER_CLOSE** | EE SQLite | `Int (Int64)` | `long` | 关闭并释放指定读取器句柄 |
+| **SQL_IMPORT_MAP_XML** | EE SQLite | `Int (Int64)` | `string, string, string` | 通过 `IVirtualFileSystem` 流式读取 `<map><p><k>...</k><v>...</v></p></map>` 并在单事务内批量 upsert 至 `(k TEXT PRIMARY KEY, v TEXT)` |
 
 ---
 

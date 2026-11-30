@@ -1262,6 +1262,25 @@ internal static partial class VmBuiltinExecutor
             case BuiltinMethodKind.MAP_REMOVE: return EvalMapInt(engine, MapSubOp.Remove, w);
             case BuiltinMethodKind.MAP_FROMXML: return EvalMapInt(engine, MapSubOp.FromXml, w);
 
+            // SQLite Extensions (16 Int methods)
+            case BuiltinMethodKind.SQL_CONNECTION_OPEN:
+            case BuiltinMethodKind.SQL_CONNECT:
+            case BuiltinMethodKind.SQL_CLOSE:
+            case BuiltinMethodKind.SQL_DISCONNECT:
+            case BuiltinMethodKind.SQL_EXECUTE_NONQUERY:
+            case BuiltinMethodKind.SQL_EXECUTE_READER:
+            case BuiltinMethodKind.SQL_EXECUTE_SCALAR_LONG:
+            case BuiltinMethodKind.SQL_P_EXECUTE_NONQUERY:
+            case BuiltinMethodKind.SQL_P_EXECUTE_READER:
+            case BuiltinMethodKind.SQL_P_EXECUTE_SCALAR_LONG:
+            case BuiltinMethodKind.SQL_READER_READ:
+            case BuiltinMethodKind.SQL_READER_GET_LONG:
+            case BuiltinMethodKind.SQL_READER_IS_NULL:
+            case BuiltinMethodKind.SQL_READER_ISNULL:
+            case BuiltinMethodKind.SQL_READER_CLOSE:
+            case BuiltinMethodKind.SQL_IMPORT_MAP_XML:
+                return EvalSqliteInt(engine, kind, w);
+
             // Extended Built-in Methods Returning Int (Config, Skip, Save/Var/Chara Data, HTML, Graphics, Input, Reflection, Dynamic)
             case BuiltinMethodKind.GETCONFIG:
                 return engine.ResolveConfigInt(w.GetStr(0));
@@ -1627,6 +1646,12 @@ internal static partial class VmBuiltinExecutor
 
             case BuiltinMethodKind.MAP_TOXML:
                 return EvalMapStr(engine, MapSubOp.ToXml, w);
+
+            // SQLite Extensions (3 Str methods)
+            case BuiltinMethodKind.SQL_EXECUTE_SCALAR_STRING:
+            case BuiltinMethodKind.SQL_P_EXECUTE_SCALAR_STRING:
+            case BuiltinMethodKind.SQL_READER_GET_STRING:
+                return EvalSqliteStr(engine, kind, w);
 
             // Extended Built-in Methods Returning String
             case BuiltinMethodKind.GETCONFIGS:
@@ -2193,6 +2218,7 @@ internal static partial class VmBuiltinExecutor
                     : null;
 
             case BuiltinInstructionKind.TINPUT:
+            case BuiltinInstructionKind.TINPUTNF:
                 return engine.IssueScriptInput(
                     InputRequestKind.IntValue,
                     WaitInputFlags.HasDefault | WaitInputFlags.HasTimeout,
@@ -2200,11 +2226,13 @@ internal static partial class VmBuiltinExecutor
                     defInt: w.GetInt(1),
                     timeoutMs: Math.Max(0L, w.GetInt(0)),
                     timeoutMsg: w.HasArg(3) ? w.GetStr(3) : vars.ReplaceConfig.TimeupLabel,
-                    displayTime: !w.HasArg(2) || w.GetInt(2) != 0)
+                    displayTime: !w.HasArg(2) || w.GetInt(2) != 0,
+                    noFocus: kind == BuiltinInstructionKind.TINPUTNF)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.TINPUTS:
+            case BuiltinInstructionKind.TINPUTSNF:
                 return engine.IssueScriptInput(
                     InputRequestKind.StringValue,
                     WaitInputFlags.HasDefault | WaitInputFlags.HasTimeout,
@@ -2212,11 +2240,13 @@ internal static partial class VmBuiltinExecutor
                     defStr: w.GetStr(1),
                     timeoutMs: Math.Max(0L, w.GetInt(0)),
                     timeoutMsg: w.HasArg(3) ? w.GetStr(3) : vars.ReplaceConfig.TimeupLabel,
-                    displayTime: !w.HasArg(2) || w.GetInt(2) != 0)
+                    displayTime: !w.HasArg(2) || w.GetInt(2) != 0,
+                    noFocus: kind == BuiltinInstructionKind.TINPUTSNF)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.TONEINPUT:
+            case BuiltinInstructionKind.TONEINPUTNF:
                 return engine.IssueScriptInput(
                     InputRequestKind.OneInt,
                     WaitInputFlags.HasDefault | WaitInputFlags.HasTimeout,
@@ -2224,11 +2254,13 @@ internal static partial class VmBuiltinExecutor
                     defInt: w.GetInt(1),
                     timeoutMs: Math.Max(0L, w.GetInt(0)),
                     timeoutMsg: w.HasArg(3) ? w.GetStr(3) : vars.ReplaceConfig.TimeupLabel,
-                    displayTime: !w.HasArg(2) || w.GetInt(2) != 0)
+                    displayTime: !w.HasArg(2) || w.GetInt(2) != 0,
+                    noFocus: kind == BuiltinInstructionKind.TONEINPUTNF)
                     ? EngineStepStatus.WaitingInput
                     : null;
 
             case BuiltinInstructionKind.TONEINPUTS:
+            case BuiltinInstructionKind.TONEINPUTSNF:
                 return engine.IssueScriptInput(
                     InputRequestKind.OneString,
                     WaitInputFlags.HasDefault | WaitInputFlags.HasTimeout,
@@ -2236,7 +2268,8 @@ internal static partial class VmBuiltinExecutor
                     defStr: w.GetStr(1),
                     timeoutMs: Math.Max(0L, w.GetInt(0)),
                     timeoutMsg: w.HasArg(3) ? w.GetStr(3) : vars.ReplaceConfig.TimeupLabel,
-                    displayTime: !w.HasArg(2) || w.GetInt(2) != 0)
+                    displayTime: !w.HasArg(2) || w.GetInt(2) != 0,
+                    noFocus: kind == BuiltinInstructionKind.TONEINPUTSNF)
                     ? EngineStepStatus.WaitingInput
                     : null;
 

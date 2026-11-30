@@ -311,4 +311,8 @@ public enum BuiltinInstructionKind : ushort
     PRINTSN,
     PRINTFORMN,
     PRINTFORMSN,
+    TINPUTNF,
+    TINPUTSNF,
+    TONEINPUTNF,
+    TONEINPUTSNF,
 }
