@@ -13,6 +13,7 @@ public sealed class DataTableStore
     private readonly Dictionary<string, DataTable> _tables = new(StringComparer.Ordinal);
     private readonly HashSet<string> _savedataKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _globalKeys = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _staticKeys = new(StringComparer.Ordinal);
     private long _lastRowId = DateTime.UtcNow.Ticks;
 
     public int Count => _tables.Count;
@@ -22,6 +23,8 @@ public sealed class DataTableStore
     public bool IsSavedata(string name) => _savedataKeys.Contains(name);
 
     public bool IsGlobal(string name) => _globalKeys.Contains(name);
+
+    public bool IsStatic(string name) => _staticKeys.Contains(name);
 
     public DataTable? TryGetTable(string name) =>
         _tables.TryGetValue(name ?? string.Empty, out DataTable? dt) ? dt : null;
@@ -162,9 +165,8 @@ public sealed class DataTableStore
         return "string";
     }
 
-    public void RegisterVarExt(string name, bool isSavedata, bool isGlobal)
+    public void RegisterVarExt(string name, bool isSavedata, bool isGlobal, bool isStatic = false)
     {
-        Create(name);
         if (isSavedata)
         {
             _savedataKeys.Add(name);
@@ -173,6 +175,11 @@ public sealed class DataTableStore
         if (isGlobal)
         {
             _globalKeys.Add(name);
+        }
+
+        if (isStatic)
+        {
+            _staticKeys.Add(name);
         }
     }
 
@@ -750,7 +757,7 @@ public sealed class DataTableStore
         var toRemove = new List<string>();
         foreach (string key in _tables.Keys)
         {
-            if (!_globalKeys.Contains(key))
+            if (!_globalKeys.Contains(key) && !_staticKeys.Contains(key))
             {
                 toRemove.Add(key);
             }
@@ -758,11 +765,27 @@ public sealed class DataTableStore
 
         foreach (string key in toRemove)
         {
-            if (_savedataKeys.Contains(key))
+            if (_tables.Remove(key, out DataTable? dt))
             {
-                _tables[key].Clear();
+                dt.Dispose();
             }
-            else if (_tables.Remove(key, out DataTable? dt))
+        }
+    }
+
+    public void ResetGlobalAndStatic()
+    {
+        var toRemove = new List<string>();
+        foreach (string key in _tables.Keys)
+        {
+            if (_globalKeys.Contains(key) || _staticKeys.Contains(key))
+            {
+                toRemove.Add(key);
+            }
+        }
+
+        foreach (string key in toRemove)
+        {
+            if (_tables.Remove(key, out DataTable? dt))
             {
                 dt.Dispose();
             }
@@ -780,6 +803,11 @@ public sealed class DataTableStore
         foreach (string g in _globalKeys)
         {
             copy._globalKeys.Add(g);
+        }
+
+        foreach (string st in _staticKeys)
+        {
+            copy._staticKeys.Add(st);
         }
 
         foreach ((string key, _) in _tables)
@@ -802,6 +830,7 @@ public sealed class DataTableStore
         _tables.Clear();
         _savedataKeys.Clear();
         _globalKeys.Clear();
+        _staticKeys.Clear();
         _lastRowId = snapshot._lastRowId;
 
         foreach (string s in snapshot._savedataKeys)
@@ -812,6 +841,11 @@ public sealed class DataTableStore
         foreach (string g in snapshot._globalKeys)
         {
             _globalKeys.Add(g);
+        }
+
+        foreach (string st in snapshot._staticKeys)
+        {
+            _staticKeys.Add(st);
         }
 
         foreach ((string key, DataTable srcDt) in snapshot._tables)

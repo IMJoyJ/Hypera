@@ -117,6 +117,21 @@
                     <MudSelectItem Value="@("display")">@Ui.T("compiler.opt.FunctionNotFoundWarning.display")</MudSelectItem>
                 </MudSelect>
             </MudItem>
+            <MudItem xs="12" sm="6">
+                <MudSelect T="string"
+                           Value="@ReduceArgToChoice(EffectiveValue.ReduceArgumentOnLoad)"
+                           ValueChanged="@(v => UpdateAsync(o => o with { ReduceArgumentOnLoad = ChoiceToReduceArg(v) }))"
+                           Label="@Ui.T("compiler.opt.ReduceArgumentOnLoad")"
+                           Variant="Variant.Outlined"
+                           Margin="Margin.Dense"
+                           Dense="true"
+                           Disabled="@Disabled">
+                    <MudSelectItem Value="@("default")">@Ui.T("compiler.followGame")</MudSelectItem>
+                    <MudSelectItem Value="@("no")">@Ui.T("compiler.opt.ReduceArgumentOnLoad.no")</MudSelectItem>
+                    <MudSelectItem Value="@("once")">@Ui.T("compiler.opt.ReduceArgumentOnLoad.once")</MudSelectItem>
+                    <MudSelectItem Value="@("yes")">@Ui.T("compiler.opt.ReduceArgumentOnLoad.yes")</MudSelectItem>
+                </MudSelect>
+            </MudItem>
             @RenderBoolField("compiler.opt.AllowFunctionOverloading", EffectiveValue.AllowFunctionOverloading, (o, b) => o with { AllowFunctionOverloading = b })
             @RenderBoolField("compiler.opt.CompatiFuncArgOptional", EffectiveValue.CompatiFuncArgOptional, (o, b) => o with { CompatiFuncArgOptional = b })
             @RenderBoolField("compiler.opt.CompatiFuncArgAutoConvert", EffectiveValue.CompatiFuncArgAutoConvert, (o, b) => o with { CompatiFuncArgAutoConvert = b })
@@ -166,6 +181,7 @@
             @RenderBoolField("compiler.opt.SortWithFilename", EffectiveValue.SortWithFilename, (o, b) => o with { SortWithFilename = b })
             @RenderBoolField("compiler.opt.VarsizeDimConfig", EffectiveValue.VarsizeDimConfig, (o, b) => o with { VarsizeDimConfig = b })
             @RenderBoolField("compiler.opt.IncludeDotDirectories", EffectiveValue.IncludeDotDirectories, (o, b) => o with { IncludeDotDirectories = b })
+            @RenderBoolField("compiler.opt.SkiaRealNumericProfile", EffectiveValue.SkiaRealNumericProfile, (o, b) => o with { SkiaRealNumericProfile = b })
         </MudGrid>
     };
 
@@ -247,6 +263,22 @@
         "later" => DisplayWarningFlag.LATER,
         "once" => DisplayWarningFlag.ONCE,
         "display" => DisplayWarningFlag.DISPLAY,
+        _ => null,
+    };
+
+    private static string ReduceArgToChoice(ReduceArgumentOnLoadFlag? value) => value switch
+    {
+        ReduceArgumentOnLoadFlag.NO => "no",
+        ReduceArgumentOnLoadFlag.ONCE => "once",
+        ReduceArgumentOnLoadFlag.YES => "yes",
+        _ => "default",
+    };
+
+    private static ReduceArgumentOnLoadFlag? ChoiceToReduceArg(string? choice) => choice switch
+    {
+        "no" => ReduceArgumentOnLoadFlag.NO,
+        "once" => ReduceArgumentOnLoadFlag.ONCE,
+        "yes" => ReduceArgumentOnLoadFlag.YES,
         _ => null,
     };
 }

@@ -272,6 +272,7 @@ public sealed class ConfigLoader
             TimesNotRigorousCalculation = GetBool(values, ConfigCode.TimesNotRigorousCalculation, false),
             SystemNoTarget = GetBool(values, ConfigCode.SystemNoTarget, false),
             SystemIgnoreStringSet = GetBool(values, ConfigCode.SystemIgnoreStringSet, false),
+            ReduceArgumentOnLoad = GetEnum(values, ConfigCode.ReduceArgumentOnLoad, ReduceArgumentOnLoadFlag.NO),
             IgnoreUncalledFunction = GetBool(values, ConfigCode.IgnoreUncalledFunction, true),
             FunctionNotFoundWarning = GetEnum(values, ConfigCode.FunctionNotFoundWarning, DisplayWarningFlag.IGNORE),
             AllowFunctionOverloading = GetBool(values, ConfigCode.AllowFunctionOverloading, true),

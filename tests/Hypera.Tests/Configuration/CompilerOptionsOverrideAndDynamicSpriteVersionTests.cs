@@ -64,14 +64,19 @@ public sealed class CompilerOptionsOverrideAndDynamicSpriteVersionTests
         Assert.Contains(described, d => d.Key == nameof(CompilerOptionsOverride.CompatiCallEvent) && d.Value == "ON");
         Assert.Contains(described, d => d.Key == nameof(CompilerOptionsOverride.VarsizeDimConfig) && d.Value == "ON");
 
-        // FunctionNotFoundWarning & IncludeDotDirectories tri-state override, merge, describe, and JSON round-trip
+        // FunctionNotFoundWarning, ReduceArgumentOnLoad, SkiaRealNumericProfile & IncludeDotDirectories
+        // tri-state override, merge, describe, and JSON round-trip
         var extOverride = new CompilerOptionsOverride
         {
             FunctionNotFoundWarning = DisplayWarningFlag.DISPLAY,
+            ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
+            SkiaRealNumericProfile = true,
             IncludeDotDirectories = true,
         };
         CompilerOptions extApplied = extOverride.ApplyTo(baseOpts);
         Assert.Equal(DisplayWarningFlag.DISPLAY, extApplied.FunctionNotFoundWarning);
+        Assert.Equal(ReduceArgumentOnLoadFlag.YES, extApplied.ReduceArgumentOnLoad);
+        Assert.True(extApplied.SkiaRealNumericProfile);
         Assert.True(extApplied.IncludeDotDirectories);
 
         CompilerOptionsOverride? extRoundTrip = CompilerOptionsOverride.FromJson(extOverride.ToJson());
@@ -80,11 +85,17 @@ public sealed class CompilerOptionsOverrideAndDynamicSpriteVersionTests
         CompilerOptionsOverride extMerged = extOverride.MergeWith(new CompilerOptionsOverride
         {
             FunctionNotFoundWarning = DisplayWarningFlag.ONCE,
+            ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.ONCE,
+            SkiaRealNumericProfile = false,
         });
         Assert.Equal(DisplayWarningFlag.ONCE, extMerged.FunctionNotFoundWarning);
+        Assert.Equal(ReduceArgumentOnLoadFlag.ONCE, extMerged.ReduceArgumentOnLoad);
+        Assert.Equal(false, extMerged.SkiaRealNumericProfile);
         Assert.Equal(true, extMerged.IncludeDotDirectories);
         IReadOnlyList<(string Key, string Value)> extDescribed = extMerged.DescribeOverrides();
         Assert.Contains(extDescribed, d => d.Key == nameof(CompilerOptionsOverride.FunctionNotFoundWarning) && d.Value == "ONCE");
+        Assert.Contains(extDescribed, d => d.Key == nameof(CompilerOptionsOverride.ReduceArgumentOnLoad) && d.Value == "ONCE");
+        Assert.Contains(extDescribed, d => d.Key == nameof(CompilerOptionsOverride.SkiaRealNumericProfile) && d.Value == "OFF");
         Assert.Contains(extDescribed, d => d.Key == nameof(CompilerOptionsOverride.IncludeDotDirectories) && d.Value == "ON");
     }
 
@@ -165,6 +176,11 @@ public sealed class CompilerOptionsOverrideAndDynamicSpriteVersionTests
             "compiler.opt.FunctionNotFoundWarning.later",
             "compiler.opt.FunctionNotFoundWarning.once",
             "compiler.opt.FunctionNotFoundWarning.display",
+            "compiler.opt.ReduceArgumentOnLoad",
+            "compiler.opt.ReduceArgumentOnLoad.no",
+            "compiler.opt.ReduceArgumentOnLoad.once",
+            "compiler.opt.ReduceArgumentOnLoad.yes",
+            "compiler.opt.SkiaRealNumericProfile",
             "compiler.opt.IncludeDotDirectories",
             "compiler.opt.CompatiCallEvent",
             "compiler.opt.SifBlankLineBehavior",

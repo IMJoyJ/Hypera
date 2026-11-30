@@ -1,5 +1,7 @@
 using System.Reflection;
 using Hypera.Bytecode;
+using Hypera.Compiler;
+using Hypera.Data;
 using Hypera.Diagnostics;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
@@ -99,7 +101,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera compile <game-directory> [-o <output.heb>] [--new-random | --old-random] [--include-dot-dirs]");
+            Console.Error.WriteLine("Usage: hypera compile <game-directory> [-o <output.heb>] [--new-random | --old-random] [--reduce-arg-on-load <no|once|yes>] [--skia-real] [--include-dot-dirs]");
             return 2;
         }
 
@@ -110,25 +112,46 @@ public static class Program
             return 2;
         }
 
-        if (!TryParseRandomModeOverride(args[1..], out bool? useNewRandomOverride, out string? randomModeError))
+        string[] flagArgs = args[1..];
+        if (!TryParseRandomModeOverride(flagArgs, out bool? useNewRandomOverride, out string? randomModeError))
         {
             Console.Error.WriteLine($"[hypera] {randomModeError}");
             return 2;
         }
 
-        bool includeDotDirs = HasIncludeDotDirsFlag(args[1..]);
-        string outputPath = ParseOptionValue(args[1..], "-o", "--output")
+        if (!TryParseReduceArgOnLoadOverride(flagArgs, out ReduceArgumentOnLoadFlag? reduceArgOverride, out string? reduceArgError))
+        {
+            Console.Error.WriteLine($"[hypera] {reduceArgError}");
+            return 2;
+        }
+
+        if (!TryParseSkiaRealOverride(flagArgs, out bool? skiaRealOverride, out string? skiaRealError))
+        {
+            Console.Error.WriteLine($"[hypera] {skiaRealError}");
+            return 2;
+        }
+
+        bool includeDotDirs = HasIncludeDotDirsFlag(flagArgs);
+        string outputPath = ParseOptionValue(flagArgs, "-o", "--output")
             ?? Path.Combine(Path.GetFullPath(sourceDir), "game.heb");
 
-        BytecodeModule module;
+        CompilationResult compilation;
         try
         {
-            module = CliCompilerBridge.CompileDirectory(sourceDir, useNewRandomOverride, includeDotDirs);
+            compilation = CliCompilerBridge.CompileDirectoryWithResult(
+                sourceDir,
+                useNewRandomOverride,
+                includeDotDirs,
+                reduceArgOverride,
+                skiaRealOverride);
         }
         catch (EmueraCompileException ex)
         {
             return ReportCompileDiagnostics(ex);
         }
+
+        BytecodeModule module = compilation.Module;
+        int warningCount = compilation.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
 
         string? outDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
         if (!string.IsNullOrEmpty(outDir))
@@ -138,7 +161,7 @@ public static class Program
 
         using var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
         HebBinaryCodec.Write(fs, module);
-        Console.WriteLine($"[hypera] Compiled {module.Functions.Length} functions ({module.Instructions.Length} instructions) -> '{outputPath}'.");
+        Console.WriteLine($"[hypera] Compiled {module.Functions.Length} functions ({module.Instructions.Length} instructions, {warningCount} warning(s)) -> '{outputPath}'.");
         return 0;
     }
 
@@ -146,7 +169,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera pack <game-directory> [-o <output.hep>] [--no-compress] [--compiled-only] [--new-random | --old-random] [--include-dot-dirs] [--exclude <path>]...");
+            Console.Error.WriteLine("Usage: hypera pack <game-directory> [-o <output.hep>] [--no-compress] [--compiled-only] [--new-random | --old-random] [--reduce-arg-on-load <no|once|yes>] [--skia-real] [--include-dot-dirs] [--exclude <path>]...");
             return 2;
         }
 
@@ -157,29 +180,50 @@ public static class Program
             return 2;
         }
 
-        if (!TryParseRandomModeOverride(args[1..], out bool? useNewRandomOverride, out string? randomModeError))
+        string[] flagArgs = args[1..];
+        if (!TryParseRandomModeOverride(flagArgs, out bool? useNewRandomOverride, out string? randomModeError))
         {
             Console.Error.WriteLine($"[hypera] {randomModeError}");
             return 2;
         }
 
-        string outputPath = ParseOptionValue(args[1..], "-o", "--output")
+        if (!TryParseReduceArgOnLoadOverride(flagArgs, out ReduceArgumentOnLoadFlag? reduceArgOverride, out string? reduceArgError))
+        {
+            Console.Error.WriteLine($"[hypera] {reduceArgError}");
+            return 2;
+        }
+
+        if (!TryParseSkiaRealOverride(flagArgs, out bool? skiaRealOverride, out string? skiaRealError))
+        {
+            Console.Error.WriteLine($"[hypera] {skiaRealError}");
+            return 2;
+        }
+
+        string outputPath = ParseOptionValue(flagArgs, "-o", "--output")
             ?? Path.Combine(Directory.GetCurrentDirectory(), Path.GetFileName(Path.GetFullPath(sourceDir).TrimEnd('\\', '/')) + ".hep");
         bool compress = !args.Contains("--no-compress", StringComparer.OrdinalIgnoreCase);
         bool compiledOnly = args.Contains("--compiled-only", StringComparer.OrdinalIgnoreCase) ||
                             args.Contains("--strip-erb", StringComparer.OrdinalIgnoreCase);
-        bool includeDotDirs = HasIncludeDotDirsFlag(args[1..]);
-        List<string> excludes = ParseOptionValues(args[1..], "--exclude", "-x");
+        bool includeDotDirs = HasIncludeDotDirsFlag(flagArgs);
+        List<string> excludes = ParseOptionValues(flagArgs, "--exclude", "-x");
 
-        BytecodeModule? module;
+        CompilationResult compilation;
         try
         {
-            module = CliCompilerBridge.CompileDirectory(sourceDir, useNewRandomOverride, includeDotDirs);
+            compilation = CliCompilerBridge.CompileDirectoryWithResult(
+                sourceDir,
+                useNewRandomOverride,
+                includeDotDirs,
+                reduceArgOverride,
+                skiaRealOverride);
         }
         catch (EmueraCompileException ex)
         {
             return ReportCompileDiagnostics(ex);
         }
+
+        BytecodeModule? module = compilation.Module;
+        int warningCount = compilation.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
 
         if (module.Functions.Length == 0 && module.Instructions.Length == 0)
         {
@@ -216,7 +260,7 @@ public static class Program
         ArchivePackageHeader header = HepPackageCodec.PackDirectory(sourceDir, outputPath, compress, module, filter, includeDotDirs);
         long sizeBytes = new FileInfo(outputPath).Length;
         Console.WriteLine(
-            $"[hypera] Packed '{sourceDir}' ({header.EntryCount} entries, {sizeBytes:N0} bytes, compiledOnly={compiledOnly}) -> '{outputPath}'.");
+            $"[hypera] Packed '{sourceDir}' ({header.EntryCount} entries, {sizeBytes:N0} bytes, compiledOnly={compiledOnly}, {warningCount} warning(s)) -> '{outputPath}'.");
         return 0;
     }
 
@@ -360,6 +404,71 @@ public static class Program
         return true;
     }
 
+    private static bool TryParseReduceArgOnLoadOverride(string[] args, out ReduceArgumentOnLoadFlag? value, out string? error)
+    {
+        value = null;
+        error = null;
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            string? raw = null;
+            if (arg.Equals("--reduce-arg-on-load", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    error = "Missing value for '--reduce-arg-on-load'. Expected one of: no, once, yes.";
+                    return false;
+                }
+
+                raw = args[++i];
+            }
+            else if (arg.StartsWith("--reduce-arg-on-load=", StringComparison.OrdinalIgnoreCase))
+            {
+                raw = arg["--reduce-arg-on-load=".Length..];
+            }
+            else
+            {
+                continue;
+            }
+
+            if (raw.Equals("no", StringComparison.OrdinalIgnoreCase))
+            {
+                value = ReduceArgumentOnLoadFlag.NO;
+            }
+            else if (raw.Equals("once", StringComparison.OrdinalIgnoreCase))
+            {
+                value = ReduceArgumentOnLoadFlag.ONCE;
+            }
+            else if (raw.Equals("yes", StringComparison.OrdinalIgnoreCase))
+            {
+                value = ReduceArgumentOnLoadFlag.YES;
+            }
+            else
+            {
+                error = $"Invalid value '{raw}' for '--reduce-arg-on-load'. Expected one of: no, once, yes.";
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool TryParseSkiaRealOverride(string[] args, out bool? skiaReal, out string? error)
+    {
+        bool hasOn = args.Contains("--skia-real", StringComparer.OrdinalIgnoreCase);
+        bool hasOff = args.Contains("--no-skia-real", StringComparer.OrdinalIgnoreCase);
+        if (hasOn && hasOff)
+        {
+            skiaReal = null;
+            error = "Cannot specify both '--skia-real' and '--no-skia-real' at the same time.";
+            return false;
+        }
+
+        skiaReal = hasOn ? true : hasOff ? false : null;
+        error = null;
+        return true;
+    }
+
     private static bool HasIncludeDotDirsFlag(string[] args) =>
         args.Contains("--include-dot-dirs", StringComparer.OrdinalIgnoreCase) ||
         args.Contains("--include-vcs", StringComparer.OrdinalIgnoreCase);
@@ -370,8 +479,8 @@ public static class Program
         Console.WriteLine();
         Console.WriteLine("Usage:");
         Console.WriteLine("  hypera run <path> [--headless-frames <dir>]            Run a game directory, .heb, .hep, or .zip");
-        Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [--new-random|--old-random] [--include-dot-dirs]  Compile scripts to .heb bytecode");
-        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--compiled-only] [--new-random|--old-random] [--include-dot-dirs] [--exclude <p>]  Pack into a .hep archive");
+        Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--skia-real] [--include-dot-dirs]  Compile scripts to .heb bytecode");
+        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--compiled-only] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--skia-real] [--include-dot-dirs] [--exclude <p>]  Pack into a .hep archive");
         Console.WriteLine("  hypera bundle <heb-or-hep> --host <exe> -o <Game.exe>  Create single-file HYPRBNDL executable");
         Console.WriteLine();
         Console.WriteLine("Directory filtering:");

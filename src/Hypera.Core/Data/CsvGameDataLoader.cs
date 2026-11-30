@@ -230,7 +230,7 @@ public sealed class CsvGameDataLoader
                 if (erd is not null)
                 {
                     erdList.Add(erd);
-                    string normVar = options.IgnoreCase ? erd.VariableName.ToUpperInvariant() : erd.VariableName;
+                    string normVar = erd.VariableName.ToUpperInvariant();
                     int normDim = erd.DimensionIndex <= 0 ? 1 : erd.DimensionIndex;
                     erdByKey[(normVar, normDim)] = erd;
                 }
@@ -262,7 +262,7 @@ public sealed class CsvGameDataLoader
                         continue;
                     }
 
-                    string normVar = options.IgnoreCase ? varName.ToUpperInvariant() : varName;
+                    string normVar = varName.ToUpperInvariant();
                     int normDim = dimIndex <= 0 ? 1 : dimIndex;
                     if (erdByKey.ContainsKey((normVar, normDim)))
                     {
@@ -296,7 +296,7 @@ public sealed class CsvGameDataLoader
             else if (options.UseERD)
             {
                 (string erdVar, int erdDim) = SplitErdStem(stem);
-                string normVar = options.IgnoreCase ? erdVar.ToUpperInvariant() : erdVar;
+                string normVar = erdVar.ToUpperInvariant();
                 int normDim = erdDim <= 0 ? 1 : erdDim;
                 if (erdByKey.TryGetValue((normVar, normDim), out ErdDefinition? targetErd))
                 {
@@ -1266,13 +1266,32 @@ public sealed class CsvGameDataLoader
                 continue;
             }
 
-            string name = cols[0].Trim();
-            string kindStr = cols[1].Trim().ToUpperInvariant();
-            if (name.Length == 0)
+            string col0 = cols[0].Trim();
+            if (col0.Length == 0)
             {
                 continue;
             }
 
+            // Standard EM+EE VarExt*.csv schema:
+            //   SAVE_MAPS / GLOBAL_MAPS / STATIC_MAPS, <id1>[, <id2>...]
+            //   SAVE_XMLS / GLOBAL_XMLS / STATIC_XMLS, <id1>[, <id2>...]
+            //   SAVE_DTS  / GLOBAL_DTS  / STATIC_DTS,  <id1>[, <id2>...]
+            if (TryParseVarExtHeaderKeyword(col0, out VarExtKind headerKind, out bool headerSaved, out bool headerGlobal, out bool headerStatic))
+            {
+                for (int i = 1; i < cols.Length; i++)
+                {
+                    string entryName = cols[i].Trim();
+                    if (entryName.Length > 0)
+                    {
+                        definitions.Add(new VarExtDefinition(entryName, headerKind, headerSaved, headerGlobal, InitialValue: null, IsStatic: headerStatic));
+                    }
+                }
+
+                continue;
+            }
+
+            // Legacy schema fallback: <name>, MAP|XML|DT|DATATABLE, SAVEDATA|GLOBAL|STATIC[, <initialValue>]
+            string kindStr = cols[1].Trim().ToUpperInvariant();
             VarExtKind kind;
             switch (kindStr)
             {
@@ -1292,6 +1311,7 @@ public sealed class CsvGameDataLoader
 
             bool isSavedata = false;
             bool isGlobal = false;
+            bool isStatic = false;
             string? initialValue = null;
 
             for (int i = 2; i < cols.Length; i++)
@@ -1305,13 +1325,49 @@ public sealed class CsvGameDataLoader
                 {
                     isGlobal = true;
                 }
+                else if (flag.Equals("STATIC", StringComparison.OrdinalIgnoreCase))
+                {
+                    isStatic = true;
+                }
                 else if (flag.Length > 0 && initialValue is null)
                 {
                     initialValue = flag;
                 }
             }
 
-            definitions.Add(new VarExtDefinition(name, kind, isSavedata, isGlobal, initialValue));
+            definitions.Add(new VarExtDefinition(col0, kind, isSavedata, isGlobal, initialValue, isStatic));
+        }
+    }
+
+    private static bool TryParseVarExtHeaderKeyword(
+        string keyword,
+        out VarExtKind kind,
+        out bool isSavedata,
+        out bool isGlobal,
+        out bool isStatic)
+    {
+        switch (keyword.ToUpperInvariant())
+        {
+            case "SAVE_MAPS":
+                kind = VarExtKind.Map; isSavedata = true; isGlobal = false; isStatic = false; return true;
+            case "GLOBAL_MAPS":
+                kind = VarExtKind.Map; isSavedata = false; isGlobal = true; isStatic = false; return true;
+            case "STATIC_MAPS":
+                kind = VarExtKind.Map; isSavedata = false; isGlobal = false; isStatic = true; return true;
+            case "SAVE_XMLS":
+                kind = VarExtKind.Xml; isSavedata = true; isGlobal = false; isStatic = false; return true;
+            case "GLOBAL_XMLS":
+                kind = VarExtKind.Xml; isSavedata = false; isGlobal = true; isStatic = false; return true;
+            case "STATIC_XMLS":
+                kind = VarExtKind.Xml; isSavedata = false; isGlobal = false; isStatic = true; return true;
+            case "SAVE_DTS":
+                kind = VarExtKind.DataTable; isSavedata = true; isGlobal = false; isStatic = false; return true;
+            case "GLOBAL_DTS":
+                kind = VarExtKind.DataTable; isSavedata = false; isGlobal = true; isStatic = false; return true;
+            case "STATIC_DTS":
+                kind = VarExtKind.DataTable; isSavedata = false; isGlobal = false; isStatic = true; return true;
+            default:
+                kind = default; isSavedata = false; isGlobal = false; isStatic = false; return false;
         }
     }
 

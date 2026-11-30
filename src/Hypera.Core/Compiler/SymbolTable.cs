@@ -38,7 +38,9 @@ public sealed record CompilerExternalContext
         foreach (ErdDefinition erd in gameData.ErdDefinitions)
         {
             int normalizedDim = erd.DimensionIndex <= 0 ? 1 : erd.DimensionIndex;
-            string normVar = ignoreCase ? erd.VariableName.ToUpperInvariant() : erd.VariableName;
+            // Upstream EM+EE always binds ERD/CSV file stems to declared variable names case-insensitively
+            // (regardless of IgnoreCase / 大文字小文字の違いを無視する).
+            string normVar = erd.VariableName.ToUpperInvariant();
             erdLookup[(normVar, normalizedDim)] = erd;
             foreach (string key in erd.NameToIndex.Keys)
             {
@@ -58,8 +60,9 @@ public sealed record CompilerExternalContext
                 return false;
             }
 
-            // 1. User ERD definitions (1-based DimensionIndex: non-chara dimIdx 0->1, chara dimIdx 1->1)
-            string lookupVar = ignoreCase ? varName.ToUpperInvariant() : varName;
+            // 1. User ERD definitions (1-based DimensionIndex: non-chara dimIdx 0->1, chara dimIdx 1->1;
+            //    file-stem <-> variable-name binding is always case-insensitive per upstream EM+EE)
+            string lookupVar = varName.ToUpperInvariant();
             int preferredErdDim = isBuiltinChara ? dimIdx : dimIdx + 1;
             if (erdLookup.TryGetValue((lookupVar, preferredErdDim), out ErdDefinition? erdPreferred)
                 && erdPreferred.TryGetIndex(keyword, out int idxPreferred))

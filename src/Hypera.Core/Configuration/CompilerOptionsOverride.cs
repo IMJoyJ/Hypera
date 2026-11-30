@@ -45,6 +45,7 @@ public sealed record CompilerOptionsOverride
     public bool? SystemIgnoreStringSet { get; init; }
 
     // Function & variable resolution switches
+    public ReduceArgumentOnLoadFlag? ReduceArgumentOnLoad { get; init; }
     public bool? IgnoreUncalledFunction { get; init; }
     public DisplayWarningFlag? FunctionNotFoundWarning { get; init; }
     public bool? AllowFunctionOverloading { get; init; }
@@ -60,6 +61,9 @@ public sealed record CompilerOptionsOverride
 
     // Virtual file system & packaging discovery switches
     public bool? IncludeDotDirectories { get; init; }
+
+    // Fork-specific numeric profile
+    public bool? SkiaRealNumericProfile { get; init; }
 
     [JsonIgnore]
     public int OverrideCount => DescribeOverrides().Count;
@@ -94,6 +98,7 @@ public sealed record CompilerOptionsOverride
             TimesNotRigorousCalculation = TimesNotRigorousCalculation ?? baseOptions.TimesNotRigorousCalculation,
             SystemNoTarget = SystemNoTarget ?? baseOptions.SystemNoTarget,
             SystemIgnoreStringSet = SystemIgnoreStringSet ?? baseOptions.SystemIgnoreStringSet,
+            ReduceArgumentOnLoad = ReduceArgumentOnLoad ?? baseOptions.ReduceArgumentOnLoad,
             IgnoreUncalledFunction = IgnoreUncalledFunction ?? baseOptions.IgnoreUncalledFunction,
             FunctionNotFoundWarning = FunctionNotFoundWarning ?? baseOptions.FunctionNotFoundWarning,
             AllowFunctionOverloading = AllowFunctionOverloading ?? baseOptions.AllowFunctionOverloading,
@@ -107,6 +112,7 @@ public sealed record CompilerOptionsOverride
             UseERD = UseERD ?? baseOptions.UseERD,
             VarsizeDimConfig = VarsizeDimConfig ?? baseOptions.VarsizeDimConfig,
             IncludeDotDirectories = IncludeDotDirectories ?? baseOptions.IncludeDotDirectories,
+            SkiaRealNumericProfile = SkiaRealNumericProfile ?? baseOptions.SkiaRealNumericProfile,
         };
     }
 
@@ -141,6 +147,7 @@ public sealed record CompilerOptionsOverride
             TimesNotRigorousCalculation = overlay.TimesNotRigorousCalculation ?? TimesNotRigorousCalculation,
             SystemNoTarget = overlay.SystemNoTarget ?? SystemNoTarget,
             SystemIgnoreStringSet = overlay.SystemIgnoreStringSet ?? SystemIgnoreStringSet,
+            ReduceArgumentOnLoad = overlay.ReduceArgumentOnLoad ?? ReduceArgumentOnLoad,
             IgnoreUncalledFunction = overlay.IgnoreUncalledFunction ?? IgnoreUncalledFunction,
             FunctionNotFoundWarning = overlay.FunctionNotFoundWarning ?? FunctionNotFoundWarning,
             AllowFunctionOverloading = overlay.AllowFunctionOverloading ?? AllowFunctionOverloading,
@@ -154,6 +161,7 @@ public sealed record CompilerOptionsOverride
             UseERD = overlay.UseERD ?? UseERD,
             VarsizeDimConfig = overlay.VarsizeDimConfig ?? VarsizeDimConfig,
             IncludeDotDirectories = overlay.IncludeDotDirectories ?? IncludeDotDirectories,
+            SkiaRealNumericProfile = overlay.SkiaRealNumericProfile ?? SkiaRealNumericProfile,
         };
     }
 
@@ -195,6 +203,11 @@ public sealed record CompilerOptionsOverride
         AddBool(nameof(TimesNotRigorousCalculation), TimesNotRigorousCalculation);
         AddBool(nameof(SystemNoTarget), SystemNoTarget);
         AddBool(nameof(SystemIgnoreStringSet), SystemIgnoreStringSet);
+        if (ReduceArgumentOnLoad.HasValue)
+        {
+            list.Add((nameof(ReduceArgumentOnLoad), ReduceArgumentOnLoad.Value.ToString()));
+        }
+
         AddBool(nameof(IgnoreUncalledFunction), IgnoreUncalledFunction);
         if (FunctionNotFoundWarning.HasValue)
         {
@@ -212,6 +225,7 @@ public sealed record CompilerOptionsOverride
         AddBool(nameof(UseERD), UseERD);
         AddBool(nameof(VarsizeDimConfig), VarsizeDimConfig);
         AddBool(nameof(IncludeDotDirectories), IncludeDotDirectories);
+        AddBool(nameof(SkiaRealNumericProfile), SkiaRealNumericProfile);
         return list;
     }
 

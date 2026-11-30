@@ -393,14 +393,34 @@ public static class BytecodeSerializer
         flags |= ((uint)o.FunctionNotFoundWarning & 0x3u) << 30;
 
         w.Write(flags);
-        w.Write((byte)o.SifBlankLineBehavior);
+        // Pack SifBlankLineBehavior (bits 0..1), ReduceArgumentOnLoad (bits 2..3: 0=NO, 1=ONCE, 2=YES),
+        // and SkiaRealNumericProfile (bit 4) into the existing mode byte for 100% backward wire compatibility
+        // with older .heb files where bits 2..7 are zero (decoding to NO and false).
+        byte reduceArgWire = o.ReduceArgumentOnLoad switch
+        {
+            ReduceArgumentOnLoadFlag.ONCE => 1,
+            ReduceArgumentOnLoadFlag.YES => 2,
+            _ => 0,
+        };
+        byte modeByte = (byte)(((byte)o.SifBlankLineBehavior & 0x03)
+            | ((reduceArgWire & 0x03) << 2)
+            | (o.SkiaRealNumericProfile ? (1 << 4) : 0));
+        w.Write(modeByte);
         WriteUtf8String(w, o.ReplaceContinuationBR);
     }
 
     private static CompilerOptions ReadCompilerOptions(BinaryReader r)
     {
         uint flags = r.ReadUInt32();
-        var sifBehavior = (SifBlankLineBehavior)r.ReadByte();
+        byte modeByte = r.ReadByte();
+        var sifBehavior = (SifBlankLineBehavior)(modeByte & 0x03);
+        ReduceArgumentOnLoadFlag reduceArgOnLoad = ((modeByte >> 2) & 0x03) switch
+        {
+            1 => ReduceArgumentOnLoadFlag.ONCE,
+            2 => ReduceArgumentOnLoadFlag.YES,
+            _ => ReduceArgumentOnLoadFlag.NO,
+        };
+        bool skiaRealNumericProfile = (modeByte & (1 << 4)) != 0;
         string continuationBr = ReadUtf8String(r);
 
         return new CompilerOptions
@@ -436,6 +456,8 @@ public static class BytecodeSerializer
             UseButtonFocusBackgroundColor = (flags & (1u << 28)) != 0,
             IncludeDotDirectories = (flags & (1u << 29)) != 0,
             FunctionNotFoundWarning = (DisplayWarningFlag)((flags >> 30) & 0x3u),
+            ReduceArgumentOnLoad = reduceArgOnLoad,
+            SkiaRealNumericProfile = skiaRealNumericProfile,
             SifBlankLineBehavior = sifBehavior,
             ReplaceContinuationBR = continuationBr,
         };

@@ -194,7 +194,7 @@ public static class BuiltinVariableCatalog
         list.Add(CalcInt0D("GAMEBASE_DEFAULTCHARA", readOnly: true));
         list.Add(CalcInt0D("GAMEBASE_NOITEM", readOnly: true));
 
-        // Pseudo / Calculated Variables (14: RAND is 1D, others 0D; WINDOW_TITLE is writable!)
+        // Pseudo / Calculated Variables (16: RAND is 1D, others 0D; WINDOW_TITLE is writable!)
         list.Add(new BuiltinVariableSpec("RAND", VariableValueKind.Int, 1, int1000, IsCalc: true, IsReadOnly: true));
         list.Add(CalcInt0D("CHARANUM", readOnly: true));
         list.Add(CalcStr0D("LASTLOAD_TEXT", readOnly: true));
@@ -209,10 +209,7 @@ public static class BuiltinVariableCatalog
         list.Add(CalcStr0D("MONEYLABEL", readOnly: true));
         list.Add(CalcStr0D("DRAWLINESTR", readOnly: true));
         list.Add(CalcStr0D("__FILE__", readOnly: true));
-        list.Add(CalcStr0D("__FILE__", readOnly: true));
         list.Add(CalcStr0D("__FUNCTION__", readOnly: true));
-        list.Add(CalcStr0D("__FUNCTION__", readOnly: true));
-        list.Add(CalcInt0D("__LINE__", readOnly: true));
         list.Add(CalcInt0D("__LINE__", readOnly: true));
 
         // Function-Static Local Arrays (4)
@@ -221,7 +218,7 @@ public static class BuiltinVariableCatalog
         list.Add(new BuiltinVariableSpec("LOCALS", VariableValueKind.Str, 1, str100, IsFunctionLocal: true));
         list.Add(new BuiltinVariableSpec("ARGS", VariableValueKind.Str, 1, str100, IsFunctionLocal: true));
 
-        // Dynamic User-Variable Container Descriptors (10) -> Total = 161 + 10 = 171
+        // Dynamic User-Variable Container Descriptors (10) -> Total = 158 + 10 = 168
         list.Add(new BuiltinVariableSpec("VAR", VariableValueKind.Int, 1, [1], IsDynamicUserContainer: true));
         list.Add(new BuiltinVariableSpec("VARS", VariableValueKind.Str, 1, [1], IsDynamicUserContainer: true));
         list.Add(new BuiltinVariableSpec("VAR2D", VariableValueKind.Int, 2, [1, 1], IsDynamicUserContainer: true));

@@ -1,6 +1,7 @@
 using System.Collections.Immutable;
 using System.Data;
 using System.Runtime.CompilerServices;
+using System.Text;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
@@ -1300,6 +1301,9 @@ public sealed class VariableStore : IVariableStore
 
     private CompilerOptions _compilerOptions;
     private ReplaceConfiguration _replaceConfig;
+    private RuntimeOptions _runtimeOptions = RuntimeOptions.Default;
+    private Func<string>? _drawLineStrBuilder;
+    private string? _cachedDrawLineStr;
     private GameBaseData _gameBase = GameBaseData.Default;
     private readonly CharacterStore _characters;
 
@@ -1430,6 +1434,17 @@ public sealed class VariableStore : IVariableStore
     public Func<long>? CurrentLineProvider { get; set; }
     public Func<string>? CurrentFunctionProvider { get; set; }
 
+    /// <summary>
+    /// Configures runtime viewport/font options (and optional engine line builder) used to compute
+    /// and cache <c>DRAWLINESTR</c> at runtime. Invalidates any previously cached value.
+    /// </summary>
+    public void ConfigureDrawLineOptions(RuntimeOptions runtimeOptions, Func<string>? drawLineStrBuilder = null)
+    {
+        _runtimeOptions = runtimeOptions ?? RuntimeOptions.Default;
+        _drawLineStrBuilder = drawLineStrBuilder;
+        _cachedDrawLineStr = null;
+    }
+
     // Fast scalar conveniences for RESULT / RESULTS / COUNT / TARGET / MASTER / ASSI / PLAYER / SELECTCOM / NEXTCOM
     public long Result
     {
@@ -1510,6 +1525,7 @@ public sealed class VariableStore : IVariableStore
         ArgumentNullException.ThrowIfNull(gameData);
         _gameBase = gameData.GameBase;
         _replaceConfig = gameData.ReplaceConfig;
+        _cachedDrawLineStr = null;
         _characters.UpdateReplaceConfiguration(_replaceConfig);
 
         if (string.IsNullOrEmpty(WindowTitle) && !string.IsNullOrWhiteSpace(_gameBase.Title))
@@ -1585,19 +1601,19 @@ public sealed class VariableStore : IVariableStore
             _characters.RegisterTemplate(spTmpl);
         }
 
-        // Populate VarExt containers
+        // Populate VarExt containers (registers persistence/lifetime policies; does not eagerly instantiate empty containers)
         foreach (VarExtDefinition ext in gameData.VarExtDefinitions)
         {
             switch (ext.Kind)
             {
                 case VarExtKind.Map:
-                    Maps.RegisterVarExt(ext.Name, ext.IsSavedata, ext.IsGlobal);
+                    Maps.RegisterVarExt(ext.Name, ext.IsSavedata, ext.IsGlobal, ext.IsStatic);
                     break;
                 case VarExtKind.Xml:
-                    Xmls.RegisterVarExt(ext.Name, ext.IsSavedata, ext.IsGlobal, ext.InitialValue);
+                    Xmls.RegisterVarExt(ext.Name, ext.IsSavedata, ext.IsGlobal, ext.InitialValue, ext.IsStatic);
                     break;
                 case VarExtKind.DataTable:
-                    DataTables.RegisterVarExt(ext.Name, ext.IsSavedata, ext.IsGlobal);
+                    DataTables.RegisterVarExt(ext.Name, ext.IsSavedata, ext.IsGlobal, ext.IsStatic);
                     break;
             }
         }
@@ -3061,6 +3077,10 @@ public sealed class VariableStore : IVariableStore
 
             slot.ClearToZeroOrEmpty();
         }
+
+        DataTables.ResetGlobalAndStatic();
+        Xmls.ResetGlobalAndStatic();
+        Maps.ResetGlobalAndStatic();
     }
 
     public long GetPalamLv(long value, long maxLv)
@@ -3529,6 +3549,41 @@ public sealed class VariableStore : IVariableStore
             _ => 0L,
         };
 
+    private string GetCachedDrawLineString()
+    {
+        string? cached = _cachedDrawLineStr;
+        if (cached is not null)
+        {
+            return cached;
+        }
+
+        cached = _drawLineStrBuilder is not null
+            ? _drawLineStrBuilder()
+            : BuildDefaultDrawLineString(_runtimeOptions, _replaceConfig);
+        _cachedDrawLineStr = cached;
+        return cached;
+    }
+
+    internal static string BuildDefaultDrawLineString(RuntimeOptions rt, ReplaceConfiguration rep)
+    {
+        string unit = string.IsNullOrEmpty(rep.DrawLineString) ? "-" : rep.DrawLineString;
+        int cols = Math.Max(1, rt.WindowX / Math.Max(1, rt.FontSize / 2));
+        int unitWidth = Math.Max(1, EastAsianStringOps.GetStrlenS(unit, rt.LanguageCodePage));
+        int repeatCount = Math.Max(1, cols / unitWidth);
+        if (repeatCount == 1)
+        {
+            return unit;
+        }
+
+        var sb = new StringBuilder(repeatCount * unit.Length);
+        for (int i = 0; i < repeatCount; i++)
+        {
+            sb.Append(unit);
+        }
+
+        return sb.ToString();
+    }
+
     private string EvaluateCalcStr(BuiltinCalcKind kind) =>
         kind switch
         {
@@ -3537,7 +3592,7 @@ public sealed class VariableStore : IVariableStore
             BuiltinCalcKind.EmueraVersion => "Hypera 1.0",
             BuiltinCalcKind.WindowTitle => WindowTitle,
             BuiltinCalcKind.MoneyLabel => _replaceConfig.MoneyLabel,
-            BuiltinCalcKind.DrawLineStr => _replaceConfig.DrawLineString,
+            BuiltinCalcKind.DrawLineStr => GetCachedDrawLineString(),
             BuiltinCalcKind.LastLoadText => LastLoadText,
             BuiltinCalcKind.GameBaseAuthor => _gameBase.Author,
             BuiltinCalcKind.GameBaseInfo => _gameBase.Info,

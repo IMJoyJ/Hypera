@@ -121,6 +121,7 @@ public sealed partial class EmueraEngine : IDisposable
         Fonts = new FontRegistry();
         int loadedFonts = Fonts.RegisterFromVfs(fileSystem);
         Glyphs = new GlyphMeasurer(Fonts);
+        concreteVars?.ConfigureDrawLineOptions(Options, () => BuildLineString(null, Options.FontName));
         Sprites = new SpriteRegistry();
         int loadedSprites = Sprites.LoadResourcesFromVfs(fileSystem);
         Graphics = new GraphicsManager(Fonts, Glyphs, defaultFontName: Options.FontName, defaultFontSize: Options.FontSize);
@@ -2201,7 +2202,7 @@ public sealed partial class EmueraEngine : IDisposable
         }
     }
 
-    internal string BuildLineString(string? customPattern = null)
+    internal string BuildLineString(string? customPattern = null, string? fontName = null)
     {
         string unit = string.IsNullOrEmpty(customPattern) ? (FastVariables?.ReplaceConfig.DrawLineString ?? "-") : customPattern;
         if (string.IsNullOrEmpty(unit))
@@ -2212,7 +2213,7 @@ public sealed partial class EmueraEngine : IDisposable
         float unitPx = Glyphs.MeasureTextWidth(
             unit,
             Options.FontSize,
-            CurrentFontName,
+            fontName ?? CurrentFontName,
             FontStyleFlags.Regular);
 
         int repeatCount;
@@ -2523,11 +2524,12 @@ public sealed partial class EmueraEngine : IDisposable
             snap.Variables[slot.Name] = PackSlotToSaveValue(slot);
         }
 
-        // 3. VarExt containers: Map, Xml, DataTable
+        // 3. VarExt containers: Map, Xml, DataTable (save strictly GLOBAL_* to global.sav and SAVE_* to save*.sav)
         bool wantGlobal = fileType == EraSaveFileType.Global;
         foreach (string mapName in vars.Maps.MapNames)
         {
-            if (vars.Maps.IsGlobal(mapName) != wantGlobal) continue;
+            bool shouldSave = wantGlobal ? vars.Maps.IsGlobal(mapName) : vars.Maps.IsSavedata(mapName);
+            if (!shouldSave) continue;
             if (vars.Maps.TryGetMap(mapName) is { } map)
             {
                 snap.VarExtVariables[mapName] = EraSaveValue.FromMap(new Dictionary<string, string>(map, StringComparer.Ordinal));
@@ -2536,7 +2538,8 @@ public sealed partial class EmueraEngine : IDisposable
 
         foreach (string xmlKey in vars.Xmls.DocumentKeys)
         {
-            if (vars.Xmls.IsGlobal(xmlKey) != wantGlobal) continue;
+            bool shouldSave = wantGlobal ? vars.Xmls.IsGlobal(xmlKey) : vars.Xmls.IsSavedata(xmlKey);
+            if (!shouldSave) continue;
             string outerXml = vars.Xmls.ToStr(xmlKey);
             if (!string.IsNullOrEmpty(outerXml))
             {
@@ -2546,7 +2549,8 @@ public sealed partial class EmueraEngine : IDisposable
 
         foreach (string dtName in vars.DataTables.TableNames)
         {
-            if (vars.DataTables.IsGlobal(dtName) != wantGlobal) continue;
+            bool shouldSave = wantGlobal ? vars.DataTables.IsGlobal(dtName) : vars.DataTables.IsSavedata(dtName);
+            if (!shouldSave) continue;
             if (vars.DataTables.ExportSnapshot(dtName) is { } dtSnap)
             {
                 snap.VarExtVariables[dtName] = EraSaveValue.FromDataTable(dtSnap);
@@ -2586,7 +2590,7 @@ public sealed partial class EmueraEngine : IDisposable
         }
 
         // 3. Restore VarExt containers (Map / Xml / DataTable)
-        ApplyVarExtSnapshot(vars, snap.VarExtVariables);
+        ApplyVarExtSnapshot(vars, snap.VarExtVariables, isGlobal: false);
 
         vars.LastLoadNo = slotNo;
         vars.LastLoadVersion = snap.Header.ScriptVersion;
@@ -2603,7 +2607,7 @@ public sealed partial class EmueraEngine : IDisposable
             UnpackSaveValueIntoSlot(slot, val);
         }
 
-        ApplyVarExtSnapshot(vars, snap.VarExtVariables);
+        ApplyVarExtSnapshot(vars, snap.VarExtVariables, isGlobal: true);
     }
 
     private static void ApplyCharacterVarDict(CharacterStore chars, int charaIdx, Dictionary<string, EraSaveValue> dict)
@@ -2740,20 +2744,32 @@ public sealed partial class EmueraEngine : IDisposable
         }
     }
 
-    private static void ApplyVarExtSnapshot(VariableStore vars, Dictionary<string, EraSaveValue> varExt)
+    private static void ApplyVarExtSnapshot(VariableStore vars, Dictionary<string, EraSaveValue> varExt, bool isGlobal)
     {
         foreach ((string key, EraSaveValue val) in varExt)
         {
             switch (val.DataType)
             {
                 case EraSaveDataType.Map:
-                    vars.Maps.SetMapFromSnapshot(key, val.AsMap());
+                    if (isGlobal ? vars.Maps.IsGlobal(key) : vars.Maps.IsSavedata(key))
+                    {
+                        vars.Maps.SetMapFromSnapshot(key, val.AsMap());
+                    }
+
                     break;
                 case EraSaveDataType.Xml:
-                    vars.Xmls.SetDocumentFromSnapshot(key, val.AsXml());
+                    if (isGlobal ? vars.Xmls.IsGlobal(key) : vars.Xmls.IsSavedata(key))
+                    {
+                        vars.Xmls.SetDocumentFromSnapshot(key, val.AsXml());
+                    }
+
                     break;
                 case EraSaveDataType.DataTable:
-                    vars.DataTables.ImportSnapshot(key, val.AsDataTable());
+                    if (isGlobal ? vars.DataTables.IsGlobal(key) : vars.DataTables.IsSavedata(key))
+                    {
+                        vars.DataTables.ImportSnapshot(key, val.AsDataTable());
+                    }
+
                     break;
             }
         }

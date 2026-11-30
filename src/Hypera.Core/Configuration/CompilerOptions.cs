@@ -51,6 +51,7 @@ public sealed record CompilerOptions
     public bool SystemIgnoreStringSet { get; init; }
 
     // Function & variable resolution switches
+    public ReduceArgumentOnLoadFlag ReduceArgumentOnLoad { get; init; } = ReduceArgumentOnLoadFlag.NO;
     public bool IgnoreUncalledFunction { get; init; } = true;
     public DisplayWarningFlag FunctionNotFoundWarning { get; init; } = DisplayWarningFlag.IGNORE;
     public bool AllowFunctionOverloading { get; init; } = true;
@@ -77,4 +78,10 @@ public sealed record CompilerOptions
     public bool UseScopedVariableInstruction { get; init; }
     public bool UseNewRandom { get; init; }
     public bool UseButtonFocusBackgroundColor { get; init; }
+
+    /// <summary>
+    /// Enables the isolated Skia-fork real-number numeric profile (floating-point literals, Real slots,
+    /// and extended math/EXISTVAR overloads). Defaults to <see langword="false"/> for standard Int64 ERA semantics.
+    /// </summary>
+    public bool SkiaRealNumericProfile { get; init; }
 }

@@ -266,6 +266,10 @@
   "compiler.opt.FunctionNotFoundWarning.later": "LATER (Summary warning after load)",
   "compiler.opt.FunctionNotFoundWarning.once": "ONCE (Warn once)",
   "compiler.opt.FunctionNotFoundWarning.display": "DISPLAY (Warn on each call site)",
+  "compiler.opt.ReduceArgumentOnLoad": "Parse Arguments on Load (ReduceArgumentOnLoad)",
+  "compiler.opt.ReduceArgumentOnLoad.no": "NO (Defer non-forced argument errors to runtime)",
+  "compiler.opt.ReduceArgumentOnLoad.once": "ONCE (Eager argument checking on build)",
+  "compiler.opt.ReduceArgumentOnLoad.yes": "YES (Eager argument checking on load)",
   "compiler.opt.AllowFunctionOverloading": "Allow Function Overloading (AllowFunctionOverloading)",
   "compiler.opt.CompatiFuncArgOptional": "Optional Function Arguments Compat (CompatiFuncArgOptional)",
   "compiler.opt.CompatiFuncArgAutoConvert": "Auto-Convert Arguments Compat (CompatiFuncArgAutoConvert)",
@@ -294,6 +298,7 @@
   "compiler.opt.SortWithFilename": "Sort Scripts by Filename (SortWithFilename)",
   "compiler.opt.VarsizeDimConfig": "Enable VariableSize Config (VarsizeDimConfig)",
   "compiler.opt.IncludeDotDirectories": "Include Dot-Prefixed Directories (.git/.vscode, etc.) (IncludeDotDirectories)",
+  "compiler.opt.SkiaRealNumericProfile": "Skia-Fork Real Numeric Profile (SkiaRealNumericProfile)",
 
   "admin.tabReview": "Review Queue",
   "admin.tabBinaries": "Binary Reputation",

@@ -266,6 +266,10 @@
   "compiler.opt.FunctionNotFoundWarning.later": "LATER (ロード後にまとめて警告)",
   "compiler.opt.FunctionNotFoundWarning.once": "ONCE (1回のみ警告)",
   "compiler.opt.FunctionNotFoundWarning.display": "DISPLAY (都度警告を表示)",
+  "compiler.opt.ReduceArgumentOnLoad": "ロード時に引数を解析する (ReduceArgumentOnLoad)",
+  "compiler.opt.ReduceArgumentOnLoad.no": "NO (非強制命令の引数エラーを実行時に遅延)",
+  "compiler.opt.ReduceArgumentOnLoad.once": "ONCE (ビルド時に引数を解析)",
+  "compiler.opt.ReduceArgumentOnLoad.yes": "YES (ロード時に全引数を解析)",
   "compiler.opt.AllowFunctionOverloading": "組み込み関数の上書きを許可 (AllowFunctionOverloading)",
   "compiler.opt.CompatiFuncArgOptional": "関数引数の省略を許容 (CompatiFuncArgOptional)",
   "compiler.opt.CompatiFuncArgAutoConvert": "引数の自動型変換を許容 (CompatiFuncArgAutoConvert)",
@@ -294,6 +298,7 @@
   "compiler.opt.SortWithFilename": "ファイル名順に読み込み (SortWithFilename)",
   "compiler.opt.VarsizeDimConfig": "VariableSize 設定を有効化 (VarsizeDimConfig)",
   "compiler.opt.IncludeDotDirectories": "ドット始まりフォルダを含める (.git/.vscode 等) (IncludeDotDirectories)",
+  "compiler.opt.SkiaRealNumericProfile": "Skia 派生実数プロファイル (SkiaRealNumericProfile)",
 
   "admin.tabReview": "審査キュー",
   "admin.tabBinaries": "バイナリ評価",

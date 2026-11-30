@@ -266,6 +266,10 @@
   "compiler.opt.FunctionNotFoundWarning.later": "LATER (加载完成后汇总警告)",
   "compiler.opt.FunctionNotFoundWarning.once": "ONCE (仅警告一次)",
   "compiler.opt.FunctionNotFoundWarning.display": "DISPLAY (逐处显示警告)",
+  "compiler.opt.ReduceArgumentOnLoad": "加载时解析参数 (ReduceArgumentOnLoad)",
+  "compiler.opt.ReduceArgumentOnLoad.no": "NO (非强制指令的参数错误延迟到运行期)",
+  "compiler.opt.ReduceArgumentOnLoad.once": "ONCE (构建时解析全部参数)",
+  "compiler.opt.ReduceArgumentOnLoad.yes": "YES (加载时解析全部参数)",
   "compiler.opt.AllowFunctionOverloading": "允许重载内置函数 (AllowFunctionOverloading)",
   "compiler.opt.CompatiFuncArgOptional": "兼容省略函数参数 (CompatiFuncArgOptional)",
   "compiler.opt.CompatiFuncArgAutoConvert": "兼容参数类型自动转换 (CompatiFuncArgAutoConvert)",
@@ -294,6 +298,7 @@
   "compiler.opt.SortWithFilename": "按文件名排序加载 (SortWithFilename)",
   "compiler.opt.VarsizeDimConfig": "启用 VariableSize 配置 (VarsizeDimConfig)",
   "compiler.opt.IncludeDotDirectories": "包含点号开头目录 (.git/.vscode 等) (IncludeDotDirectories)",
+  "compiler.opt.SkiaRealNumericProfile": "Skia 分支实数类型档案 (SkiaRealNumericProfile)",
 
   "admin.tabReview": "审核队列",
   "admin.tabBinaries": "二进制信誉库",

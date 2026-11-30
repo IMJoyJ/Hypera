@@ -12,6 +12,7 @@ public sealed class XmlStore
     private readonly Dictionary<string, XmlDocument> _documents = new(StringComparer.Ordinal);
     private readonly HashSet<string> _savedataKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _globalKeys = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _staticKeys = new(StringComparer.Ordinal);
 
     public int Count => _documents.Count;
 
@@ -21,6 +22,8 @@ public sealed class XmlStore
 
     public bool IsGlobal(string name) => _globalKeys.Contains(name);
 
+    public bool IsStatic(string name) => _staticKeys.Contains(name);
+
     public void SetDocumentFromSnapshot(string key, string xml)
     {
         string docKey = key ?? string.Empty;
@@ -29,7 +32,7 @@ public sealed class XmlStore
 
     public static string KeyFromInt(long id) => id.ToString(CultureInfo.InvariantCulture);
 
-    public void RegisterVarExt(string name, bool isSavedata, bool isGlobal, string? initialXml = null)
+    public void RegisterVarExt(string name, bool isSavedata, bool isGlobal, string? initialXml = null, bool isStatic = false)
     {
         if (!string.IsNullOrEmpty(initialXml))
         {
@@ -44,6 +47,11 @@ public sealed class XmlStore
         if (isGlobal)
         {
             _globalKeys.Add(name);
+        }
+
+        if (isStatic)
+        {
+            _staticKeys.Add(name);
         }
     }
 
@@ -419,7 +427,24 @@ public sealed class XmlStore
         var toRemove = new List<string>();
         foreach (string key in _documents.Keys)
         {
-            if (!_globalKeys.Contains(key))
+            if (!_globalKeys.Contains(key) && !_staticKeys.Contains(key))
+            {
+                toRemove.Add(key);
+            }
+        }
+
+        foreach (string key in toRemove)
+        {
+            _documents.Remove(key);
+        }
+    }
+
+    public void ResetGlobalAndStatic()
+    {
+        var toRemove = new List<string>();
+        foreach (string key in _documents.Keys)
+        {
+            if (_globalKeys.Contains(key) || _staticKeys.Contains(key))
             {
                 toRemove.Add(key);
             }
@@ -444,6 +469,11 @@ public sealed class XmlStore
             copy._globalKeys.Add(g);
         }
 
+        foreach (string st in _staticKeys)
+        {
+            copy._staticKeys.Add(st);
+        }
+
         foreach ((string k, XmlDocument doc) in _documents)
         {
             copy._documents[k] = ParseXml(doc.OuterXml);
@@ -457,6 +487,7 @@ public sealed class XmlStore
         _documents.Clear();
         _savedataKeys.Clear();
         _globalKeys.Clear();
+        _staticKeys.Clear();
         foreach (string s in snapshot._savedataKeys)
         {
             _savedataKeys.Add(s);
@@ -465,6 +496,11 @@ public sealed class XmlStore
         foreach (string g in snapshot._globalKeys)
         {
             _globalKeys.Add(g);
+        }
+
+        foreach (string st in snapshot._staticKeys)
+        {
+            _staticKeys.Add(st);
         }
 
         foreach ((string k, XmlDocument doc) in snapshot._documents)

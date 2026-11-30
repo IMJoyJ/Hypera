@@ -617,10 +617,12 @@ public sealed class FullPipelineIntegrationTests
 
                 FLAG:11 = 777
             FLAG:12 = RAND:100000
+            CALLF DT_CREATE("QUEST_DT")
             CALLF DT_COLUMN_ADD("QUEST_DT", "TITLE", "string")
             CALLF DT_COLUMN_ADD("QUEST_DT", "REWARD", "int64")
             CALLF DT_ROW_ADD("QUEST_DT", "TITLE", "DragonSlayer", "REWARD", 500)
             CALLF XML_SET_BYNAME("LORE_XML", "/lore/chapter", "Awakening")
+            CALLF MAP_CREATE("INV_MAP")
             CALLF MAP_SET("INV_MAP", "weapon", "Excalibur")
             CALLF MAP_SET("INV_MAP", "shield", "Aegis")
             BEGIN SHOP

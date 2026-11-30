@@ -12,14 +12,14 @@ public sealed class MapStore
     private readonly Dictionary<string, Dictionary<string, string>> _maps = new(StringComparer.Ordinal);
     private readonly HashSet<string> _savedataKeys = new(StringComparer.Ordinal);
     private readonly HashSet<string> _globalKeys = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _staticKeys = new(StringComparer.Ordinal);
 
     public int Count => _maps.Count;
 
     public IEnumerable<string> MapNames => _maps.Keys;
 
-    public void RegisterVarExt(string name, bool isSavedata, bool isGlobal)
+    public void RegisterVarExt(string name, bool isSavedata, bool isGlobal, bool isStatic = false)
     {
-        Create(name);
         if (isSavedata)
         {
             _savedataKeys.Add(name);
@@ -29,11 +29,18 @@ public sealed class MapStore
         {
             _globalKeys.Add(name);
         }
+
+        if (isStatic)
+        {
+            _staticKeys.Add(name);
+        }
     }
 
     public bool IsSavedata(string name) => _savedataKeys.Contains(name);
 
     public bool IsGlobal(string name) => _globalKeys.Contains(name);
+
+    public bool IsStatic(string name) => _staticKeys.Contains(name);
 
     public void SetMapFromSnapshot(string name, Dictionary<string, string> entries)
     {
@@ -241,7 +248,7 @@ public sealed class MapStore
         var toRemove = new List<string>();
         foreach (string key in _maps.Keys)
         {
-            if (!_globalKeys.Contains(key))
+            if (!_globalKeys.Contains(key) && !_staticKeys.Contains(key))
             {
                 toRemove.Add(key);
             }
@@ -249,14 +256,24 @@ public sealed class MapStore
 
         foreach (string key in toRemove)
         {
-            if (_savedataKeys.Contains(key))
+            _maps.Remove(key);
+        }
+    }
+
+    public void ResetGlobalAndStatic()
+    {
+        var toRemove = new List<string>();
+        foreach (string key in _maps.Keys)
+        {
+            if (_globalKeys.Contains(key) || _staticKeys.Contains(key))
             {
-                _maps[key].Clear();
+                toRemove.Add(key);
             }
-            else
-            {
-                _maps.Remove(key);
-            }
+        }
+
+        foreach (string key in toRemove)
+        {
+            _maps.Remove(key);
         }
     }
 
@@ -273,6 +290,11 @@ public sealed class MapStore
             copy._globalKeys.Add(g);
         }
 
+        foreach (string st in _staticKeys)
+        {
+            copy._staticKeys.Add(st);
+        }
+
         foreach ((string mapName, Dictionary<string, string> entries) in _maps)
         {
             copy._maps[mapName] = new Dictionary<string, string>(entries, StringComparer.Ordinal);
@@ -286,6 +308,7 @@ public sealed class MapStore
         _maps.Clear();
         _savedataKeys.Clear();
         _globalKeys.Clear();
+        _staticKeys.Clear();
         foreach (string s in snapshot._savedataKeys)
         {
             _savedataKeys.Add(s);
@@ -294,6 +317,11 @@ public sealed class MapStore
         foreach (string g in snapshot._globalKeys)
         {
             _globalKeys.Add(g);
+        }
+
+        foreach (string st in snapshot._staticKeys)
+        {
+            _staticKeys.Add(st);
         }
 
         foreach ((string mapName, Dictionary<string, string> entries) in snapshot._maps)

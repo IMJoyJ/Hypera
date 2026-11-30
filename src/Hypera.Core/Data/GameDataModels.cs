@@ -228,7 +228,8 @@ public sealed record VarExtDefinition(
     VarExtKind Kind,
     bool IsSavedata,
     bool IsGlobal,
-    string? InitialValue = null);
+    string? InitialValue = null,
+    bool IsStatic = false);
 
 /// <summary>
 /// Static sprite descriptor parsed from resources/*.csv.
