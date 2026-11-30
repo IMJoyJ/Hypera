@@ -23,6 +23,8 @@ public enum MethodParamKind : byte
     RefAny1D = 11,
     RefAnyArray = 12,
     RefIntScalar = 13,
+    Real = 14,
+    Numeric = 15,
 }
 
 /// <summary>
@@ -55,17 +57,49 @@ public static class BuiltinMethodCatalog
 {
     public static ImmutableArray<BuiltinMethodSpec> All { get; } = CreateAll();
 
+    public static ImmutableArray<BuiltinMethodSpec> SkiaRealProfileMethods { get; } = CreateSkiaRealProfileMethods();
+
     public static FrozenDictionary<string, BuiltinMethodSpec> CaseInsensitive { get; } =
         All.ToFrozenDictionary(static m => m.Name, StringComparer.OrdinalIgnoreCase);
 
     public static FrozenDictionary<string, BuiltinMethodSpec> CaseSensitive { get; } =
         All.ToFrozenDictionary(static m => m.Name, StringComparer.Ordinal);
 
+    private static readonly FrozenDictionary<string, BuiltinMethodSpec> SkiaRealCaseInsensitive =
+        SkiaRealProfileMethods.ToFrozenDictionary(static m => m.Name, StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenDictionary<string, BuiltinMethodSpec> SkiaRealCaseSensitive =
+        SkiaRealProfileMethods.ToFrozenDictionary(static m => m.Name, StringComparer.Ordinal);
+
+    private static readonly FrozenDictionary<BuiltinMethodKind, BuiltinMethodSpec> SkiaInternalRealSpecs =
+        CreateSkiaInternalRealSpecs().ToFrozenDictionary(static m => m.Kind);
+
     public static FrozenDictionary<BuiltinMethodKind, BuiltinMethodSpec> ByKind { get; } =
-        All.ToFrozenDictionary(static m => m.Kind);
+        All.Concat(SkiaRealProfileMethods)
+           .Concat(SkiaInternalRealSpecs.Values)
+           .ToFrozenDictionary(static m => m.Kind);
 
     public static bool TryGet(string name, bool ignoreCase, out BuiltinMethodSpec? spec) =>
         (ignoreCase ? CaseInsensitive : CaseSensitive).TryGetValue(name, out spec);
+
+    public static bool TryGet(string name, bool ignoreCase, bool skiaRealProfile, out BuiltinMethodSpec? spec)
+    {
+        if (TryGet(name, ignoreCase, out spec))
+        {
+            return true;
+        }
+
+        if (skiaRealProfile)
+        {
+            return (ignoreCase ? SkiaRealCaseInsensitive : SkiaRealCaseSensitive).TryGetValue(name, out spec);
+        }
+
+        spec = null;
+        return false;
+    }
+
+    internal static BuiltinMethodSpec GetSkiaInternalRealSpec(BuiltinMethodKind kind) =>
+        SkiaInternalRealSpecs[kind];
 
     private static ImmutableArray<BuiltinMethodSpec> CreateAll()
     {
@@ -454,6 +488,40 @@ public static class BuiltinMethodCatalog
             M(BuiltinMethodKind.SQL_READER_ISNULL, VariableValueKind.Int, Ov([I, I])),
             M(BuiltinMethodKind.SQL_READER_CLOSE, VariableValueKind.Int, Ov([I])),
             M(BuiltinMethodKind.SQL_IMPORT_MAP_XML, VariableValueKind.Int, Ov([S, S, S])),
+        ];
+    }
+
+    private static ImmutableArray<BuiltinMethodSpec> CreateSkiaRealProfileMethods()
+    {
+        const MethodParamKind N = MethodParamKind.Numeric;
+        return
+        [
+            M(BuiltinMethodKind.ROUND, VariableValueKind.Real, Ov([N]), fold: true),
+            M(BuiltinMethodKind.FLOOR, VariableValueKind.Real, Ov([N]), fold: true),
+            M(BuiltinMethodKind.CEIL, VariableValueKind.Real, Ov([N]), fold: true),
+            M(BuiltinMethodKind.SIN, VariableValueKind.Real, Ov([N]), fold: true),
+            M(BuiltinMethodKind.COS, VariableValueKind.Real, Ov([N]), fold: true),
+            M(BuiltinMethodKind.TAN, VariableValueKind.Real, Ov([N]), fold: true),
+            M(BuiltinMethodKind.ASIN, VariableValueKind.Real, Ov([N]), fold: true),
+            M(BuiltinMethodKind.ACOS, VariableValueKind.Real, Ov([N]), fold: true),
+            M(BuiltinMethodKind.ATAN, VariableValueKind.Real, Ov([N]), fold: true),
+        ];
+    }
+
+    private static ImmutableArray<BuiltinMethodSpec> CreateSkiaInternalRealSpecs()
+    {
+        const MethodParamKind R = MethodParamKind.Real;
+        return
+        [
+            new(BuiltinMethodKind.AbsReal, "ABS", VariableValueKind.Real, [Ov([R])], CanConstantFold: true),
+            new(BuiltinMethodKind.MinReal, "MIN", VariableValueKind.Real, [Ov([R, R], opt: 1, variadic: true)], CanConstantFold: true),
+            new(BuiltinMethodKind.MaxReal, "MAX", VariableValueKind.Real, [Ov([R, R], opt: 1, variadic: true)], CanConstantFold: true),
+            new(BuiltinMethodKind.LimitReal, "LIMIT", VariableValueKind.Real, [Ov([R, R, R])], CanConstantFold: true),
+            new(BuiltinMethodKind.SqrtReal, "SQRT", VariableValueKind.Real, [Ov([R])], CanConstantFold: true),
+            new(BuiltinMethodKind.CbrtReal, "CBRT", VariableValueKind.Real, [Ov([R])], CanConstantFold: true),
+            new(BuiltinMethodKind.LogReal, "LOG", VariableValueKind.Real, [Ov([R])], CanConstantFold: true),
+            new(BuiltinMethodKind.Log10Real, "LOG10", VariableValueKind.Real, [Ov([R])], CanConstantFold: true),
+            new(BuiltinMethodKind.ExponentReal, "EXPONENT", VariableValueKind.Real, [Ov([R])], CanConstantFold: true),
         ];
     }
 

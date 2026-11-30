@@ -263,6 +263,27 @@ public static class SpanBuiltins
         }
     }
 
+    public static void ArraySortReal(Span<long> array, bool ascending = true, int start = 0, int count = -1)
+    {
+        if ((uint)start >= (uint)array.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(start), start, "ARRAYSORT start index out of range.");
+        }
+
+        int actualCount = count <= 0 ? array.Length - start : count;
+        if ((long)start + actualCount > array.Length)
+        {
+            throw new ArgumentOutOfRangeException(nameof(count), count, "ARRAYSORT count exceeds array length.");
+        }
+
+        Span<double> slice = MemoryMarshal.Cast<long, double>(array.Slice(start, actualCount));
+        slice.Sort();
+        if (!ascending)
+        {
+            slice.Reverse();
+        }
+    }
+
     public static void ArraySort(Span<string> array, bool ascending = true, int start = 0, int count = -1)
     {
         if ((uint)start >= (uint)array.Length)
@@ -317,6 +338,43 @@ public static class SpanBuiltins
 
         int[] indices = new int[count];
         long[] keyCopy = keys[..count].ToArray();
+        for (int i = 0; i < count; i++)
+        {
+            indices[i] = i;
+        }
+
+        Array.Sort(indices, (a, b) =>
+        {
+            int cmp = ascending ? keyCopy[a].CompareTo(keyCopy[b]) : keyCopy[b].CompareTo(keyCopy[a]);
+            return cmp != 0 ? cmp : a.CompareTo(b);
+        });
+        return indices;
+    }
+
+    public static int[] BuildMultiSortPermutationReal(ReadOnlySpan<long> keys, bool ascending = true, int fixedLength = -1)
+    {
+        if (fixedLength == 0 || keys.IsEmpty)
+        {
+            return [];
+        }
+
+        ReadOnlySpan<double> realKeys = MemoryMarshal.Cast<long, double>(keys);
+        int limit = fixedLength > 0 ? Math.Min(fixedLength, realKeys.Length) : realKeys.Length;
+        int count = 0;
+        if (fixedLength < 0)
+        {
+            while (count < limit && realKeys[count] != 0.0)
+            {
+                count++;
+            }
+        }
+        else
+        {
+            count = limit;
+        }
+
+        int[] indices = new int[count];
+        double[] keyCopy = realKeys[..count].ToArray();
         for (int i = 0; i < count; i++)
         {
             indices[i] = i;

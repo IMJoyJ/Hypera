@@ -182,7 +182,14 @@ internal static partial class VmBuiltinExecutor
             throw new InvalidOperationException($"GETMETH: function '@{fnName}' returns a string (#FUNCTIONS); use GETMETHS.");
         }
 
-        return InvokeDynamicMethod(engine, activeFrame, target, w, expectsStr: false).IntValue;
+        long raw = InvokeDynamicMethod(engine, activeFrame, target, w, expectsStr: false).IntValue;
+        if (target.MethodReturnKind == VariableValueKind.Real)
+        {
+            double rv = BitConverter.Int64BitsToDouble(raw);
+            return double.IsNaN(rv) ? 0L : unchecked((long)rv);
+        }
+
+        return raw;
     }
 
     private static string EvalGetMethStr(EmueraEngine engine, CallFrame activeFrame, CallWindow w)

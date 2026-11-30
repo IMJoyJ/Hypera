@@ -113,6 +113,45 @@ public sealed class CompileTimeConstantFolder
         return false;
     }
 
+    public bool TryFoldReal(
+        ExprNode expr,
+        out double value,
+        out SourceSpan failureSpan,
+        out string? failureReason,
+        UserFunctionSymbol? activeFunction = null,
+        string? filePath = null,
+        int lineNo = 0)
+    {
+        ConstantFoldResult res = TryFold(expr, activeFunction, filePath, lineNo);
+        if (res.FoldedExpr is RealLiteralExpr rl)
+        {
+            value = rl.Value;
+            failureSpan = default;
+            failureReason = null;
+            return true;
+        }
+
+        if (res.FoldedExpr is IntLiteralExpr il)
+        {
+            value = (double)il.Value;
+            failureSpan = default;
+            failureReason = null;
+            return true;
+        }
+
+        value = 0.0;
+        if (res.IsSuccess)
+        {
+            failureSpan = expr.Span;
+            failureReason = $"expected numeric constant, got {res.FoldedExpr!.ValueKind}";
+            return false;
+        }
+
+        failureSpan = res.FailureSpan;
+        failureReason = res.FailureReason;
+        return false;
+    }
+
     public bool TryFoldStr(
         ExprNode expr,
         out string value,
@@ -162,8 +201,32 @@ public sealed class CompileTimeConstantFolder
             case IntLiteralExpr il:
                 return ConstantFoldResult.FromLiteral(il);
 
+            case RealLiteralExpr rl:
+                return ConstantFoldResult.FromLiteral(rl);
+
             case StrLiteralExpr sl:
                 return ConstantFoldResult.FromLiteral(sl);
+
+            case CastExpr cast:
+            {
+                ConstantFoldResult inner = FoldCore(cast.Operand, activeFunction, filePath, lineNo, depth + 1, strFormDepth);
+                if (!inner.IsSuccess)
+                {
+                    return inner;
+                }
+
+                if (cast.Kind == CastKind.IntToReal && inner.FoldedExpr is IntLiteralExpr cil)
+                {
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr((double)cil.Value, cast.Span));
+                }
+
+                if (cast.Kind == CastKind.RealToInt && inner.FoldedExpr is RealLiteralExpr crl)
+                {
+                    return ConstantFoldResult.FromLiteral(new IntLiteralExpr(ExpressionParser.TruncateDoubleToInt64(crl.Value), cast.Span));
+                }
+
+                return ConstantFoldResult.Fail(cast.Span, $"cannot fold cast '{cast.Kind}' on '{inner.FoldedExpr?.ValueKind}'");
+            }
 
             case UnaryExpr unary:
                 return FoldUnary(unary, activeFunction, filePath, lineNo, depth + 1, strFormDepth);
@@ -209,6 +272,17 @@ public sealed class CompileTimeConstantFolder
         if (!inner.IsSuccess)
         {
             return inner;
+        }
+
+        if (inner.FoldedExpr is RealLiteralExpr rl)
+        {
+            return unary.Operator switch
+            {
+                OperatorKind.Plus => ConstantFoldResult.FromLiteral(new RealLiteralExpr(rl.Value, unary.Span)),
+                OperatorKind.Minus => ConstantFoldResult.FromLiteral(new RealLiteralExpr(-rl.Value, unary.Span)),
+                OperatorKind.LogicalNot => ConstantFoldResult.FromLiteral(new IntLiteralExpr(rl.Value == 0.0 ? 1L : 0L, unary.Span)),
+                _ => ConstantFoldResult.Fail(unary.Span, $"unsupported real unary operator '{unary.Operator}'"),
+            };
         }
 
         if (inner.FoldedExpr is not IntLiteralExpr il)
@@ -294,6 +368,34 @@ public sealed class CompileTimeConstantFolder
             }
 
             return ConstantFoldResult.FromLiteral(new IntLiteralExpr(folded, binary.Span));
+        }
+
+        if ((leftRes.FoldedExpr is RealLiteralExpr || rightRes.FoldedExpr is RealLiteralExpr)
+            && leftRes.FoldedExpr is IntLiteralExpr or RealLiteralExpr
+            && rightRes.FoldedExpr is IntLiteralExpr or RealLiteralExpr)
+        {
+            double a = leftRes.FoldedExpr is RealLiteralExpr lr ? lr.Value : ((IntLiteralExpr)leftRes.FoldedExpr).Value;
+            double b = rightRes.FoldedExpr is RealLiteralExpr rr ? rr.Value : ((IntLiteralExpr)rightRes.FoldedExpr).Value;
+            if (binary.Operator is OperatorKind.Divide or OperatorKind.Modulo && b == 0.0)
+            {
+                return ConstantFoldResult.Fail(binary.Span, "real division or modulo by zero");
+            }
+
+            return binary.Operator switch
+            {
+                OperatorKind.Plus => ConstantFoldResult.FromLiteral(new RealLiteralExpr(a + b, binary.Span)),
+                OperatorKind.Minus => ConstantFoldResult.FromLiteral(new RealLiteralExpr(a - b, binary.Span)),
+                OperatorKind.Multiply => ConstantFoldResult.FromLiteral(new RealLiteralExpr(a * b, binary.Span)),
+                OperatorKind.Divide => ConstantFoldResult.FromLiteral(new RealLiteralExpr(a / b, binary.Span)),
+                OperatorKind.Modulo => ConstantFoldResult.FromLiteral(new RealLiteralExpr(a % b, binary.Span)),
+                OperatorKind.Equal => ConstantFoldResult.FromLiteral(new IntLiteralExpr(a == b ? 1L : 0L, binary.Span)),
+                OperatorKind.NotEqual => ConstantFoldResult.FromLiteral(new IntLiteralExpr(a != b ? 1L : 0L, binary.Span)),
+                OperatorKind.Less => ConstantFoldResult.FromLiteral(new IntLiteralExpr(a < b ? 1L : 0L, binary.Span)),
+                OperatorKind.LessEqual => ConstantFoldResult.FromLiteral(new IntLiteralExpr(a <= b ? 1L : 0L, binary.Span)),
+                OperatorKind.Greater => ConstantFoldResult.FromLiteral(new IntLiteralExpr(a > b ? 1L : 0L, binary.Span)),
+                OperatorKind.GreaterEqual => ConstantFoldResult.FromLiteral(new IntLiteralExpr(a >= b ? 1L : 0L, binary.Span)),
+                _ => ConstantFoldResult.Fail(binary.Span, $"unsupported real operator '{binary.Operator}'"),
+            };
         }
 
         if (leftRes.FoldedExpr is StrLiteralExpr ls && rightRes.FoldedExpr is StrLiteralExpr rs)
@@ -409,6 +511,16 @@ public sealed class CompileTimeConstantFolder
                 if ((ulong)idx < (ulong)v.DefaultIntValues.Length)
                 {
                     return ConstantFoldResult.FromLiteral(new IntLiteralExpr(v.DefaultIntValues[(int)idx], varAccess.Span));
+                }
+
+                return ConstantFoldResult.Fail(varAccess.Span, $"constant array index {idx} out of range for '{v.Name}'");
+            }
+
+            if (v.ValueKind == VariableValueKind.Real)
+            {
+                if ((ulong)idx < (ulong)v.DefaultIntValues.Length)
+                {
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(BitConverter.Int64BitsToDouble(v.DefaultIntValues[(int)idx]), varAccess.Span));
                 }
 
                 return ConstantFoldResult.Fail(varAccess.Span, $"constant array index {idx} out of range for '{v.Name}'");
@@ -597,6 +709,7 @@ public sealed class CompileTimeConstantFolder
                     {
                         StrLiteralExpr s => s.Value,
                         IntLiteralExpr i => i.Value.ToString(CultureInfo.InvariantCulture),
+                        RealLiteralExpr r => r.Value.ToString(CultureInfo.InvariantCulture),
                         _ => string.Empty,
                     };
 
@@ -801,6 +914,89 @@ public sealed class CompileTimeConstantFolder
                 case BuiltinMethodKind.POWER when foldedArgs is [IntLiteralExpr b, IntLiteralExpr e]:
                     return ConstantFoldResult.FromLiteral(new IntLiteralExpr(SpanBuiltins.Power(b.Value, e.Value), span));
 
+                case BuiltinMethodKind.POWER when foldedArgs is [RealLiteralExpr rb, RealLiteralExpr re]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Pow(rb.Value, re.Value), span));
+
+                case BuiltinMethodKind.ROUND when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Round(rv.Value), span));
+
+                case BuiltinMethodKind.FLOOR when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Floor(rv.Value), span));
+
+                case BuiltinMethodKind.CEIL when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Ceiling(rv.Value), span));
+
+                case BuiltinMethodKind.SIN when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Sin(rv.Value), span));
+
+                case BuiltinMethodKind.COS when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Cos(rv.Value), span));
+
+                case BuiltinMethodKind.TAN when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Tan(rv.Value), span));
+
+                case BuiltinMethodKind.ASIN when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Asin(rv.Value), span));
+
+                case BuiltinMethodKind.ACOS when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Acos(rv.Value), span));
+
+                case BuiltinMethodKind.ATAN when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Atan(rv.Value), span));
+
+                case BuiltinMethodKind.AbsReal when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Abs(rv.Value), span));
+
+                case BuiltinMethodKind.SqrtReal when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Sqrt(rv.Value), span));
+
+                case BuiltinMethodKind.CbrtReal when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Cbrt(rv.Value), span));
+
+                case BuiltinMethodKind.LogReal when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Log(rv.Value), span));
+
+                case BuiltinMethodKind.Log10Real when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Log10(rv.Value), span));
+
+                case BuiltinMethodKind.ExponentReal when foldedArgs is [RealLiteralExpr rv]:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Exp(rv.Value), span));
+
+                case BuiltinMethodKind.LimitReal when foldedArgs is [RealLiteralExpr rv, RealLiteralExpr rlo, RealLiteralExpr rhi] && rlo.Value <= rhi.Value:
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(Math.Clamp(rv.Value, rlo.Value, rhi.Value), span));
+
+                case BuiltinMethodKind.MinReal when foldedArgs.Length >= 1 && foldedArgs[0] is RealLiteralExpr firstMinR:
+                {
+                    double best = firstMinR.Value;
+                    for (int i = 1; i < foldedArgs.Length; i++)
+                    {
+                        if (foldedArgs[i] is not RealLiteralExpr cur)
+                        {
+                            return ConstantFoldResult.Fail(span, "MIN requires real constant arguments");
+                        }
+
+                        if (cur.Value < best) best = cur.Value;
+                    }
+
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(best, span));
+                }
+
+                case BuiltinMethodKind.MaxReal when foldedArgs.Length >= 1 && foldedArgs[0] is RealLiteralExpr firstMaxR:
+                {
+                    double best = firstMaxR.Value;
+                    for (int i = 1; i < foldedArgs.Length; i++)
+                    {
+                        if (foldedArgs[i] is not RealLiteralExpr cur)
+                        {
+                            return ConstantFoldResult.Fail(span, "MAX requires real constant arguments");
+                        }
+
+                        if (cur.Value > best) best = cur.Value;
+                    }
+
+                    return ConstantFoldResult.FromLiteral(new RealLiteralExpr(best, span));
+                }
+
                 case BuiltinMethodKind.LIMIT when foldedArgs is [IntLiteralExpr v, IntLiteralExpr lo, IntLiteralExpr hi]:
                     return ConstantFoldResult.FromLiteral(new IntLiteralExpr(SpanBuiltins.Limit(v.Value, lo.Value, hi.Value), span));
 
@@ -918,8 +1114,23 @@ public sealed class CompileTimeConstantFolder
                     return ConstantFoldResult.FromLiteral(new StrLiteralExpr(result, span));
                 }
 
+                case BuiltinMethodKind.TOSTR when foldedArgs.Length is 1 or 2 && foldedArgs[0] is RealLiteralExpr rn:
+                {
+                    string fmt = foldedArgs.Length == 2 && foldedArgs[1] is StrLiteralExpr fs ? fs.Value : string.Empty;
+                    string result = string.IsNullOrEmpty(fmt)
+                        ? rn.Value.ToString(CultureInfo.InvariantCulture)
+                        : rn.Value.ToString(fmt, CultureInfo.InvariantCulture);
+                    return ConstantFoldResult.FromLiteral(new StrLiteralExpr(result, span));
+                }
+
                 case BuiltinMethodKind.TOINT when foldedArgs is [StrLiteralExpr s]:
                     return ConstantFoldResult.FromLiteral(new IntLiteralExpr(EastAsianStringOps.ParseEmueraInt(s.Value, codePage), span));
+
+                case BuiltinMethodKind.TOINT when foldedArgs is [RealLiteralExpr rn]:
+                    return ConstantFoldResult.FromLiteral(new IntLiteralExpr(ExpressionParser.TruncateDoubleToInt64(rn.Value), span));
+
+                case BuiltinMethodKind.TOINT when foldedArgs is [IntLiteralExpr n]:
+                    return ConstantFoldResult.FromLiteral(new IntLiteralExpr(n.Value, span));
 
                 case BuiltinMethodKind.ISNUMERIC when foldedArgs is [StrLiteralExpr s]:
                     return ConstantFoldResult.FromLiteral(new IntLiteralExpr(EastAsianStringOps.IsNumeric(s.Value) ? 1L : 0L, span));
@@ -1877,6 +2088,7 @@ public sealed class CompileTimeConstantFolder
         {
             VariableAccessExpr va => va.Variable,
             IntLiteralExpr { ConstArraySource: { } constIntRef } => constIntRef.Variable,
+            RealLiteralExpr { ConstArraySource: { } constRealRef } => constRealRef.Variable,
             StrLiteralExpr { ConstArraySource: { } constStrRef } => constStrRef.Variable,
             _ => null,
         };
@@ -1885,6 +2097,7 @@ public sealed class CompileTimeConstantFolder
         (a, b) switch
         {
             (IntLiteralExpr ia, IntLiteralExpr ib) => ia.Value == ib.Value,
+            (RealLiteralExpr ra, RealLiteralExpr rb) => ra.Value == rb.Value,
             (StrLiteralExpr sa, StrLiteralExpr sb) => string.Equals(sa.Value, sb.Value, StringComparison.Ordinal),
             _ => false,
         };

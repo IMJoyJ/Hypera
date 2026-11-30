@@ -85,6 +85,7 @@ public enum VariableValueKind : byte
 {
     Int = 0,
     Str = 1,
+    Real = 2,
 }
 
 public enum VariableScopeKind : byte

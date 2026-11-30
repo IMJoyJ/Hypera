@@ -201,7 +201,7 @@ public sealed class CharacterStore : ICharacterStore
         int d1 = subRank >= 2 ? Math.Max(1, dimensions[1]) : 1;
         int d2 = subRank >= 3 ? Math.Max(1, dimensions[2]) : 1;
 
-        List<CharacterSlotSchema> list = valueKind == VariableValueKind.Int ? _intSchemas : _strSchemas;
+        List<CharacterSlotSchema> list = valueKind != VariableValueKind.Str ? _intSchemas : _strSchemas;
         int denseIdx = list.Count;
         var schema = new CharacterSlotSchema(
             globalSlotId,
@@ -225,7 +225,7 @@ public sealed class CharacterStore : ICharacterStore
         for (int c = 0; c < _characters.Count; c++)
         {
             CharacterRecord rec = _characters[c];
-            if (valueKind == VariableValueKind.Int && rec.IntSlots.Length <= denseIdx)
+            if (valueKind != VariableValueKind.Str && rec.IntSlots.Length <= denseIdx)
             {
                 var expanded = new long[]?[_intSchemas.Count];
                 rec.IntSlots.CopyTo(expanded, 0);
@@ -273,7 +273,7 @@ public sealed class CharacterStore : ICharacterStore
         var updated = schema with { SubRank = rank, Dim0 = d0, Dim1 = d1, Dim2 = d2 };
         _slotLookup[globalSlotId] = updated;
         _schemasByName[schema.Name] = updated;
-        if (schema.ValueKind == VariableValueKind.Int)
+        if (schema.ValueKind != VariableValueKind.Str)
         {
             _intSchemas[schema.DenseCharaVarIndex] = updated;
         }
@@ -286,7 +286,7 @@ public sealed class CharacterStore : ICharacterStore
         for (int c = 0; c < _characters.Count; c++)
         {
             CharacterRecord cur = _characters[c];
-            if (updated.ValueKind == VariableValueKind.Int)
+            if (updated.ValueKind != VariableValueKind.Str)
             {
                 if (cur.IntSlots[dense] is null) continue;
                 CharacterRecord rec = EnsureMutableRecordShallow(c);
@@ -675,6 +675,16 @@ public sealed class CharacterStore : ICharacterStore
                 return cmp != 0 ? cmp : a.OriginalOrder.CompareTo(b.OriginalOrder);
             });
         }
+        else if (schema.ValueKind == VariableValueKind.Real)
+        {
+            entries.Sort((a, b) =>
+            {
+                double ka = BitConverter.Int64BitsToDouble(ReadRecordInt(a.Rec, schema, flatSubIndex));
+                double kb = BitConverter.Int64BitsToDouble(ReadRecordInt(b.Rec, schema, flatSubIndex));
+                int cmp = ascending ? ka.CompareTo(kb) : kb.CompareTo(ka);
+                return cmp != 0 ? cmp : a.OriginalOrder.CompareTo(b.OriginalOrder);
+            });
+        }
         else
         {
             entries.Sort((a, b) =>
@@ -893,7 +903,7 @@ public sealed class CharacterStore : ICharacterStore
         }
 
         int dense = schema.DenseCharaVarIndex;
-        if (schema.ValueKind == VariableValueKind.Int)
+        if (schema.ValueKind != VariableValueKind.Str)
         {
             if (slotId == RelationSlotId && _replaceConfig.RelationDef != 0)
             {
@@ -2084,9 +2094,9 @@ public sealed class CharacterStore : ICharacterStore
     private CharacterSlotSchema GetIntSchemaOrThrow(int slotId)
     {
         CharacterSlotSchema s = GetSchemaOrThrow(slotId);
-        if (s.ValueKind != VariableValueKind.Int)
+        if (s.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Character variable '{s.Name}' is not an integer variable.");
+            throw new InvalidOperationException($"Character variable '{s.Name}' is not a numeric variable.");
         }
 
         return s;

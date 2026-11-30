@@ -20,6 +20,10 @@ public enum EraSaveDataType : byte
     IntArray = 0x01,
     IntArray2D = 0x02,
     IntArray3D = 0x03,
+    Float = 0x04,
+    FloatArray = 0x05,
+    FloatArray2D = 0x06,
+    FloatArray3D = 0x07,
     Str = 0x10,
     StrArray = 0x11,
     StrArray2D = 0x12,
@@ -79,6 +83,10 @@ public sealed class EraSaveValue
     public static EraSaveValue FromIntArray(long[] value) => new(EraSaveDataType.IntArray, value);
     public static EraSaveValue FromIntArray2D(long[,] value) => new(EraSaveDataType.IntArray2D, value);
     public static EraSaveValue FromIntArray3D(long[,,] value) => new(EraSaveDataType.IntArray3D, value);
+    public static EraSaveValue FromFloat(double value) => new(EraSaveDataType.Float, value);
+    public static EraSaveValue FromFloatArray(double[] value) => new(EraSaveDataType.FloatArray, value);
+    public static EraSaveValue FromFloatArray2D(double[,] value) => new(EraSaveDataType.FloatArray2D, value);
+    public static EraSaveValue FromFloatArray3D(double[,,] value) => new(EraSaveDataType.FloatArray3D, value);
     public static EraSaveValue FromStr(string value) => new(EraSaveDataType.Str, value ?? string.Empty);
     public static EraSaveValue FromStrArray(string[] value) => new(EraSaveDataType.StrArray, value);
     public static EraSaveValue FromStrArray2D(string[,] value) => new(EraSaveDataType.StrArray2D, value);
@@ -91,6 +99,10 @@ public sealed class EraSaveValue
     public long[] AsIntArray() => (long[])Payload;
     public long[,] AsIntArray2D() => (long[,])Payload;
     public long[,,] AsIntArray3D() => (long[,,])Payload;
+    public double AsFloat() => (double)Payload;
+    public double[] AsFloatArray() => (double[])Payload;
+    public double[,] AsFloatArray2D() => (double[,])Payload;
+    public double[,,] AsFloatArray3D() => (double[,,])Payload;
     public string AsStr() => (string)Payload;
     public string[] AsStrArray() => (string[])Payload;
     public string[,] AsStrArray2D() => (string[,])Payload;

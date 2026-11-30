@@ -343,7 +343,9 @@ internal static class VmDispatcher
                         var fmtFlags = (StrFormFormatFlags)(insn.Aux & 0xFF);
                         string rawText = (fmtFlags & StrFormFormatFlags.IsString) != 0
                             ? (strRegs[insn.A] ?? string.Empty)
-                            : intRegs[insn.A].ToString(CultureInfo.InvariantCulture);
+                            : (fmtFlags & StrFormFormatFlags.IsReal) != 0
+                                ? BitConverter.Int64BitsToDouble(intRegs[insn.A]).ToString(CultureInfo.InvariantCulture)
+                                : intRegs[insn.A].ToString(CultureInfo.InvariantCulture);
                         long width = intRegs[insn.B];
                         StringBuilder sb = frame.GetOrCreateStrForm();
                         if (width <= 0)
@@ -960,7 +962,19 @@ internal static class VmDispatcher
 
                     case OpCode.DynamicSetVarInt:
                         frame.ProgramCounter = pc;
-                        engine.ActiveDynamicEvaluator.SetVariableInt(engine, frame, strRegs[insn.A], intRegs[insn.B]);
+                        if (insn.Aux != 0)
+                        {
+                            engine.ActiveDynamicEvaluator.SetVariableReal(
+                                engine,
+                                frame,
+                                strRegs[insn.A],
+                                BitConverter.Int64BitsToDouble(intRegs[insn.B]));
+                        }
+                        else
+                        {
+                            engine.ActiveDynamicEvaluator.SetVariableInt(engine, frame, strRegs[insn.A], intRegs[insn.B]);
+                        }
+
                         break;
 
                     case OpCode.DynamicSetVarStr:
@@ -993,6 +1007,120 @@ internal static class VmDispatcher
 
                         break;
                     }
+
+                    // ---------------------------------------------------------
+                    // 0x0130..0x0142: Cold-Branch Skia Real (IEEE-754 Double) Ops
+                    // ---------------------------------------------------------
+                    case OpCode.IntToReal:
+                        intRegs[insn.A] = BitConverter.DoubleToInt64Bits((double)intRegs[insn.B]);
+                        break;
+
+                    case OpCode.RealToInt:
+                    {
+                        double v = BitConverter.Int64BitsToDouble(intRegs[insn.B]);
+                        intRegs[insn.A] = double.IsNaN(v) ? 0L : unchecked((long)v);
+                        break;
+                    }
+
+                    case OpCode.RealToStr:
+                    {
+                        double v = BitConverter.Int64BitsToDouble(intRegs[insn.B]);
+                        strRegs[insn.A] = insn.Aux != 0 && !string.IsNullOrEmpty(strRegs[insn.C])
+                            ? v.ToString(strRegs[insn.C], CultureInfo.InvariantCulture)
+                            : v.ToString(CultureInfo.InvariantCulture);
+                        break;
+                    }
+
+                    case OpCode.StrFormAppendReal:
+                    {
+                        ushort srcReal = insn.Aux == 0xFFFE ? insn.B : insn.A;
+                        double v = BitConverter.Int64BitsToDouble(intRegs[srcReal]);
+                        frame.GetOrCreateStrForm().Append(v.ToString(CultureInfo.InvariantCulture));
+                        break;
+                    }
+
+                    case OpCode.AddReal:
+                        intRegs[insn.A] = BitConverter.DoubleToInt64Bits(
+                            BitConverter.Int64BitsToDouble(intRegs[insn.B]) + BitConverter.Int64BitsToDouble(intRegs[insn.C]));
+                        break;
+
+                    case OpCode.SubReal:
+                        intRegs[insn.A] = BitConverter.DoubleToInt64Bits(
+                            BitConverter.Int64BitsToDouble(intRegs[insn.B]) - BitConverter.Int64BitsToDouble(intRegs[insn.C]));
+                        break;
+
+                    case OpCode.MulReal:
+                        intRegs[insn.A] = BitConverter.DoubleToInt64Bits(
+                            BitConverter.Int64BitsToDouble(intRegs[insn.B]) * BitConverter.Int64BitsToDouble(intRegs[insn.C]));
+                        break;
+
+                    case OpCode.DivReal:
+                    {
+                        double rhs = BitConverter.Int64BitsToDouble(intRegs[insn.C]);
+                        if (rhs == 0.0)
+                        {
+                            frame.ProgramCounter = pc;
+                            throw new DivideByZeroException("Real division by zero in ERB script.");
+                        }
+
+                        intRegs[insn.A] = BitConverter.DoubleToInt64Bits(BitConverter.Int64BitsToDouble(intRegs[insn.B]) / rhs);
+                        break;
+                    }
+
+                    case OpCode.ModReal:
+                    {
+                        double rhs = BitConverter.Int64BitsToDouble(intRegs[insn.C]);
+                        if (rhs == 0.0)
+                        {
+                            frame.ProgramCounter = pc;
+                            throw new DivideByZeroException("Real modulo by zero in ERB script.");
+                        }
+
+                        intRegs[insn.A] = BitConverter.DoubleToInt64Bits(BitConverter.Int64BitsToDouble(intRegs[insn.B]) % rhs);
+                        break;
+                    }
+
+                    case OpCode.NegReal:
+                        intRegs[insn.A] = BitConverter.DoubleToInt64Bits(-BitConverter.Int64BitsToDouble(intRegs[insn.B]));
+                        break;
+
+                    case OpCode.PowerReal:
+                        intRegs[insn.A] = BitConverter.DoubleToInt64Bits(
+                            Math.Pow(BitConverter.Int64BitsToDouble(intRegs[insn.B]), BitConverter.Int64BitsToDouble(intRegs[insn.C])));
+                        break;
+
+                    case OpCode.CmpEqReal:
+                        intRegs[insn.A] = BitConverter.Int64BitsToDouble(intRegs[insn.B]) == BitConverter.Int64BitsToDouble(intRegs[insn.C]) ? 1L : 0L;
+                        break;
+
+                    case OpCode.CmpNeReal:
+                        intRegs[insn.A] = BitConverter.Int64BitsToDouble(intRegs[insn.B]) != BitConverter.Int64BitsToDouble(intRegs[insn.C]) ? 1L : 0L;
+                        break;
+
+                    case OpCode.CmpLtReal:
+                        intRegs[insn.A] = BitConverter.Int64BitsToDouble(intRegs[insn.B]) < BitConverter.Int64BitsToDouble(intRegs[insn.C]) ? 1L : 0L;
+                        break;
+
+                    case OpCode.CmpLeReal:
+                        intRegs[insn.A] = BitConverter.Int64BitsToDouble(intRegs[insn.B]) <= BitConverter.Int64BitsToDouble(intRegs[insn.C]) ? 1L : 0L;
+                        break;
+
+                    case OpCode.CmpGtReal:
+                        intRegs[insn.A] = BitConverter.Int64BitsToDouble(intRegs[insn.B]) > BitConverter.Int64BitsToDouble(intRegs[insn.C]) ? 1L : 0L;
+                        break;
+
+                    case OpCode.CmpGeReal:
+                        intRegs[insn.A] = BitConverter.Int64BitsToDouble(intRegs[insn.B]) >= BitConverter.Int64BitsToDouble(intRegs[insn.C]) ? 1L : 0L;
+                        break;
+
+                    case OpCode.LogicalNotReal:
+                        intRegs[insn.A] = BitConverter.Int64BitsToDouble(intRegs[insn.B]) == 0.0 ? 1L : 0L;
+                        break;
+
+                    case OpCode.DynamicExistVarCell:
+                        frame.ProgramCounter = pc;
+                        intRegs[insn.A] = engine.ActiveDynamicEvaluator.VariableCellExists(engine, frame, strRegs[insn.B], intRegs[insn.C]);
+                        break;
 
                     default:
                         frame.ProgramCounter = pc;
@@ -1417,6 +1545,12 @@ internal static class VmDispatcher
             throw new InvalidOperationException($"Cannot bind #DIM REF '{refSlot.Name}' to constant/calculated variable '{slot.Name}'.");
         }
 
+        if (slot.ValueKind != refSlot.ValueKind)
+        {
+            throw new InvalidOperationException(
+                $"Cannot bind reference '{refSlot.Name}' ({refSlot.ValueKind}) to variable '{slot.Name}' ({slot.ValueKind}).");
+        }
+
         if (slot.IsCharaData)
         {
             int cIdx = charaIndex >= 0 ? charaIndex : checked((int)store.Target);
@@ -1426,7 +1560,7 @@ internal static class VmDispatcher
                 throw new KeyNotFoundException($"Character schema missing for slot {targetSlotId}.");
             }
 
-            if (slot.ValueKind == VariableValueKind.Int)
+            if (slot.ValueKind != VariableValueKind.Str)
             {
                 refSlot.BindIntArray(chars.GetRawIntArray(cIdx, targetSlotId), 0, Math.Max(1, schema.SubRank), schema.Dim0, schema.Dim1, schema.Dim2);
             }
@@ -1438,7 +1572,7 @@ internal static class VmDispatcher
             return;
         }
 
-        if (slot.ValueKind == VariableValueKind.Int)
+        if (slot.ValueKind != VariableValueKind.Str)
         {
             refSlot.BindIntArray(slot.IntData!, 0, Math.Max(1, slot.Rank), slot.Dim0, slot.Dim1, slot.Dim2);
         }

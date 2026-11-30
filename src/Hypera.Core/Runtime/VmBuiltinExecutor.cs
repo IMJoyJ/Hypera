@@ -606,6 +606,87 @@ internal static partial class VmBuiltinExecutor
                 return best;
             }
 
+            // Skia Real Numeric Profile Math & Trig (IEEE-754 double bits in 64-bit numeric registers)
+            case BuiltinMethodKind.ROUND:
+                return BitConverter.DoubleToInt64Bits(Math.Round(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.FLOOR:
+                return BitConverter.DoubleToInt64Bits(Math.Floor(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.CEIL:
+                return BitConverter.DoubleToInt64Bits(Math.Ceiling(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.SIN:
+                return BitConverter.DoubleToInt64Bits(Math.Sin(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.COS:
+                return BitConverter.DoubleToInt64Bits(Math.Cos(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.TAN:
+                return BitConverter.DoubleToInt64Bits(Math.Tan(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.ASIN:
+                return BitConverter.DoubleToInt64Bits(Math.Asin(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.ACOS:
+                return BitConverter.DoubleToInt64Bits(Math.Acos(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.ATAN:
+                return BitConverter.DoubleToInt64Bits(w.Count >= 2
+                    ? Math.Atan2(BitConverter.Int64BitsToDouble(w.GetInt(0)), BitConverter.Int64BitsToDouble(w.GetInt(1)))
+                    : Math.Atan(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.AbsReal:
+                return BitConverter.DoubleToInt64Bits(Math.Abs(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.SqrtReal:
+                return BitConverter.DoubleToInt64Bits(Math.Sqrt(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.CbrtReal:
+                return BitConverter.DoubleToInt64Bits(Math.Cbrt(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.LogReal:
+                return BitConverter.DoubleToInt64Bits(Math.Log(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.Log10Real:
+                return BitConverter.DoubleToInt64Bits(Math.Log10(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.ExponentReal:
+                return BitConverter.DoubleToInt64Bits(Math.Exp(BitConverter.Int64BitsToDouble(w.GetInt(0))));
+
+            case BuiltinMethodKind.LimitReal:
+            {
+                double val = BitConverter.Int64BitsToDouble(w.GetInt(0));
+                double min = BitConverter.Int64BitsToDouble(w.GetInt(1));
+                double max = BitConverter.Int64BitsToDouble(w.GetInt(2));
+                double res = val < min ? min : (val > max ? max : val);
+                return BitConverter.DoubleToInt64Bits(res);
+            }
+
+            case BuiltinMethodKind.MinReal:
+            {
+                double best = BitConverter.Int64BitsToDouble(w.GetInt(0));
+                for (int i = 1; i < w.Count; i++)
+                {
+                    double v = BitConverter.Int64BitsToDouble(w.GetInt(i));
+                    if (v < best) best = v;
+                }
+
+                return BitConverter.DoubleToInt64Bits(best);
+            }
+
+            case BuiltinMethodKind.MaxReal:
+            {
+                double best = BitConverter.Int64BitsToDouble(w.GetInt(0));
+                for (int i = 1; i < w.Count; i++)
+                {
+                    double v = BitConverter.Int64BitsToDouble(w.GetInt(i));
+                    if (v > best) best = v;
+                }
+
+                return BitConverter.DoubleToInt64Bits(best);
+            }
+
             // Bitwise & Array Queries
             case BuiltinMethodKind.GETBIT:
                 return SpanBuiltins.GetBit(w.GetInt(0), w.GetInt(1));
@@ -1289,7 +1370,9 @@ internal static partial class VmBuiltinExecutor
                 return EastAsianStringOps.ParseEmueraInt(w.GetStr(0), engine.Options.LanguageCodePage);
 
             case BuiltinMethodKind.EXISTVAR:
-                return engine.ActiveDynamicEvaluator.VariableExists(engine, frame, w.GetStr(0));
+                return w.HasArg(1)
+                    ? engine.ActiveDynamicEvaluator.VariableCellExists(engine, frame, w.GetStr(0), w.GetInt(1))
+                    : engine.ActiveDynamicEvaluator.VariableExists(engine, frame, w.GetStr(0));
 
             case BuiltinMethodKind.GETVAR:
                 return engine.ActiveDynamicEvaluator.GetVariableInt(engine, frame, w.GetStr(0));
@@ -1574,9 +1657,12 @@ internal static partial class VmBuiltinExecutor
                 string delim = w.HasArg(1) ? w.GetStr(1, ",") : ",";
                 int start = w.HasArg(2) ? (int)w.GetInt(2, 0L) : 0;
                 int count = w.HasArg(3) ? (int)w.GetInt(3, -1L) : -1;
-                return w.ResolveRefValueKind(0) == VariableValueKind.Str
+                VariableValueKind joinKind = w.ResolveRefValueKind(0);
+                return joinKind == VariableValueKind.Str
                     ? EastAsianStringOps.StrJoin(w.ResolveRefStrSpan(0), delim, start, count)
-                    : EastAsianStringOps.StrJoinInt(w.ResolveRefIntSpan(0), delim, start, count);
+                    : joinKind == VariableValueKind.Real
+                        ? EastAsianStringOps.StrJoinReal(w.ResolveRefIntSpan(0), delim, start, count)
+                        : EastAsianStringOps.StrJoinInt(w.ResolveRefIntSpan(0), delim, start, count);
             }
 
             case BuiltinMethodKind.BARSTR:
@@ -1938,9 +2024,14 @@ internal static partial class VmBuiltinExecutor
                 bool asc = !w.HasArg(1) || w.GetInt(1, 1L) >= 0;
                 int start = w.HasArg(2) ? (int)w.GetInt(2) : 0;
                 int count = w.HasArg(3) ? (int)w.GetInt(3) : -1;
-                if (w.ResolveRefValueKind(0) == VariableValueKind.Str)
+                VariableValueKind sortKind = w.ResolveRefValueKind(0);
+                if (sortKind == VariableValueKind.Str)
                 {
                     SpanBuiltins.ArraySort(w.ResolveRefStrSpan(0), asc, start, count);
+                }
+                else if (sortKind == VariableValueKind.Real)
+                {
+                    SpanBuiltins.ArraySortReal(w.ResolveRefIntSpan(0), asc, start, count);
                 }
                 else
                 {
@@ -2841,12 +2932,17 @@ internal static partial class VmBuiltinExecutor
         }
 
         int[] perm;
-        if (w.ResolveRefValueKind(0) == VariableValueKind.Str)
+        VariableValueKind msortKind = w.ResolveRefValueKind(0);
+        if (msortKind == VariableValueKind.Str)
         {
             if (!SpanBuiltins.TryBuildMultiSortPermutation(w.ResolveRefStrSpan(0), ascending: true, fixedLength: -1, abortOnEmptyWhenUnbounded: false, out perm))
             {
                 return 0L;
             }
+        }
+        else if (msortKind == VariableValueKind.Real)
+        {
+            perm = SpanBuiltins.BuildMultiSortPermutationReal(w.ResolveRefIntSpan(0), ascending: true, fixedLength: -1);
         }
         else
         {
@@ -2877,12 +2973,17 @@ internal static partial class VmBuiltinExecutor
         int[] perm;
         if (w.GetTag(0) == CallArgTag.ByRef)
         {
-            if (w.ResolveRefValueKind(0) == VariableValueKind.Str)
+            VariableValueKind exKind = w.ResolveRefValueKind(0);
+            if (exKind == VariableValueKind.Str)
             {
                 if (!SpanBuiltins.TryBuildMultiSortPermutation(w.ResolveRefStrSpan(0), asc, fixedLen, abortOnEmptyWhenUnbounded: true, out perm))
                 {
                     return 0L;
                 }
+            }
+            else if (exKind == VariableValueKind.Real)
+            {
+                perm = SpanBuiltins.BuildMultiSortPermutationReal(w.ResolveRefIntSpan(0), asc, fixedLen);
             }
             else
             {
@@ -2904,6 +3005,10 @@ internal static partial class VmBuiltinExecutor
                 {
                     return 0L;
                 }
+            }
+            else if (ks.ValueKind == VariableValueKind.Real)
+            {
+                perm = SpanBuiltins.BuildMultiSortPermutationReal(vars.GetIntSpan(keySlot), asc, fixedLen);
             }
             else
             {
@@ -2936,7 +3041,7 @@ internal static partial class VmBuiltinExecutor
         {
             FrameLocalStorage loc = w.Frame.LocalSlots[slotId];
             int stride = loc.Dim1 * loc.Dim2;
-            return loc.ValueKind == VariableValueKind.Int
+            return loc.ValueKind != VariableValueKind.Str
                 ? SpanBuiltins.ApplyFirstDimensionPermutation(loc.GetIntSpan(), loc.Dim0, stride, perm)
                 : SpanBuiltins.ApplyFirstDimensionPermutation(loc.GetStrSpan(), loc.Dim0, stride, perm);
         }
@@ -2944,7 +3049,7 @@ internal static partial class VmBuiltinExecutor
         VariableStore vars = engine.RequireVariableStore();
         VariableSlotStorage slot = vars.GetSlotOrThrow(slotId);
         int rowStride = slot.Dim1 * slot.Dim2;
-        return slot.ValueKind == VariableValueKind.Int
+        return slot.ValueKind != VariableValueKind.Str
             ? SpanBuiltins.ApplyFirstDimensionPermutation(vars.GetIntSpan(slotId), slot.Dim0, rowStride, perm)
             : SpanBuiltins.ApplyFirstDimensionPermutation(vars.GetStrSpan(slotId), slot.Dim0, rowStride, perm);
     }
@@ -2954,7 +3059,7 @@ internal static partial class VmBuiltinExecutor
         if (frame.TryGetLocal(name, vars.CompilerOptions.IgnoreCase, out FrameLocalStorage? loc) && loc is not null)
         {
             int stride = loc.Dim1 * loc.Dim2;
-            return loc.ValueKind == VariableValueKind.Int
+            return loc.ValueKind != VariableValueKind.Str
                 ? SpanBuiltins.ApplyFirstDimensionPermutation(loc.GetIntSpan(), loc.Dim0, stride, perm)
                 : SpanBuiltins.ApplyFirstDimensionPermutation(loc.GetStrSpan(), loc.Dim0, stride, perm);
         }
@@ -2967,7 +3072,7 @@ internal static partial class VmBuiltinExecutor
 
         VariableSlotStorage slot = vars.GetSlotOrThrow(slotId);
         int rowStride = slot.Dim1 * slot.Dim2;
-        return slot.ValueKind == VariableValueKind.Int
+        return slot.ValueKind != VariableValueKind.Str
             ? SpanBuiltins.ApplyFirstDimensionPermutation(vars.GetIntSpan(slotId), slot.Dim0, rowStride, perm)
             : SpanBuiltins.ApplyFirstDimensionPermutation(vars.GetStrSpan(slotId), slot.Dim0, rowStride, perm);
     }
@@ -3005,7 +3110,7 @@ internal static partial class VmBuiltinExecutor
             throw new InvalidOperationException($"ARRAYCOPY type mismatch between '{srcName}' and '{dstName}'.");
         }
 
-        if (srcKind == VariableValueKind.Int)
+        if (srcKind != VariableValueKind.Str)
         {
             ReadOnlySpan<long> srcSpan = srcIsLocal ? srcLoc!.GetIntSpan() : vars.GetIntSpan(srcSlot);
             Span<long> dstSpan = dstIsLocal ? dstLoc!.GetIntSpan() : vars.GetIntSpan(dstSlot);

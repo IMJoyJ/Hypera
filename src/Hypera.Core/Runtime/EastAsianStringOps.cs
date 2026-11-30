@@ -531,6 +531,34 @@ public static class EastAsianStringOps
         return sb.ToString();
     }
 
+    public static string StrJoinReal(ReadOnlySpan<long> elements, string delimiter = ",", int start = 0, int count = -1)
+    {
+        if (elements.IsEmpty || start < 0 || start >= elements.Length || count == 0)
+        {
+            return string.Empty;
+        }
+
+        int actualCount = count < 0 ? elements.Length - start : Math.Min(count, elements.Length - start);
+        if (actualCount <= 0)
+        {
+            return string.Empty;
+        }
+
+        string sep = delimiter ?? string.Empty;
+        var sb = new StringBuilder();
+        for (int i = 0; i < actualCount; i++)
+        {
+            if (i > 0)
+            {
+                sb.Append(sep);
+            }
+
+            sb.Append(BitConverter.Int64BitsToDouble(elements[start + i]).ToString(CultureInfo.InvariantCulture));
+        }
+
+        return sb.ToString();
+    }
+
     public static string Replace(
         string? input,
         string? pattern,

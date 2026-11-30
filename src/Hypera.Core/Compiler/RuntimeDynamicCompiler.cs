@@ -117,6 +117,11 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
         }
 
         ExprNode first = _exprParser.ParseExpression(stream, fnSym, "<dynamic>", diagnostics, stopAtComma: true);
+        if (first.ValueKind == VariableValueKind.Real && _options.SkiaRealNumericProfile)
+        {
+            first = ExpressionParser.TruncateToInt(first);
+        }
+
         if (first.ValueKind != VariableValueKind.Int)
         {
             diagnostics.ReportError("ERA1900", "Expected an integer expression.", first.Span, "<dynamic>");
@@ -127,6 +132,11 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
         {
             extraResults ??= [];
             ExprNode next = _exprParser.ParseExpression(stream, fnSym, "<dynamic>", diagnostics, stopAtComma: true);
+            if (next.ValueKind == VariableValueKind.Real && _options.SkiaRealNumericProfile)
+            {
+                next = ExpressionParser.TruncateToInt(next);
+            }
+
             if (next.ValueKind != VariableValueKind.Int)
             {
                 diagnostics.ReportError("ERA1900", "Expected an integer expression.", next.Span, "<dynamic>");
@@ -222,39 +232,55 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
     {
         ArgumentNullException.ThrowIfNull(engine);
         CachedDynamicVarAccess cached = GetOrParseDynamicVariableAccess(variableExpression, activeFrame);
-        if (cached.ValueKind != VariableValueKind.Int)
+        if (cached.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{variableExpression}' is not an integer variable.");
+            throw new InvalidOperationException($"Variable '{variableExpression}' is not a numeric variable.");
         }
 
+        long raw;
         VariableStore? fastVars = engine.FastVariables;
         if (fastVars is not null)
         {
             switch (cached.FastKind)
             {
                 case DynamicVarFastKind.GlobalScalarInt:
-                    return fastVars.GetInt0D(cached.SlotId);
+                    raw = fastVars.GetInt0D(cached.SlotId);
+                    return cached.ValueKind == VariableValueKind.Real
+                        ? ExpressionParser.TruncateDoubleToInt64(BitConverter.Int64BitsToDouble(raw))
+                        : raw;
 
                 case DynamicVarFastKind.Global1DConstInt:
-                    return fastVars.GetInt1D(cached.SlotId, cached.ConstIndex0);
+                    raw = fastVars.GetInt1D(cached.SlotId, cached.ConstIndex0);
+                    return cached.ValueKind == VariableValueKind.Real
+                        ? ExpressionParser.TruncateDoubleToInt64(BitConverter.Int64BitsToDouble(raw))
+                        : raw;
 
                 case DynamicVarFastKind.Global1DLocalIntSub when activeFrame is not null && (uint)cached.SubscriptSlotIndex < (uint)activeFrame.LocalSlots.Length:
                 {
                     long[]? arr = activeFrame.LocalSlots[cached.SubscriptSlotIndex].IntArray;
                     if (arr is { Length: > 0 })
                     {
-                        return fastVars.GetInt1D(cached.SlotId, arr[0]);
+                        raw = fastVars.GetInt1D(cached.SlotId, arr[0]);
+                        return cached.ValueKind == VariableValueKind.Real
+                            ? ExpressionParser.TruncateDoubleToInt64(BitConverter.Int64BitsToDouble(raw))
+                            : raw;
                     }
 
                     break;
                 }
 
                 case DynamicVarFastKind.Global1DStaticIntSub:
-                    return fastVars.GetInt1D(cached.SlotId, fastVars.GetInt0D(cached.SubscriptSlotIndex));
+                    raw = fastVars.GetInt1D(cached.SlotId, fastVars.GetInt0D(cached.SubscriptSlotIndex));
+                    return cached.ValueKind == VariableValueKind.Real
+                        ? ExpressionParser.TruncateDoubleToInt64(BitConverter.Int64BitsToDouble(raw))
+                        : raw;
             }
         }
 
-        return ReadVariableInt(cached.Ast, engine, activeFrame);
+        raw = ReadVariableInt(cached.Ast, engine, activeFrame);
+        return cached.ValueKind == VariableValueKind.Real
+            ? ExpressionParser.TruncateDoubleToInt64(BitConverter.Int64BitsToDouble(raw))
+            : raw;
     }
 
     public string GetVariableStr(EmueraEngine engine, CallFrame? activeFrame, string variableExpression)
@@ -305,22 +331,50 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
             throw new InvalidOperationException($"Variable '{cached.Ast.Variable.Name}' is read-only/constant and cannot be modified.");
         }
 
-        if (cached.ValueKind != VariableValueKind.Int)
+        if (cached.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{variableExpression}' is not an integer variable.");
+            throw new InvalidOperationException($"Variable '{variableExpression}' is not a numeric variable.");
         }
 
+        long stored = cached.ValueKind == VariableValueKind.Real
+            ? BitConverter.DoubleToInt64Bits((double)value)
+            : value;
+        WriteCachedNumericVariable(cached, stored, engine, activeFrame);
+    }
+
+    public void SetVariableReal(EmueraEngine engine, CallFrame? activeFrame, string variableExpression, double value)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        CachedDynamicVarAccess cached = GetOrParseDynamicVariableAccess(variableExpression, activeFrame);
+        if (cached.IsReadOnly)
+        {
+            throw new InvalidOperationException($"Variable '{cached.Ast.Variable.Name}' is read-only/constant and cannot be modified.");
+        }
+
+        if (cached.ValueKind == VariableValueKind.Str)
+        {
+            throw new InvalidOperationException($"Variable '{variableExpression}' is not a numeric variable.");
+        }
+
+        long stored = cached.ValueKind == VariableValueKind.Real
+            ? BitConverter.DoubleToInt64Bits(value)
+            : ExpressionParser.TruncateDoubleToInt64(value);
+        WriteCachedNumericVariable(cached, stored, engine, activeFrame);
+    }
+
+    private void WriteCachedNumericVariable(CachedDynamicVarAccess cached, long rawBits, EmueraEngine engine, CallFrame? activeFrame)
+    {
         VariableStore? fastVars = engine.FastVariables;
         if (fastVars is not null)
         {
             switch (cached.FastKind)
             {
                 case DynamicVarFastKind.GlobalScalarInt:
-                    fastVars.SetInt0D(cached.SlotId, value);
+                    fastVars.SetInt0D(cached.SlotId, rawBits);
                     return;
 
                 case DynamicVarFastKind.Global1DConstInt:
-                    fastVars.SetInt1D(cached.SlotId, cached.ConstIndex0, value);
+                    fastVars.SetInt1D(cached.SlotId, cached.ConstIndex0, rawBits);
                     return;
 
                 case DynamicVarFastKind.Global1DLocalIntSub when activeFrame is not null && (uint)cached.SubscriptSlotIndex < (uint)activeFrame.LocalSlots.Length:
@@ -328,7 +382,7 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
                     long[]? arr = activeFrame.LocalSlots[cached.SubscriptSlotIndex].IntArray;
                     if (arr is { Length: > 0 })
                     {
-                        fastVars.SetInt1D(cached.SlotId, arr[0], value);
+                        fastVars.SetInt1D(cached.SlotId, arr[0], rawBits);
                         return;
                     }
 
@@ -336,12 +390,12 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
                 }
 
                 case DynamicVarFastKind.Global1DStaticIntSub:
-                    fastVars.SetInt1D(cached.SlotId, fastVars.GetInt0D(cached.SubscriptSlotIndex), value);
+                    fastVars.SetInt1D(cached.SlotId, fastVars.GetInt0D(cached.SubscriptSlotIndex), rawBits);
                     return;
             }
         }
 
-        WriteVariableInt(cached.Ast, value, engine, activeFrame);
+        WriteVariableInt(cached.Ast, rawBits, engine, activeFrame);
     }
 
     public void SetVariableStr(EmueraEngine engine, CallFrame? activeFrame, string variableExpression, string value)
@@ -402,10 +456,9 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
         }
 
         string trimmed = variableName.Trim();
-        int colon = trimmed.IndexOf(':');
-        if (colon > 0)
+        if (trimmed.Contains(':'))
         {
-            trimmed = trimmed[..colon].Trim();
+            return 0L;
         }
 
         UserFunctionSymbol? fnSym = ResolveActiveFunctionSymbol(activeFrame);
@@ -423,6 +476,107 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
         }
 
         return DefaultRuntimeDynamicEvaluator.Instance.VariableExists(engine, activeFrame, variableName);
+    }
+
+    public long VariableCellExists(EmueraEngine engine, CallFrame? activeFrame, string variableCellExpression, long flag)
+    {
+        ArgumentNullException.ThrowIfNull(engine);
+        if (flag == 0L)
+        {
+            return VariableExists(engine, activeFrame, variableCellExpression);
+        }
+
+        if (string.IsNullOrWhiteSpace(variableCellExpression))
+        {
+            return 0L;
+        }
+
+        try
+        {
+            UserFunctionSymbol? fnSym = ResolveActiveFunctionSymbol(activeFrame);
+            var diagnostics = new DiagnosticBag();
+            var span = new SourceSpan(0, 1, 1, 1, variableCellExpression.Length);
+            ImmutableArray<ErbToken> tokens = _lexer.Tokenize(variableCellExpression, 0, "<existvar>", 1, 1, diagnostics, LexModeFlags.None);
+            if (diagnostics.HasErrors)
+            {
+                return 0L;
+            }
+
+            var stream = new TokenStream(tokens, span);
+            VariableAccessExpr? va = _exprParser.ParseVariableLValue(stream, fnSym, "<existvar>", diagnostics, requireWritable: false);
+            if (diagnostics.HasErrors || va is null || !stream.IsAtEnd)
+            {
+                return 0L;
+            }
+
+            Span<long> subs = stackalloc long[3];
+            int subCount = EvalSubscripts(va.Subscripts, subs, engine, activeFrame);
+            ResolvedVariable v = va.Variable;
+
+            if (v.Scope == VariableScopeKind.Constant)
+            {
+                int d0 = v.Dimensions.Length >= 1 ? Math.Max(1, v.Dimensions[0]) : 1;
+                int d1 = v.Dimensions.Length >= 2 ? Math.Max(1, v.Dimensions[1]) : 1;
+                int d2 = v.Dimensions.Length >= 3 ? Math.Max(1, v.Dimensions[2]) : 1;
+                return DefaultRuntimeDynamicEvaluator.AreIndicesInBounds(
+                    v.ArrayRank, d0, d1, d2, subCount,
+                    subCount >= 1 ? subs[0] : 0, subCount >= 2 ? subs[1] : 0, subCount >= 3 ? subs[2] : 0) ? 1L : 0L;
+            }
+
+            if (v.Scope is VariableScopeKind.FunctionDynamic or VariableScopeKind.Reference)
+            {
+                if (activeFrame is null
+                    || !activeFrame.TryGetLocal(v.Name, _options.IgnoreCase, out FrameLocalStorage? local)
+                    || local is null)
+                {
+                    return 0L;
+                }
+
+                if (v.Scope == VariableScopeKind.Reference && !local.IsBoundRef)
+                {
+                    return 0L;
+                }
+
+                return DefaultRuntimeDynamicEvaluator.AreIndicesInBounds(
+                    local.Rank, local.Dim0, local.Dim1, local.Dim2, subCount,
+                    subCount >= 1 ? subs[0] : 0, subCount >= 2 ? subs[1] : 0, subCount >= 3 ? subs[2] : 0) ? 1L : 0L;
+            }
+
+            VariableStore store = engine.RequireVariableStore();
+            if (v.IsCharaData)
+            {
+                CharacterStore chars = store.Characters;
+                if (!chars.TryGetSchema(v.SlotId, out CharacterSlotSchema? schema) || schema is null)
+                {
+                    return 0L;
+                }
+
+                long charaIdx = subCount >= 1 ? subs[0] : store.Target;
+                if ((ulong)charaIdx >= (ulong)chars.Count)
+                {
+                    return 0L;
+                }
+
+                int remCount = Math.Max(0, subCount - 1);
+                return DefaultRuntimeDynamicEvaluator.AreIndicesInBounds(
+                    schema.SubRank, schema.Dim0, schema.Dim1, schema.Dim2, remCount,
+                    remCount >= 1 ? subs[1] : 0, remCount >= 2 ? subs[2] : 0, 0) ? 1L : 0L;
+            }
+
+            VariableSlotStorage? slot = store.TryGetSlot(v.SlotId);
+            if (slot is null)
+            {
+                return 0L;
+            }
+
+            return DefaultRuntimeDynamicEvaluator.AreIndicesInBounds(
+                slot.Rank, slot.Dim0, slot.Dim1, slot.Dim2, subCount,
+                subCount >= 1 ? subs[0] : 0, subCount >= 2 ? subs[1] : 0, subCount >= 3 ? subs[2] : 0) ? 1L : 0L;
+        }
+        catch
+        {
+            return 0L;
+        }
     }
 
     // =========================================================================
@@ -496,6 +650,25 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
                     WriteVariableStr(lhs, finalStr, engine, frame);
                     return finalStr;
                 }
+                else if (lhs.ValueKind == VariableValueKind.Real)
+                {
+                    ExprNode rhsNode = _exprParser.ParseExpression(rhsStream, fnSym, "<@debug>", diagnostics, expectedValueKind: VariableValueKind.Real);
+                    diagnostics.ThrowIfErrors();
+                    double rhsVal = BitConverter.Int64BitsToDouble(EvalIntNode(ExpressionParser.PromoteToReal(rhsNode), engine, frame));
+                    double cur = op == OperatorKind.Assign ? 0.0 : BitConverter.Int64BitsToDouble(ReadVariableInt(lhs, engine, frame));
+                    double next = op switch
+                    {
+                        OperatorKind.Assign => rhsVal,
+                        OperatorKind.AddAssign => cur + rhsVal,
+                        OperatorKind.SubAssign => cur - rhsVal,
+                        OperatorKind.MulAssign => cur * rhsVal,
+                        OperatorKind.DivAssign => rhsVal == 0.0 ? throw new DivideByZeroException("Real division by zero.") : cur / rhsVal,
+                        OperatorKind.ModAssign => rhsVal == 0.0 ? throw new DivideByZeroException("Real modulo by zero.") : cur % rhsVal,
+                        _ => rhsVal,
+                    };
+                    WriteVariableInt(lhs, BitConverter.DoubleToInt64Bits(next), engine, frame);
+                    return next.ToString(CultureInfo.InvariantCulture);
+                }
                 else
                 {
                     long rhsVal = EvalIntNode(_exprParser.ParseIntExpression(rhsStream, fnSym, "<@debug>", diagnostics), engine, frame);
@@ -534,7 +707,9 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
         diagnostics.ThrowIfErrors();
         return expr.ValueKind == VariableValueKind.Str
             ? EvalStrNode(expr, engine, frame)
-            : EvalIntNode(expr, engine, frame).ToString(CultureInfo.InvariantCulture);
+            : expr.ValueKind == VariableValueKind.Real
+                ? BitConverter.Int64BitsToDouble(EvalIntNode(expr, engine, frame)).ToString(CultureInfo.InvariantCulture)
+                : EvalIntNode(expr, engine, frame).ToString(CultureInfo.InvariantCulture);
     }
 
     // =========================================================================
@@ -662,9 +837,34 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
             case IntLiteralExpr lit:
                 return lit.Value;
 
+            case RealLiteralExpr rlit:
+                return BitConverter.DoubleToInt64Bits(rlit.Value);
+
+            case CastExpr cast:
+            {
+                long src = EvalIntNode(cast.Operand, engine, frame);
+                return cast.Kind switch
+                {
+                    CastKind.IntToReal => BitConverter.DoubleToInt64Bits((double)src),
+                    CastKind.RealToInt => ExpressionParser.TruncateDoubleToInt64(BitConverter.Int64BitsToDouble(src)),
+                    _ => src,
+                };
+            }
+
             case UnaryExpr un:
             {
                 long v = EvalIntNode(un.Operand, engine, frame);
+                if (un.Operand.ValueKind == VariableValueKind.Real)
+                {
+                    double rv = BitConverter.Int64BitsToDouble(v);
+                    return un.Operator switch
+                    {
+                        OperatorKind.Minus => BitConverter.DoubleToInt64Bits(-rv),
+                        OperatorKind.LogicalNot => rv == 0.0 ? 1L : 0L,
+                        _ => v,
+                    };
+                }
+
                 return un.Operator switch
                 {
                     OperatorKind.Minus => unchecked(-v),
@@ -679,6 +879,15 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
                 Span<long> subs = stackalloc long[3];
                 int subCount = EvalSubscripts(inc.Target.Subscripts, subs, engine, frame);
                 long cur = ReadResolvedVariableInt(inc.Target.Variable, subs[..subCount], engine, frame);
+                if (inc.Target.ValueKind == VariableValueKind.Real)
+                {
+                    double curD = BitConverter.Int64BitsToDouble(cur);
+                    double nextD = inc.Operator == OperatorKind.Increment ? curD + 1.0 : curD - 1.0;
+                    long nextBits = BitConverter.DoubleToInt64Bits(nextD);
+                    WriteResolvedVariableInt(inc.Target.Variable, subs[..subCount], nextBits, engine, frame);
+                    return inc.IsPostfix ? cur : nextBits;
+                }
+
                 long next = inc.Operator == OperatorKind.Increment ? unchecked(cur + 1L) : unchecked(cur - 1L);
                 WriteResolvedVariableInt(inc.Target.Variable, subs[..subCount], next, engine, frame);
                 return inc.IsPostfix ? cur : next;
@@ -793,6 +1002,33 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
             };
         }
 
+        if (bin.Left.ValueKind == VariableValueKind.Real || bin.Right.ValueKind == VariableValueKind.Real)
+        {
+            double l = bin.Left.ValueKind == VariableValueKind.Real
+                ? BitConverter.Int64BitsToDouble(EvalIntNode(bin.Left, engine, frame))
+                : (double)EvalIntNode(bin.Left, engine, frame);
+            double r = bin.Right.ValueKind == VariableValueKind.Real
+                ? BitConverter.Int64BitsToDouble(EvalIntNode(bin.Right, engine, frame))
+                : (double)EvalIntNode(bin.Right, engine, frame);
+
+            return bin.Operator switch
+            {
+                OperatorKind.Plus => BitConverter.DoubleToInt64Bits(l + r),
+                OperatorKind.Minus => BitConverter.DoubleToInt64Bits(l - r),
+                OperatorKind.Multiply => BitConverter.DoubleToInt64Bits(l * r),
+                OperatorKind.Divide => r == 0.0 ? throw new DivideByZeroException("Real division by zero.") : BitConverter.DoubleToInt64Bits(l / r),
+                OperatorKind.Modulo => r == 0.0 ? throw new DivideByZeroException("Real modulo by zero.") : BitConverter.DoubleToInt64Bits(l % r),
+                OperatorKind.Less => l < r ? 1L : 0L,
+                OperatorKind.LessEqual => l <= r ? 1L : 0L,
+                OperatorKind.Greater => l > r ? 1L : 0L,
+                OperatorKind.GreaterEqual => l >= r ? 1L : 0L,
+                OperatorKind.Equal => l == r ? 1L : 0L,
+                OperatorKind.NotEqual => l != r ? 1L : 0L,
+                OperatorKind.LogicalXor => ((l != 0.0) ^ (r != 0.0)) ? 1L : 0L,
+                _ => 0L,
+            };
+        }
+
         long lhs = EvalIntNode(bin.Left, engine, frame);
         long rhs = EvalIntNode(bin.Right, engine, frame);
 
@@ -839,7 +1075,9 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
                 {
                     string raw = valSeg.Value.ValueKind == VariableValueKind.Str
                         ? EvalStrNode(valSeg.Value, engine, frame)
-                        : EvalIntNode(valSeg.Value, engine, frame).ToString(CultureInfo.InvariantCulture);
+                        : valSeg.Value.ValueKind == VariableValueKind.Real
+                            ? BitConverter.Int64BitsToDouble(EvalIntNode(valSeg.Value, engine, frame)).ToString(CultureInfo.InvariantCulture)
+                            : EvalIntNode(valSeg.Value, engine, frame).ToString(CultureInfo.InvariantCulture);
 
                     if (valSeg.Width is null)
                     {
@@ -1124,10 +1362,16 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
                 return GetVariableInt(engine, frame, EvalStrNode(s, engine, frame));
             case BuiltinMethodKind.EXISTVAR when bm.Arguments is [ExprNode s]:
                 return VariableExists(engine, frame, EvalStrNode(s, engine, frame));
+            case BuiltinMethodKind.EXISTVAR when bm.Arguments is [ExprNode s, ExprNode flagExpr]:
+                return VariableCellExists(engine, frame, EvalStrNode(s, engine, frame), EvalIntNode(flagExpr, engine, frame));
             case BuiltinMethodKind.SETVAR when bm.Arguments is [ExprNode n, ExprNode val]:
                 if (val.ValueKind == VariableValueKind.Str)
                 {
                     SetVariableStr(engine, frame, EvalStrNode(n, engine, frame), EvalStrNode(val, engine, frame));
+                }
+                else if (val.ValueKind == VariableValueKind.Real)
+                {
+                    SetVariableReal(engine, frame, EvalStrNode(n, engine, frame), BitConverter.Int64BitsToDouble(EvalIntNode(val, engine, frame)));
                 }
                 else
                 {
@@ -1135,6 +1379,14 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
                 }
 
                 return 1L;
+            case BuiltinMethodKind.TOINT when bm.Arguments is [ExprNode arg] && arg.ValueKind != VariableValueKind.Str:
+                return arg.ValueKind == VariableValueKind.Real
+                    ? ExpressionParser.TruncateDoubleToInt64(BitConverter.Int64BitsToDouble(EvalIntNode(arg, engine, frame)))
+                    : EvalIntNode(arg, engine, frame);
+            case BuiltinMethodKind.POWER when bm.ValueKind == VariableValueKind.Real && bm.Arguments is [ExprNode bArg, ExprNode eArg]:
+                return BitConverter.DoubleToInt64Bits(Math.Pow(
+                    BitConverter.Int64BitsToDouble(EvalIntNode(bArg, engine, frame)),
+                    BitConverter.Int64BitsToDouble(EvalIntNode(eArg, engine, frame))));
         }
 
         BuildScratchBuiltinCall(bm, engine, frame, out CallFrame scratchFrame, out Instruction insn);
@@ -1149,6 +1401,16 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
                 return EvaluateStrForm(engine, frame, EvalStrNode(s, engine, frame));
             case BuiltinMethodKind.GETVARS when bm.Arguments is [ExprNode s]:
                 return GetVariableStr(engine, frame, EvalStrNode(s, engine, frame));
+            case BuiltinMethodKind.TOSTR when bm.Arguments.Length >= 1 && bm.Arguments[0] is ExprNode numArg && numArg.ValueKind == VariableValueKind.Real:
+            {
+                double rv = BitConverter.Int64BitsToDouble(EvalIntNode(numArg, engine, frame));
+                string fmt = bm.Arguments.Length >= 2 && bm.Arguments[1] is ExprNode fmtArg
+                    ? EvalStrNode(fmtArg, engine, frame)
+                    : string.Empty;
+                return !string.IsNullOrEmpty(fmt)
+                    ? rv.ToString(fmt, CultureInfo.InvariantCulture)
+                    : rv.ToString(CultureInfo.InvariantCulture);
+            }
         }
 
         BuildScratchBuiltinCall(bm, engine, frame, out CallFrame scratchFrame, out Instruction insn);
@@ -1542,6 +1804,11 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
         fn.LocalsArray = BuildFuncStaticFromModule(module, fn.Name, "LOCALS", VariableValueKind.Str);
         fn.ArgArray = BuildFuncStaticFromModule(module, fn.Name, "ARG", VariableValueKind.Int);
         fn.ArgsArray = BuildFuncStaticFromModule(module, fn.Name, "ARGS", VariableValueKind.Str);
+        if (module.CompilerOptions.SkiaRealNumericProfile)
+        {
+            fn.LocalfArray = BuildFuncStaticFromModule(module, fn.Name, "LOCALF", VariableValueKind.Real);
+            fn.ArgfArray = BuildFuncStaticFromModule(module, fn.Name, "ARGF", VariableValueKind.Real);
+        }
 
         foreach (FunctionParameterDescriptor p in fd.Parameters)
         {

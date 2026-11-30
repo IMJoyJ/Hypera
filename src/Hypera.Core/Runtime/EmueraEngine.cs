@@ -789,6 +789,7 @@ public sealed partial class EmueraEngine : IDisposable
         public required CompiledParamBinding[] ParamBindings { get; init; }
         public int ArgSlotId;
         public int ArgsSlotId;
+        public int ArgfSlotId;
         public long ResolvedDynamicSlotVersion;
 
         // Fast 1-slot inline pool + small overflow array for recursion (up to 4 pooled frames per function).
@@ -901,7 +902,7 @@ public sealed partial class EmueraEngine : IDisposable
             {
                 long sub = long.Parse(p.Name.AsSpan(colon + 1), CultureInfo.InvariantCulture);
                 paramBindings[i] = new CompiledParamBinding(
-                    p.ValueKind == VariableValueKind.Int ? ParamBindKind.GlobalInt1D : ParamBindKind.GlobalStr1D,
+                    p.ValueKind != VariableValueKind.Str ? ParamBindKind.GlobalInt1D : ParamBindKind.GlobalStr1D,
                     p.RegisterOrSlotIndex,
                     sub,
                     p.HasDefaultValue,
@@ -922,7 +923,7 @@ public sealed partial class EmueraEngine : IDisposable
                 }
             }
 
-            ParamBindKind kind = (p.ValueKind == VariableValueKind.Int, isFrameLocal) switch
+            ParamBindKind kind = (p.ValueKind != VariableValueKind.Str, isFrameLocal) switch
             {
                 (true, true) => ParamBindKind.FrameLocalInt,
                 (false, true) => ParamBindKind.FrameLocalStr,
@@ -950,6 +951,7 @@ public sealed partial class EmueraEngine : IDisposable
             ParamBindings = paramBindings,
             ArgSlotId = -1,
             ArgsSlotId = -1,
+            ArgfSlotId = -1,
             ResolvedDynamicSlotVersion = -1,
         };
 
@@ -969,6 +971,7 @@ public sealed partial class EmueraEngine : IDisposable
         {
             plan.ArgSlotId = -1;
             plan.ArgsSlotId = -1;
+            plan.ArgfSlotId = -1;
             plan.ResolvedDynamicSlotVersion = 0;
             return;
         }
@@ -976,6 +979,10 @@ public sealed partial class EmueraEngine : IDisposable
         string name = plan.Descriptor.Name;
         plan.ArgSlotId = FastVariables.TryResolveExistingSlot($"ARG@{name}", out int argId) ? argId : -1;
         plan.ArgsSlotId = FastVariables.TryResolveExistingSlot($"ARGS@{name}", out int argsId) ? argsId : -1;
+        plan.ArgfSlotId = Module.CompilerOptions.SkiaRealNumericProfile
+            && FastVariables.TryResolveExistingSlot($"ARGF@{name}", out int argfId)
+            ? argfId
+            : -1;
         plan.ResolvedDynamicSlotVersion = FastVariables.DynamicSlotVersion;
     }
 
@@ -1230,6 +1237,11 @@ public sealed partial class EmueraEngine : IDisposable
         if (plan.ArgsSlotId >= 0)
         {
             FastVariables.ClearSlot(plan.ArgsSlotId);
+        }
+
+        if (plan.ArgfSlotId >= 0)
+        {
+            FastVariables.ClearSlot(plan.ArgfSlotId);
         }
     }
 
@@ -2623,9 +2635,90 @@ public sealed partial class EmueraEngine : IDisposable
             {
                 UnpackIntSaveValueIntoCharacter(val, chars, charaIdx, schema);
             }
+            else if (schema.ValueKind == VariableValueKind.Real)
+            {
+                UnpackRealSaveValueIntoCharacter(val, chars, charaIdx, schema);
+            }
             else
             {
                 UnpackStrSaveValueIntoCharacter(val, chars, charaIdx, schema);
+            }
+        }
+    }
+
+    private static void UnpackRealSaveValueIntoCharacter(EraSaveValue val, CharacterStore chars, int charaIdx, CharacterSlotSchema schema)
+    {
+        switch (val.DataType)
+        {
+            case EraSaveDataType.Float:
+                if (schema.TotalLength > 0) chars.WriteFlatInt(charaIdx, schema, 0, BitConverter.DoubleToInt64Bits(val.AsFloat()));
+                break;
+            case EraSaveDataType.FloatArray:
+            {
+                double[] src = val.AsFloatArray();
+                int n = Math.Min(src.Length, schema.TotalLength);
+                for (int i = 0; i < n; i++)
+                {
+                    chars.WriteFlatInt(charaIdx, schema, i, BitConverter.DoubleToInt64Bits(src[i]));
+                }
+
+                break;
+            }
+            case EraSaveDataType.FloatArray2D:
+            {
+                double[,] src = val.AsFloatArray2D();
+                int r0 = Math.Min(schema.Dim0, src.GetLength(0));
+                int r1 = Math.Min(schema.Dim1, src.GetLength(1));
+                for (int i = 0; i < r0; i++)
+                {
+                    for (int j = 0; j < r1; j++)
+                    {
+                        int idx = (i * schema.Dim1) + j;
+                        if ((uint)idx < (uint)schema.TotalLength)
+                        {
+                            chars.WriteFlatInt(charaIdx, schema, idx, BitConverter.DoubleToInt64Bits(src[i, j]));
+                        }
+                    }
+                }
+
+                break;
+            }
+            case EraSaveDataType.FloatArray3D:
+            {
+                double[,,] src = val.AsFloatArray3D();
+                int r0 = Math.Min(schema.Dim0, src.GetLength(0));
+                int r1 = Math.Min(schema.Dim1, src.GetLength(1));
+                int r2 = Math.Min(schema.Dim2, src.GetLength(2));
+                for (int i = 0; i < r0; i++)
+                {
+                    for (int j = 0; j < r1; j++)
+                    {
+                        for (int k = 0; k < r2; k++)
+                        {
+                            int idx = (((i * schema.Dim1) + j) * schema.Dim2) + k;
+                            if ((uint)idx < (uint)schema.TotalLength)
+                            {
+                                chars.WriteFlatInt(charaIdx, schema, idx, BitConverter.DoubleToInt64Bits(src[i, j, k]));
+                            }
+                        }
+                    }
+                }
+
+                break;
+            }
+            case EraSaveDataType.Int:
+                if (schema.TotalLength > 0) chars.WriteFlatInt(charaIdx, schema, 0, BitConverter.DoubleToInt64Bits((double)val.AsInt()));
+                break;
+            case EraSaveDataType.IntArray:
+            {
+                long[] src = val.AsIntArray();
+                int n = Math.Min(src.Length, schema.TotalLength);
+                for (int i = 0; i < n; i++)
+                {
+                    chars.WriteFlatInt(charaIdx, schema, i, BitConverter.DoubleToInt64Bits((double)src[i]));
+                }
+
+                break;
             }
         }
     }
@@ -2818,6 +2911,55 @@ public sealed partial class EmueraEngine : IDisposable
         return EraSaveValue.FromIntArray3D(arr3);
     }
 
+    private static EraSaveValue PackRealSaveValue(ReadOnlySpan<long> flatBits, int rank, int d0, int d1, int d2)
+    {
+        if (rank <= 0)
+        {
+            return EraSaveValue.FromFloat(flatBits.Length > 0 ? BitConverter.Int64BitsToDouble(flatBits[0]) : 0.0);
+        }
+
+        if (rank == 1)
+        {
+            var arr = new double[flatBits.Length];
+            for (int i = 0; i < flatBits.Length; i++)
+            {
+                arr[i] = BitConverter.Int64BitsToDouble(flatBits[i]);
+            }
+
+            return EraSaveValue.FromFloatArray(arr);
+        }
+
+        if (rank == 2)
+        {
+            var arr2 = new double[d0, d1];
+            for (int i = 0; i < d0; i++)
+            {
+                for (int j = 0; j < d1; j++)
+                {
+                    int idx = (i * d1) + j;
+                    if (idx < flatBits.Length) arr2[i, j] = BitConverter.Int64BitsToDouble(flatBits[idx]);
+                }
+            }
+
+            return EraSaveValue.FromFloatArray2D(arr2);
+        }
+
+        var arr3 = new double[d0, d1, d2];
+        for (int i = 0; i < d0; i++)
+        {
+            for (int j = 0; j < d1; j++)
+            {
+                for (int k = 0; k < d2; k++)
+                {
+                    int idx = (((i * d1) + j) * d2) + k;
+                    if (idx < flatBits.Length) arr3[i, j, k] = BitConverter.Int64BitsToDouble(flatBits[idx]);
+                }
+            }
+        }
+
+        return EraSaveValue.FromFloatArray3D(arr3);
+    }
+
     private static EraSaveValue PackStrSaveValue(ReadOnlySpan<string> flat, int rank, int d0, int d1, int d2)
     {
         if (rank <= 0)
@@ -2863,6 +3005,60 @@ public sealed partial class EmueraEngine : IDisposable
 
     private static EraSaveValue PackSlotToSaveValue(VariableSlotStorage slot)
     {
+        if (slot.ValueKind == VariableValueKind.Real)
+        {
+            if (slot.Rank <= 0)
+            {
+                return EraSaveValue.FromFloat(BitConverter.Int64BitsToDouble(slot.ReadIntFlat(0)));
+            }
+
+            if (slot.Rank == 1)
+            {
+                long[] trimmedBits = slot.ExportTrimmedIntArray();
+                var doubles = new double[trimmedBits.Length];
+                for (int i = 0; i < trimmedBits.Length; i++)
+                {
+                    doubles[i] = BitConverter.Int64BitsToDouble(trimmedBits[i]);
+                }
+
+                return EraSaveValue.FromFloatArray(doubles);
+            }
+
+            if (slot.Rank == 2)
+            {
+                var arr2 = new double[slot.Dim0, slot.Dim1];
+                if (slot.FindLastNonDefaultIndex() >= 0)
+                {
+                    for (int i = 0; i < slot.Dim0; i++)
+                    {
+                        for (int j = 0; j < slot.Dim1; j++)
+                        {
+                            arr2[i, j] = BitConverter.Int64BitsToDouble(slot.ReadIntFlat((i * slot.Dim1) + j));
+                        }
+                    }
+                }
+
+                return EraSaveValue.FromFloatArray2D(arr2);
+            }
+
+            var arr3 = new double[slot.Dim0, slot.Dim1, slot.Dim2];
+            if (slot.FindLastNonDefaultIndex() >= 0)
+            {
+                for (int i = 0; i < slot.Dim0; i++)
+                {
+                    for (int j = 0; j < slot.Dim1; j++)
+                    {
+                        for (int k = 0; k < slot.Dim2; k++)
+                        {
+                            arr3[i, j, k] = BitConverter.Int64BitsToDouble(slot.ReadIntFlat((((i * slot.Dim1) + j) * slot.Dim2) + k));
+                        }
+                    }
+                }
+            }
+
+            return EraSaveValue.FromFloatArray3D(arr3);
+        }
+
         int rank = Math.Max(1, slot.Rank);
         if (slot.ValueKind == VariableValueKind.Int)
         {
@@ -2942,6 +3138,89 @@ public sealed partial class EmueraEngine : IDisposable
 
     private static void UnpackSaveValueIntoSlot(VariableSlotStorage slot, EraSaveValue val)
     {
+        if (slot.ValueKind == VariableValueKind.Real)
+        {
+            slot.ClearToZeroOrEmpty();
+            switch (val.DataType)
+            {
+                case EraSaveDataType.Float:
+                    if (slot.TotalLength > 0) slot.WriteIntFlat(0, BitConverter.DoubleToInt64Bits(val.AsFloat()));
+                    break;
+                case EraSaveDataType.FloatArray:
+                {
+                    double[] src = val.AsFloatArray();
+                    int n = Math.Min(src.Length, slot.TotalLength);
+                    for (int i = 0; i < n; i++)
+                    {
+                        long bits = BitConverter.DoubleToInt64Bits(src[i]);
+                        if (bits != 0L) slot.WriteIntFlat(i, bits);
+                    }
+
+                    break;
+                }
+                case EraSaveDataType.FloatArray2D:
+                {
+                    double[,] src = val.AsFloatArray2D();
+                    int r0 = Math.Min(slot.Dim0, src.GetLength(0));
+                    int r1 = Math.Min(slot.Dim1, src.GetLength(1));
+                    for (int i = 0; i < r0; i++)
+                    {
+                        for (int j = 0; j < r1; j++)
+                        {
+                            long bits = BitConverter.DoubleToInt64Bits(src[i, j]);
+                            if (bits != 0L)
+                            {
+                                int idx = (i * slot.Dim1) + j;
+                                if ((uint)idx < (uint)slot.TotalLength) slot.WriteIntFlat(idx, bits);
+                            }
+                        }
+                    }
+
+                    break;
+                }
+                case EraSaveDataType.FloatArray3D:
+                {
+                    double[,,] src = val.AsFloatArray3D();
+                    int r0 = Math.Min(slot.Dim0, src.GetLength(0));
+                    int r1 = Math.Min(slot.Dim1, src.GetLength(1));
+                    int r2 = Math.Min(slot.Dim2, src.GetLength(2));
+                    for (int i = 0; i < r0; i++)
+                    {
+                        for (int j = 0; j < r1; j++)
+                        {
+                            for (int k = 0; k < r2; k++)
+                            {
+                                long bits = BitConverter.DoubleToInt64Bits(src[i, j, k]);
+                                if (bits != 0L)
+                                {
+                                    int idx = (((i * slot.Dim1) + j) * slot.Dim2) + k;
+                                    if ((uint)idx < (uint)slot.TotalLength) slot.WriteIntFlat(idx, bits);
+                                }
+                            }
+                        }
+                    }
+
+                    break;
+                }
+                case EraSaveDataType.Int:
+                    if (slot.TotalLength > 0) slot.WriteIntFlat(0, BitConverter.DoubleToInt64Bits((double)val.AsInt()));
+                    break;
+                case EraSaveDataType.IntArray:
+                {
+                    long[] src = val.AsIntArray();
+                    int n = Math.Min(src.Length, slot.TotalLength);
+                    for (int i = 0; i < n; i++)
+                    {
+                        if (src[i] != 0L) slot.WriteIntFlat(i, BitConverter.DoubleToInt64Bits((double)src[i]));
+                    }
+
+                    break;
+                }
+            }
+
+            return;
+        }
+
         if (slot.ValueKind == VariableValueKind.Int)
         {
             slot.ClearToZeroOrEmpty();

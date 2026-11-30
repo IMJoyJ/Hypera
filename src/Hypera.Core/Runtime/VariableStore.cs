@@ -84,7 +84,7 @@ public sealed class VariableSlotStorage
     public bool HasAllocatedStorage =>
         _denseInt is not null || _intPages is not null || _denseStr is not null || _strPages is not null;
 
-    internal bool IsSimpleInt1D => !IsCharaData && CalcKind == BuiltinCalcKind.None && Rank == 1 && ValueKind == VariableValueKind.Int;
+    internal bool IsSimpleInt1D => !IsCharaData && CalcKind == BuiltinCalcKind.None && Rank == 1 && ValueKind != VariableValueKind.Str;
     internal long[]? FastDenseInt => _backingInitialized ? _denseInt : null;
     internal long[]?[]? FastIntPages => _backingInitialized ? _intPages : null;
 
@@ -94,7 +94,7 @@ public sealed class VariableSlotStorage
     /// </summary>
     public long[]? IntData
     {
-        get => ValueKind == VariableValueKind.Int && !IsCharaData && CalcKind == BuiltinCalcKind.None
+        get => ValueKind != VariableValueKind.Str && !IsCharaData && CalcKind == BuiltinCalcKind.None
             ? EnsureContiguousIntArray()
             : null;
         set
@@ -794,7 +794,7 @@ public sealed class VariableSlotStorage
 
     internal int FindLastNonDefaultIndex()
     {
-        if (ValueKind == VariableValueKind.Int)
+        if (ValueKind != VariableValueKind.Str)
         {
             if (!_backingInitialized)
             {
@@ -1770,6 +1770,14 @@ public sealed class VariableStore : IVariableStore
                 slotId = RegisterDynamicFunctionStaticSlot(name, VariableValueKind.Str, 100);
                 return true;
             }
+
+            if (_compilerOptions.SkiaRealNumericProfile
+                && (prefix.Equals("LOCALF", StringComparison.OrdinalIgnoreCase)
+                    || prefix.Equals("ARGF", StringComparison.OrdinalIgnoreCase)))
+            {
+                slotId = RegisterDynamicFunctionStaticSlot(name, VariableValueKind.Real, 1000);
+                return true;
+            }
         }
 
         slotId = -1;
@@ -1895,9 +1903,9 @@ public sealed class VariableStore : IVariableStore
             return ReadUnmaterializedInt(slotId, indices);
         }
 
-        if (slot.ValueKind != VariableValueKind.Int)
+        if (slot.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{slot.Name}' is not an integer variable.");
+            throw new InvalidOperationException($"Variable '{slot.Name}' is not a numeric variable.");
         }
 
         if (slot.CalcKind != BuiltinCalcKind.None)
@@ -1924,9 +1932,9 @@ public sealed class VariableStore : IVariableStore
             return;
         }
 
-        if (slot.ValueKind != VariableValueKind.Int)
+        if (slot.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{slot.Name}' is not an integer variable.");
+            throw new InvalidOperationException($"Variable '{slot.Name}' is not a numeric variable.");
         }
 
         if (slot.IsConst || slot.IsReadOnly)
@@ -2439,9 +2447,9 @@ public sealed class VariableStore : IVariableStore
     public Span<long> GetIntSpan(int slotId)
     {
         VariableSlotStorage slot = GetSlotOrThrow(slotId);
-        if (slot.ValueKind != VariableValueKind.Int || slot.IsCharaData || slot.CalcKind != BuiltinCalcKind.None)
+        if (slot.ValueKind == VariableValueKind.Str || slot.IsCharaData || slot.CalcKind != BuiltinCalcKind.None)
         {
-            throw new InvalidOperationException($"Slot '{slot.Name}' does not have a contiguous global Int64 backing array.");
+            throw new InvalidOperationException($"Slot '{slot.Name}' does not have a contiguous global numeric backing array.");
         }
 
         return slot.EnsureContiguousIntArray().AsSpan();
@@ -2518,9 +2526,9 @@ public sealed class VariableStore : IVariableStore
     private long ReadUnmaterializedInt(int slotId, ReadOnlySpan<long> indices)
     {
         VariableSlotDescriptor desc = GetStaticDescriptorOrThrow(slotId);
-        if (desc.ValueKind != VariableValueKind.Int)
+        if (desc.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{desc.Name}' is not an integer variable.");
+            throw new InvalidOperationException($"Variable '{desc.Name}' is not a numeric variable.");
         }
 
         int flat = ComputeDescriptorFlatIndex(desc, indices);
@@ -2577,9 +2585,9 @@ public sealed class VariableStore : IVariableStore
     private void WriteUnmaterializedInt(int slotId, long value, ReadOnlySpan<long> indices)
     {
         VariableSlotDescriptor desc = GetStaticDescriptorOrThrow(slotId);
-        if (desc.ValueKind != VariableValueKind.Int)
+        if (desc.ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Variable '{desc.Name}' is not an integer variable.");
+            throw new InvalidOperationException($"Variable '{desc.Name}' is not a numeric variable.");
         }
 
         if (desc.IsConst)
@@ -3147,7 +3155,7 @@ public sealed class VariableStore : IVariableStore
 
         foreach (VariableSlotStorage slot in EnumerateSaveableSlots(wantGlobal: false))
         {
-            if (slot.ValueKind == VariableValueKind.Int)
+            if (slot.ValueKind != VariableValueKind.Str)
             {
                 long[] trimmed = slot.ExportTrimmedIntArray();
                 if (trimmed.Length > 0)
@@ -3194,7 +3202,7 @@ public sealed class VariableStore : IVariableStore
 
         foreach ((int slotId, long[] src) in snapshot.SavedIntArrays)
         {
-            if (TryGetSlot(slotId) is { ValueKind: VariableValueKind.Int } slot)
+            if (TryGetSlot(slotId) is { ValueKind: VariableValueKind.Int or VariableValueKind.Real } slot)
             {
                 slot.ClearToZeroOrEmpty();
                 int n = Math.Min(src.Length, slot.TotalLength);
@@ -3310,6 +3318,30 @@ public sealed class VariableStore : IVariableStore
 
             RegisterBuiltinSpecSlot(nextAutoSlotId++, spec);
         }
+
+        if (_compilerOptions.SkiaRealNumericProfile)
+        {
+            foreach (BuiltinVariableSpec spec in BuiltinVariableCatalog.SkiaRealProfileVariables)
+            {
+                if (spec.IsDynamicUserContainer)
+                {
+                    continue;
+                }
+
+                if (TryResolveExistingSlot(spec.Name, out int existingId))
+                {
+                    CacheHotSlotId(spec.Name, existingId);
+                    continue;
+                }
+
+                while (IsSlotOccupied(nextAutoSlotId))
+                {
+                    nextAutoSlotId++;
+                }
+
+                RegisterBuiltinSpecSlot(nextAutoSlotId++, spec);
+            }
+        }
     }
 
     private bool IsSlotOccupied(int slotId) =>
@@ -3323,7 +3355,7 @@ public sealed class VariableStore : IVariableStore
             return existing;
         }
 
-        BuiltinVariableCatalog.TryGet(desc.Name, _compilerOptions.IgnoreCase, out BuiltinVariableSpec? builtinSpec);
+        BuiltinVariableCatalog.TryGet(desc.Name, _compilerOptions.IgnoreCase, _compilerOptions.SkiaRealNumericProfile, out BuiltinVariableSpec? builtinSpec);
         BuiltinCalcKind calcKind = ResolveCalcKind(desc.Name);
 
         int rank = desc.Dimensions.Length;
@@ -3335,7 +3367,7 @@ public sealed class VariableStore : IVariableStore
         bool isChara = desc.IsCharaData || desc.Scope == VariableScopeKind.CharacterDim || (builtinSpec?.IsCharaData ?? false);
         bool isReadOnly = desc.IsConst || (builtinSpec?.IsReadOnly ?? false);
 
-        long[]? initialInts = !isChara && calcKind == BuiltinCalcKind.None && desc.ValueKind == VariableValueKind.Int && !desc.DefaultIntValues.IsDefaultOrEmpty
+        long[]? initialInts = !isChara && calcKind == BuiltinCalcKind.None && desc.ValueKind is VariableValueKind.Int or VariableValueKind.Real && !desc.DefaultIntValues.IsDefaultOrEmpty
             ? [.. desc.DefaultIntValues]
             : null;
         string[]? initialStrs = !isChara && calcKind == BuiltinCalcKind.None && desc.ValueKind == VariableValueKind.Str && !desc.DefaultStrValues.IsDefaultOrEmpty

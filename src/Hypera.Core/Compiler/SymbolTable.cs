@@ -162,8 +162,10 @@ public sealed class UserFunctionSymbol
 
     public int ExplicitLocalSize { get; set; } = -1;
     public int ExplicitLocalsSize { get; set; } = -1;
+    public int ExplicitLocalfSize { get; set; } = -1;
     public int MaxArgIndexPlusOne { get; set; }
     public int MaxArgsIndexPlusOne { get; set; }
+    public int MaxArgfIndexPlusOne { get; set; }
 
     public List<ParsedFunctionParameter> Parameters { get; } = [];
     public Dictionary<string, ResolvedVariable> PrivateVariables { get; init; } = null!;
@@ -175,8 +177,10 @@ public sealed class UserFunctionSymbol
 
     public ResolvedVariable? LocalArray { get; set; }
     public ResolvedVariable? LocalsArray { get; set; }
+    public ResolvedVariable? LocalfArray { get; set; }
     public ResolvedVariable? ArgArray { get; set; }
     public ResolvedVariable? ArgsArray { get; set; }
+    public ResolvedVariable? ArgfArray { get; set; }
 
     public bool IsReachable { get; set; }
     public int EntryPc { get; set; }
@@ -228,8 +232,10 @@ public sealed partial class SymbolTable
 
     private int _defaultLocalSize = 1000;
     private int _defaultLocalsSize = 100;
+    private int _defaultLocalfSize = 1000;
     private int _defaultArgSize = 1000;
     private int _defaultArgsSize = 100;
+    private int _defaultArgfSize = 1000;
     private bool _dataDiagnosticsFlushed;
 
     public SymbolTable(CompilerOptions options, CompilerExternalContext? external = null)
@@ -409,7 +415,7 @@ public sealed partial class SymbolTable
         }
 
         if (BuiltinInstructionCatalog.TryGet(variable.Name, _options.IgnoreCase, _options.UseScopedVariableInstruction, out _)
-            || BuiltinMethodCatalog.TryGet(variable.Name, _options.IgnoreCase, out _))
+            || BuiltinMethodCatalog.TryGet(variable.Name, _options.IgnoreCase, _options.SkiaRealNumericProfile, out _))
         {
             diagnostics.ReportError("ERA1208", $"Global variable '{variable.Name}' conflicts with a built-in instruction or method.", span, filePath, null, [variable.Name]);
             return false;
@@ -439,7 +445,7 @@ public sealed partial class SymbolTable
         bool isEvent = IsEventFunctionName(name, ignoreFuncCase);
         bool isSystem = IsSystemFunctionName(name, ignoreFuncCase);
 
-        if (!_options.AllowFunctionOverloading && BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, out _))
+        if (!_options.AllowFunctionOverloading && BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, _options.SkiaRealNumericProfile, out _))
         {
             diagnostics.ReportError(
                 "ERA1210",
@@ -449,7 +455,7 @@ public sealed partial class SymbolTable
                 null,
                 [name]);
         }
-        else if (_options.WarnFunctionOverloading && BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, out _))
+        else if (_options.WarnFunctionOverloading && BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, _options.SkiaRealNumericProfile, out _))
         {
             diagnostics.ReportWarning(
                 "ERA1211",
@@ -512,16 +518,24 @@ public sealed partial class SymbolTable
             {
                 int maxLocal = _defaultLocalSize;
                 int maxLocals = _defaultLocalsSize;
+                int maxLocalf = _defaultLocalfSize;
                 foreach (UserFunctionSymbol def in defs)
                 {
                     if (def.ExplicitLocalSize > maxLocal) maxLocal = def.ExplicitLocalSize;
                     if (def.ExplicitLocalsSize > maxLocals) maxLocals = def.ExplicitLocalsSize;
+                    if (def.ExplicitLocalfSize > maxLocalf) maxLocalf = def.ExplicitLocalfSize;
                 }
 
                 ResolvedVariable sharedLocal = CreateFunctionLocalArray("LOCAL", funcName, VariableValueKind.Int, maxLocal);
                 ResolvedVariable sharedLocals = CreateFunctionLocalArray("LOCALS", funcName, VariableValueKind.Str, maxLocals);
                 ResolvedVariable sharedArg = CreateFunctionLocalArray("ARG", funcName, VariableValueKind.Int, _defaultArgSize);
                 ResolvedVariable sharedArgs = CreateFunctionLocalArray("ARGS", funcName, VariableValueKind.Str, _defaultArgsSize);
+                ResolvedVariable? sharedLocalf = _options.SkiaRealNumericProfile
+                    ? CreateFunctionLocalArray("LOCALF", funcName, VariableValueKind.Real, maxLocalf)
+                    : null;
+                ResolvedVariable? sharedArgf = _options.SkiaRealNumericProfile
+                    ? CreateFunctionLocalArray("ARGF", funcName, VariableValueKind.Real, _defaultArgfSize)
+                    : null;
 
                 foreach (UserFunctionSymbol def in defs)
                 {
@@ -529,6 +543,8 @@ public sealed partial class SymbolTable
                     def.LocalsArray = sharedLocals;
                     def.ArgArray = sharedArg;
                     def.ArgsArray = sharedArgs;
+                    def.LocalfArray = sharedLocalf;
+                    def.ArgfArray = sharedArgf;
                     BindFunctionPrivateStatics(def);
                 }
             }
@@ -545,6 +561,14 @@ public sealed partial class SymbolTable
                     def.LocalsArray = CreateFunctionLocalArray("LOCALS", def.Name, VariableValueKind.Str, localsLen);
                     def.ArgArray = CreateFunctionLocalArray("ARG", def.Name, VariableValueKind.Int, argLen);
                     def.ArgsArray = CreateFunctionLocalArray("ARGS", def.Name, VariableValueKind.Str, argsLen);
+                    if (_options.SkiaRealNumericProfile)
+                    {
+                        int localfLen = def.ExplicitLocalfSize > 0 ? def.ExplicitLocalfSize : _defaultLocalfSize;
+                        int argfLen = Math.Max(_defaultArgfSize, def.MaxArgfIndexPlusOne);
+                        def.LocalfArray = CreateFunctionLocalArray("LOCALF", def.Name, VariableValueKind.Real, localfLen);
+                        def.ArgfArray = CreateFunctionLocalArray("ARGF", def.Name, VariableValueKind.Real, argfLen);
+                    }
+
                     BindFunctionPrivateStatics(def);
                 }
             }
@@ -561,6 +585,11 @@ public sealed partial class SymbolTable
         if (fn.ArgsArray is not null && fn.MaxArgsIndexPlusOne > fn.ArgsArray.Dimensions[0])
         {
             fn.ArgsArray.Dimensions = [fn.MaxArgsIndexPlusOne];
+        }
+
+        if (fn.ArgfArray is not null && fn.MaxArgfIndexPlusOne > fn.ArgfArray.Dimensions[0])
+        {
+            fn.ArgfArray.Dimensions = [fn.MaxArgfIndexPlusOne];
         }
     }
 
@@ -585,6 +614,11 @@ public sealed partial class SymbolTable
             if (_idComparer.Equals(name, "LOCALS")) { variable = targetFn.LocalsArray; return variable is not null; }
             if (_idComparer.Equals(name, "ARG")) { variable = targetFn.ArgArray; return variable is not null; }
             if (_idComparer.Equals(name, "ARGS")) { variable = targetFn.ArgsArray; return variable is not null; }
+            if (_options.SkiaRealNumericProfile)
+            {
+                if (_idComparer.Equals(name, "LOCALF")) { variable = targetFn.LocalfArray; return variable is not null; }
+                if (_idComparer.Equals(name, "ARGF")) { variable = targetFn.ArgfArray; return variable is not null; }
+            }
 
             if (targetFn.PrivateVariables.TryGetValue(name, out ResolvedVariable? priv)
                 && priv.Scope == VariableScopeKind.FunctionStatic)
@@ -608,6 +642,11 @@ public sealed partial class SymbolTable
             if (_idComparer.Equals(name, "LOCALS")) { variable = activeFunction.LocalsArray; return variable is not null; }
             if (_idComparer.Equals(name, "ARG")) { variable = activeFunction.ArgArray; return variable is not null; }
             if (_idComparer.Equals(name, "ARGS")) { variable = activeFunction.ArgsArray; return variable is not null; }
+            if (_options.SkiaRealNumericProfile)
+            {
+                if (_idComparer.Equals(name, "LOCALF")) { variable = activeFunction.LocalfArray; return variable is not null; }
+                if (_idComparer.Equals(name, "ARGF")) { variable = activeFunction.ArgfArray; return variable is not null; }
+            }
         }
 
         return _globalVariables.TryGetValue(name, out variable);
@@ -747,11 +786,22 @@ public sealed partial class SymbolTable
         _idComparer.Equals(name, "LOCAL")
         || _idComparer.Equals(name, "LOCALS")
         || _idComparer.Equals(name, "ARG")
-        || _idComparer.Equals(name, "ARGS");
+        || _idComparer.Equals(name, "ARGS")
+        || (_options.SkiaRealNumericProfile
+            && (_idComparer.Equals(name, "LOCALF") || _idComparer.Equals(name, "ARGF")));
 
     private void RegisterBuiltinVariables()
     {
-        foreach (BuiltinVariableSpec spec in BuiltinVariableCatalog.All)
+        RegisterBuiltinSpecList(BuiltinVariableCatalog.All);
+        if (_options.SkiaRealNumericProfile)
+        {
+            RegisterBuiltinSpecList(BuiltinVariableCatalog.SkiaRealProfileVariables);
+        }
+    }
+
+    private void RegisterBuiltinSpecList(ImmutableArray<BuiltinVariableSpec> specs)
+    {
+        foreach (BuiltinVariableSpec spec in specs)
         {
             if (spec.IsDynamicUserContainer)
             {
@@ -764,8 +814,10 @@ public sealed partial class SymbolTable
                 int customLen = dims.Length > 0 ? dims[0] : 1000;
                 if (spec.Name == "LOCAL") _defaultLocalSize = customLen;
                 else if (spec.Name == "LOCALS") _defaultLocalsSize = customLen;
+                else if (spec.Name == "LOCALF") _defaultLocalfSize = customLen;
                 else if (spec.Name == "ARG") _defaultArgSize = customLen;
                 else if (spec.Name == "ARGS") _defaultArgsSize = customLen;
+                else if (spec.Name == "ARGF") _defaultArgfSize = customLen;
                 continue;
             }
 

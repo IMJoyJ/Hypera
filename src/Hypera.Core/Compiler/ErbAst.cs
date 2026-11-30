@@ -15,6 +15,25 @@ public sealed record IntLiteralExpr(long Value, SourceSpan Span)
     public VariableAccessExpr? ConstArraySource { get; init; }
 }
 
+public sealed record RealLiteralExpr(double Value, SourceSpan Span)
+    : ExprNode(VariableValueKind.Real, Span)
+{
+    public VariableAccessExpr? ConstArraySource { get; init; }
+}
+
+public enum CastKind : byte
+{
+    IntToReal = 0,
+    RealToInt = 1,
+}
+
+public sealed record CastExpr(
+    CastKind Kind,
+    ExprNode Operand,
+    VariableValueKind ValueKind,
+    SourceSpan Span)
+    : ExprNode(ValueKind, Span);
+
 public sealed record StrLiteralExpr(string Value, SourceSpan Span)
     : ExprNode(VariableValueKind.Str, Span)
 {
@@ -34,7 +53,7 @@ public sealed record IncDecExpr(
     VariableAccessExpr Target,
     bool IsPostfix,
     SourceSpan Span)
-    : ExprNode(VariableValueKind.Int, Span);
+    : ExprNode(Target.ValueKind, Span);
 
 public sealed record BinaryExpr(
     OperatorKind Operator,
@@ -93,8 +112,9 @@ public sealed record StrFormExpr(
 public sealed record BuiltinMethodCallExpr(
     BuiltinMethodSpec Method,
     ImmutableArray<ExprNode?> Arguments,
-    SourceSpan Span)
-    : ExprNode(Method.ReturnKind, Span);
+    SourceSpan Span,
+    VariableValueKind? ReturnKindOverride = null)
+    : ExprNode(ReturnKindOverride ?? Method.ReturnKind, Span);
 
 public sealed record UserMethodCallExpr(
     string FunctionName,

@@ -116,7 +116,7 @@ public sealed class StrFormParser
                         else
                         {
                             var ts = new TokenStream(part.ExprTokens, part.Span);
-                            cond = _expressionParser.ParseIntExpression(ts, activeFunction, filePath, diagnostics, onUserFunctionReferenced, onMissingFunction);
+                            cond = _expressionParser.ParseConditionExpression(ts, activeFunction, filePath, diagnostics, onUserFunctionReferenced, onMissingFunction);
                             if (!ts.IsAtEnd)
                             {
                                 diagnostics.ReportError("ERA1301", "Unexpected tokens in '\\@' condition expression.", ts.Current.Span, filePath);
@@ -190,11 +190,12 @@ public sealed class StrFormParser
                         // secondary ERA1303/ERA1304 cascades when the inner expression already failed.
                         if (!hadInnerError)
                         {
-                            if (expectInt && valExpr.ValueKind != VariableValueKind.Int)
+                            bool allowReal = _symbols.Options.SkiaRealNumericProfile && valExpr.ValueKind == VariableValueKind.Real;
+                            if (expectInt && valExpr.ValueKind != VariableValueKind.Int && !allowReal)
                             {
                                 diagnostics.ReportError("ERA1303", "'{}' FORM placeholder requires an integer expression (use '%%' for strings).", valExpr.Span, filePath);
                             }
-                            else if (!expectInt && valExpr.ValueKind != VariableValueKind.Str)
+                            else if (!expectInt && valExpr.ValueKind != VariableValueKind.Str && !allowReal)
                             {
                                 diagnostics.ReportError("ERA1304", "'%%' FORM placeholder requires a string expression (use '{}' for integers).", valExpr.Span, filePath);
                             }
@@ -256,6 +257,21 @@ public sealed class StrFormParser
                         if (expectInt && valExpr is IntLiteralExpr constInt && (widthExpr is null || widthExpr is IntLiteralExpr))
                         {
                             string formatted = constInt.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
+                            if (widthExpr is IntLiteralExpr constW && constW.Value > formatted.Length)
+                            {
+                                int w = (int)Math.Min(constW.Value, 4096);
+                                formatted = leftAlign ? formatted.PadRight(w, ' ') : formatted.PadLeft(w, ' ');
+                            }
+
+                            if (pendingLiteral.Length == 0) pendingSpan = part.Span;
+                            pendingLiteral.Append(formatted);
+                            break;
+                        }
+
+                        // Constant fold real literal (SkiaRealNumericProfile) without dynamic width
+                        if (valExpr is RealLiteralExpr constReal && (widthExpr is null || widthExpr is IntLiteralExpr))
+                        {
+                            string formatted = constReal.Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
                             if (widthExpr is IntLiteralExpr constW && constW.Value > formatted.Length)
                             {
                                 int w = (int)Math.Min(constW.Value, 4096);

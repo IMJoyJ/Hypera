@@ -29,6 +29,13 @@ public static class BuiltinVariableCatalog
 {
     public static ImmutableArray<BuiltinVariableSpec> All { get; } = CreateAll();
 
+    public static ImmutableArray<BuiltinVariableSpec> SkiaRealProfileVariables { get; } =
+    [
+        new("RESULTF", VariableValueKind.Real, 1, [1000], IsSavedata: false),
+        new("LOCALF", VariableValueKind.Real, 1, [1000], IsFunctionLocal: true),
+        new("ARGF", VariableValueKind.Real, 1, [1000], IsFunctionLocal: true),
+    ];
+
     public static FrozenDictionary<string, BuiltinVariableSpec> CaseInsensitive { get; } =
         All.Where(static v => !v.IsDynamicUserContainer)
            .DistinctBy(static v => v.Name, StringComparer.OrdinalIgnoreCase)
@@ -39,8 +46,30 @@ public static class BuiltinVariableCatalog
            .DistinctBy(static v => v.Name, StringComparer.Ordinal)
            .ToFrozenDictionary(static v => v.Name, StringComparer.Ordinal);
 
+    private static readonly FrozenDictionary<string, BuiltinVariableSpec> SkiaRealCaseInsensitive =
+        SkiaRealProfileVariables.ToFrozenDictionary(static v => v.Name, StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenDictionary<string, BuiltinVariableSpec> SkiaRealCaseSensitive =
+        SkiaRealProfileVariables.ToFrozenDictionary(static v => v.Name, StringComparer.Ordinal);
+
     public static bool TryGet(string name, bool ignoreCase, out BuiltinVariableSpec? spec) =>
         (ignoreCase ? CaseInsensitive : CaseSensitive).TryGetValue(name, out spec);
+
+    public static bool TryGet(string name, bool ignoreCase, bool skiaRealProfile, out BuiltinVariableSpec? spec)
+    {
+        if (TryGet(name, ignoreCase, out spec))
+        {
+            return true;
+        }
+
+        if (skiaRealProfile)
+        {
+            return (ignoreCase ? SkiaRealCaseInsensitive : SkiaRealCaseSensitive).TryGetValue(name, out spec);
+        }
+
+        spec = null;
+        return false;
+    }
 
     private static ImmutableArray<BuiltinVariableSpec> CreateAll()
     {

@@ -324,6 +324,26 @@ public enum BuiltinMethodKind : ushort
     SQL_READER_CLOSE,
     SQL_IMPORT_MAP_XML,
 
+    // Skia Real Numeric Profile Math & Trig Methods (profile-gated: SkiaRealNumericProfile == true only)
+    ROUND,
+    FLOOR,
+    CEIL,
+    SIN,
+    COS,
+    TAN,
+    ASIN,
+    ACOS,
+    ATAN,
+    AbsReal,
+    MinReal,
+    MaxReal,
+    LimitReal,
+    SqrtReal,
+    CbrtReal,
+    LogReal,
+    Log10Real,
+    ExponentReal,
+
     // Internal compiler helpers (1000+)
     ResolveKeywordIndex = 1000,
     RepeatString = 1001,

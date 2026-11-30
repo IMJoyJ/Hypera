@@ -619,7 +619,7 @@ public static class BytecodeSerializer
             w.Write(dim);
         }
 
-        bool hasDefaults = (v.ValueKind == VariableValueKind.Int && !v.DefaultIntValues.IsDefaultOrEmpty)
+        bool hasDefaults = (v.ValueKind is VariableValueKind.Int or VariableValueKind.Real && !v.DefaultIntValues.IsDefaultOrEmpty)
             || (v.ValueKind == VariableValueKind.Str && !v.DefaultStrValues.IsDefaultOrEmpty);
 
         byte flags = 0;
@@ -632,7 +632,7 @@ public static class BytecodeSerializer
 
         if (hasDefaults)
         {
-            if (v.ValueKind == VariableValueKind.Int)
+            if (v.ValueKind is VariableValueKind.Int or VariableValueKind.Real)
             {
                 w.Write(v.DefaultIntValues.Length);
                 foreach (long defVal in v.DefaultIntValues)
@@ -670,7 +670,7 @@ public static class BytecodeSerializer
         if ((flags & (1 << 4)) != 0)
         {
             int defCount = r.ReadInt32();
-            if (valueKind == VariableValueKind.Int)
+            if (valueKind is VariableValueKind.Int or VariableValueKind.Real)
             {
                 var arr = ImmutableArray.CreateBuilder<long>(defCount);
                 for (int i = 0; i < defCount; i++)

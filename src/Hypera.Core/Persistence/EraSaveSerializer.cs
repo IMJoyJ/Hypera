@@ -479,6 +479,18 @@ public static class EraSaveSerializer
             case EraSaveDataType.IntArray3D:
                 WriteIntArray3D(w, value.AsIntArray3D());
                 break;
+            case EraSaveDataType.Float:
+                w.Write(value.AsFloat());
+                break;
+            case EraSaveDataType.FloatArray:
+                WriteFloatArray1D(w, value.AsFloatArray());
+                break;
+            case EraSaveDataType.FloatArray2D:
+                WriteFloatArray2D(w, value.AsFloatArray2D());
+                break;
+            case EraSaveDataType.FloatArray3D:
+                WriteFloatArray3D(w, value.AsFloatArray3D());
+                break;
             case EraSaveDataType.Str:
                 w.Write(value.AsStr() ?? string.Empty);
                 break;
@@ -511,6 +523,10 @@ public static class EraSaveSerializer
         EraSaveDataType.IntArray => EraSaveValue.FromIntArray(ReadIntArray1D(r)),
         EraSaveDataType.IntArray2D => EraSaveValue.FromIntArray2D(ReadIntArray2D(r)),
         EraSaveDataType.IntArray3D => EraSaveValue.FromIntArray3D(ReadIntArray3D(r)),
+        EraSaveDataType.Float => EraSaveValue.FromFloat(r.ReadDouble()),
+        EraSaveDataType.FloatArray => EraSaveValue.FromFloatArray(ReadFloatArray1D(r)),
+        EraSaveDataType.FloatArray2D => EraSaveValue.FromFloatArray2D(ReadFloatArray2D(r)),
+        EraSaveDataType.FloatArray3D => EraSaveValue.FromFloatArray3D(ReadFloatArray3D(r)),
         EraSaveDataType.Str => EraSaveValue.FromStr(r.ReadString()),
         EraSaveDataType.StrArray => EraSaveValue.FromStrArray(ReadStrArray1D(r)),
         EraSaveDataType.StrArray2D => EraSaveValue.FromStrArray2D(ReadStrArray2D(r)),
@@ -572,6 +588,113 @@ public static class EraSaveSerializer
         w.Write(arr.Length);
         WriteIntSpanRle(w, arr);
         w.Write(EbdbEoD);
+    }
+
+    private static void WriteFloatArray1D(BinaryWriter w, double[] arr)
+    {
+        w.Write(arr.Length);
+        for (int i = 0; i < arr.Length; i++)
+        {
+            w.Write(arr[i]);
+        }
+    }
+
+    private static double[] ReadFloatArray1D(BinaryReader r)
+    {
+        int len = r.ReadInt32();
+        if (len < 0)
+        {
+            throw new InvalidDataException($"Invalid FloatArray1D length: {len}.");
+        }
+
+        double[] arr = new double[len];
+        for (int i = 0; i < len; i++)
+        {
+            arr[i] = r.ReadDouble();
+        }
+
+        return arr;
+    }
+
+    private static void WriteFloatArray2D(BinaryWriter w, double[,] arr)
+    {
+        int d0 = arr.GetLength(0);
+        int d1 = arr.GetLength(1);
+        w.Write(d0);
+        w.Write(d1);
+        for (int i = 0; i < d0; i++)
+        {
+            for (int j = 0; j < d1; j++)
+            {
+                w.Write(arr[i, j]);
+            }
+        }
+    }
+
+    private static double[,] ReadFloatArray2D(BinaryReader r)
+    {
+        int d0 = r.ReadInt32();
+        int d1 = r.ReadInt32();
+        if (d0 < 0 || d1 < 0)
+        {
+            throw new InvalidDataException($"Invalid FloatArray2D dimensions: {d0}x{d1}.");
+        }
+
+        double[,] arr = new double[d0, d1];
+        for (int i = 0; i < d0; i++)
+        {
+            for (int j = 0; j < d1; j++)
+            {
+                arr[i, j] = r.ReadDouble();
+            }
+        }
+
+        return arr;
+    }
+
+    private static void WriteFloatArray3D(BinaryWriter w, double[,,] arr)
+    {
+        int d0 = arr.GetLength(0);
+        int d1 = arr.GetLength(1);
+        int d2 = arr.GetLength(2);
+        w.Write(d0);
+        w.Write(d1);
+        w.Write(d2);
+        for (int i = 0; i < d0; i++)
+        {
+            for (int j = 0; j < d1; j++)
+            {
+                for (int k = 0; k < d2; k++)
+                {
+                    w.Write(arr[i, j, k]);
+                }
+            }
+        }
+    }
+
+    private static double[,,] ReadFloatArray3D(BinaryReader r)
+    {
+        int d0 = r.ReadInt32();
+        int d1 = r.ReadInt32();
+        int d2 = r.ReadInt32();
+        if (d0 < 0 || d1 < 0 || d2 < 0)
+        {
+            throw new InvalidDataException($"Invalid FloatArray3D dimensions: {d0}x{d1}x{d2}.");
+        }
+
+        double[,,] arr = new double[d0, d1, d2];
+        for (int i = 0; i < d0; i++)
+        {
+            for (int j = 0; j < d1; j++)
+            {
+                for (int k = 0; k < d2; k++)
+                {
+                    arr[i, j, k] = r.ReadDouble();
+                }
+            }
+        }
+
+        return arr;
     }
 
     private static long[] ReadIntArray1D(BinaryReader r)
@@ -1566,6 +1689,9 @@ public static class EraSaveSerializer
                 case EraSaveDataType.Int:
                     w.WriteLine($"I:{key}:{val.AsInt().ToString(CultureInfo.InvariantCulture)}");
                     break;
+                case EraSaveDataType.Float:
+                    w.WriteLine($"F:{key}:{val.AsFloat().ToString("G17", CultureInfo.InvariantCulture)}");
+                    break;
                 case EraSaveDataType.Str:
                     w.WriteLine($"S:{key}:{EscapeTextLine(val.AsStr())}");
                     break;
@@ -1578,6 +1704,21 @@ public static class EraSaveSerializer
                         if (arr[i] != 0)
                         {
                             w.WriteLine($"{i}:{arr[i].ToString(CultureInfo.InvariantCulture)}");
+                        }
+                    }
+
+                    w.WriteLine(Finisher);
+                    break;
+                }
+                case EraSaveDataType.FloatArray:
+                {
+                    double[] arr = val.AsFloatArray();
+                    w.WriteLine($"FA:{key}:{arr.Length}");
+                    for (int i = 0; i < arr.Length; i++)
+                    {
+                        if (BitConverter.DoubleToInt64Bits(arr[i]) != 0L)
+                        {
+                            w.WriteLine($"{i}:{arr[i].ToString("G17", CultureInfo.InvariantCulture)}");
                         }
                     }
 
@@ -1612,6 +1753,50 @@ public static class EraSaveSerializer
                             if (arr[i, j] != 0)
                             {
                                 w.WriteLine($"{i},{j}:{arr[i, j].ToString(CultureInfo.InvariantCulture)}");
+                            }
+                        }
+                    }
+
+                    w.WriteLine(Finisher);
+                    break;
+                }
+                case EraSaveDataType.FloatArray2D:
+                {
+                    double[,] arr = val.AsFloatArray2D();
+                    int d0 = arr.GetLength(0);
+                    int d1 = arr.GetLength(1);
+                    w.WriteLine($"FA2:{key}:{d0},{d1}");
+                    for (int i = 0; i < d0; i++)
+                    {
+                        for (int j = 0; j < d1; j++)
+                        {
+                            if (BitConverter.DoubleToInt64Bits(arr[i, j]) != 0L)
+                            {
+                                w.WriteLine($"{i},{j}:{arr[i, j].ToString("G17", CultureInfo.InvariantCulture)}");
+                            }
+                        }
+                    }
+
+                    w.WriteLine(Finisher);
+                    break;
+                }
+                case EraSaveDataType.FloatArray3D:
+                {
+                    double[,,] arr = val.AsFloatArray3D();
+                    int d0 = arr.GetLength(0);
+                    int d1 = arr.GetLength(1);
+                    int d2 = arr.GetLength(2);
+                    w.WriteLine($"FA3:{key}:{d0},{d1},{d2}");
+                    for (int i = 0; i < d0; i++)
+                    {
+                        for (int j = 0; j < d1; j++)
+                        {
+                            for (int k = 0; k < d2; k++)
+                            {
+                                if (BitConverter.DoubleToInt64Bits(arr[i, j, k]) != 0L)
+                                {
+                                    w.WriteLine($"{i},{j},{k}:{arr[i, j, k].ToString("G17", CultureInfo.InvariantCulture)}");
+                                }
                             }
                         }
                     }
@@ -1680,6 +1865,12 @@ public static class EraSaveSerializer
                         target[key] = EraSaveValue.FromInt(iv);
                     }
                     break;
+                case "F":
+                    if (double.TryParse(rest, NumberStyles.Float, CultureInfo.InvariantCulture, out double fv))
+                    {
+                        target[key] = EraSaveValue.FromFloat(fv);
+                    }
+                    break;
                 case "S":
                     target[key] = EraSaveValue.FromStr(UnescapeTextLine(rest));
                     break;
@@ -1701,6 +1892,26 @@ public static class EraSaveSerializer
                     }
 
                     target[key] = EraSaveValue.FromIntArray(arr);
+                    break;
+                }
+                case "FA":
+                {
+                    int len = int.Parse(rest, CultureInfo.InvariantCulture);
+                    double[] arr = new double[len];
+                    string? itemLine;
+                    while ((itemLine = sr.ReadLine()) is not null && itemLine != Finisher)
+                    {
+                        int sep = itemLine.IndexOf(':');
+                        if (sep > 0 &&
+                            int.TryParse(itemLine[..sep], NumberStyles.Integer, CultureInfo.InvariantCulture, out int idx) &&
+                            double.TryParse(itemLine[(sep + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) &&
+                            (uint)idx < (uint)arr.Length)
+                        {
+                            arr[idx] = v;
+                        }
+                    }
+
+                    target[key] = EraSaveValue.FromFloatArray(arr);
                     break;
                 }
                 case "SA":
@@ -1748,6 +1959,62 @@ public static class EraSaveSerializer
                     }
 
                     target[key] = EraSaveValue.FromIntArray2D(arr);
+                    break;
+                }
+                case "FA2":
+                {
+                    string[] dims = rest.Split(',');
+                    int d0 = int.Parse(dims[0], CultureInfo.InvariantCulture);
+                    int d1 = int.Parse(dims[1], CultureInfo.InvariantCulture);
+                    double[,] arr = new double[d0, d1];
+                    string? itemLine;
+                    while ((itemLine = sr.ReadLine()) is not null && itemLine != Finisher)
+                    {
+                        int sep = itemLine.IndexOf(':');
+                        if (sep > 0)
+                        {
+                            string[] coords = itemLine[..sep].Split(',');
+                            if (coords.Length == 2 &&
+                                int.TryParse(coords[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int i) &&
+                                int.TryParse(coords[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int j) &&
+                                double.TryParse(itemLine[(sep + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) &&
+                                (uint)i < (uint)d0 && (uint)j < (uint)d1)
+                            {
+                                arr[i, j] = v;
+                            }
+                        }
+                    }
+
+                    target[key] = EraSaveValue.FromFloatArray2D(arr);
+                    break;
+                }
+                case "FA3":
+                {
+                    string[] dims = rest.Split(',');
+                    int d0 = int.Parse(dims[0], CultureInfo.InvariantCulture);
+                    int d1 = int.Parse(dims[1], CultureInfo.InvariantCulture);
+                    int d2 = int.Parse(dims[2], CultureInfo.InvariantCulture);
+                    double[,,] arr = new double[d0, d1, d2];
+                    string? itemLine;
+                    while ((itemLine = sr.ReadLine()) is not null && itemLine != Finisher)
+                    {
+                        int sep = itemLine.IndexOf(':');
+                        if (sep > 0)
+                        {
+                            string[] coords = itemLine[..sep].Split(',');
+                            if (coords.Length == 3 &&
+                                int.TryParse(coords[0], NumberStyles.Integer, CultureInfo.InvariantCulture, out int i) &&
+                                int.TryParse(coords[1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int j) &&
+                                int.TryParse(coords[2], NumberStyles.Integer, CultureInfo.InvariantCulture, out int k) &&
+                                double.TryParse(itemLine[(sep + 1)..], NumberStyles.Float, CultureInfo.InvariantCulture, out double v) &&
+                                (uint)i < (uint)d0 && (uint)j < (uint)d1 && (uint)k < (uint)d2)
+                            {
+                                arr[i, j, k] = v;
+                            }
+                        }
+                    }
+
+                    target[key] = EraSaveValue.FromFloatArray3D(arr);
                     break;
                 }
                 case "MAP":

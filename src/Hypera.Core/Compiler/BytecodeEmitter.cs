@@ -256,7 +256,7 @@ internal sealed class FunctionBytecodeEmitter
 
             bool hasRuntimeInits = !priv.RuntimeInitExprs.IsDefaultOrEmpty;
             bool hasDeferredInits = !priv.DeferredRuntimeInits.IsDefaultOrEmpty;
-            if (priv.ValueKind == VariableValueKind.Int && (priv.DefaultIntValues.Length > 0 || hasRuntimeInits || hasDeferredInits))
+            if (priv.ValueKind is VariableValueKind.Int or VariableValueKind.Real && (priv.DefaultIntValues.Length > 0 || hasRuntimeInits || hasDeferredInits))
             {
                 var mark = MarkTempRegs();
                 ushort valReg = AllocateIntReg();
@@ -364,6 +364,19 @@ internal sealed class FunctionBytecodeEmitter
 
         if (expr.ValueKind != priv.ValueKind)
         {
+            if (_module.Symbols.Options.SkiaRealNumericProfile)
+            {
+                if (priv.ValueKind == VariableValueKind.Real && expr.ValueKind == VariableValueKind.Int)
+                {
+                    return ExpressionParser.PromoteToReal(expr);
+                }
+
+                if (priv.ValueKind == VariableValueKind.Int && expr.ValueKind == VariableValueKind.Real)
+                {
+                    return ExpressionParser.TruncateToInt(expr);
+                }
+            }
+
             if (_diagnostics.ErrorCount == preErrors)
             {
                 bool isStr = priv.ValueKind == VariableValueKind.Str;
@@ -371,7 +384,9 @@ internal sealed class FunctionBytecodeEmitter
                     "ERA1521",
                     isStr
                         ? $"#DIMS initializer must be a string expression (got {expr.ValueKind})."
-                        : $"#DIM initializer must be an integer expression (got {expr.ValueKind}).",
+                        : priv.ValueKind == VariableValueKind.Real
+                            ? $"#DIMF initializer must be a numeric expression (got {expr.ValueKind})."
+                            : $"#DIM initializer must be an integer expression (got {expr.ValueKind}).",
                     expr.Span == default ? deferred.FallbackSpan : expr.Span,
                     deferred.FilePath,
                     deferred.RawLineText,
@@ -545,6 +560,12 @@ internal sealed class FunctionBytecodeEmitter
         _module.Emit(Instruction.FromWideImmediate(OpCode.LoadIntImm, dstIntReg, value));
     }
 
+    public void EmitLoadRealLiteral(ushort dstIntReg, double value)
+    {
+        int poolIdx = _module.InternInt(BitConverter.DoubleToInt64Bits(value));
+        _module.Emit(Instruction.Reg1(OpCode.LoadIntConst, dstIntReg, poolIdx));
+    }
+
     public void EmitLoadStrLiteral(ushort dstStrReg, string value)
     {
         int strIdx = _module.InternString(value);
@@ -573,16 +594,35 @@ internal sealed class FunctionBytecodeEmitter
                 EmitLoadIntLiteral(dstReg, lit.Value);
                 return;
 
+            case RealLiteralExpr realLit:
+                EmitLoadRealLiteral(dstReg, realLit.Value);
+                return;
+
+            case CastExpr cast:
+                EmitIntExprInto(cast.Operand, dstReg);
+                _module.Emit(Instruction.Reg2(
+                    cast.Kind == CastKind.IntToReal ? OpCode.IntToReal : OpCode.RealToInt,
+                    dstReg,
+                    dstReg));
+                return;
+
             case UnaryExpr un:
                 {
                     EmitIntExprInto(un.Operand, dstReg);
-                    OpCode op = un.Operator switch
-                    {
-                        OperatorKind.Minus => OpCode.NegInt,
-                        OperatorKind.BitNot => OpCode.BitNot,
-                        OperatorKind.LogicalNot => OpCode.LogicalNot,
-                        _ => OpCode.Nop,
-                    };
+                    OpCode op = un.Operand.ValueKind == VariableValueKind.Real
+                        ? un.Operator switch
+                        {
+                            OperatorKind.Minus => OpCode.NegReal,
+                            OperatorKind.LogicalNot => OpCode.LogicalNotReal,
+                            _ => OpCode.Nop,
+                        }
+                        : un.Operator switch
+                        {
+                            OperatorKind.Minus => OpCode.NegInt,
+                            OperatorKind.BitNot => OpCode.BitNot,
+                            OperatorKind.LogicalNot => OpCode.LogicalNot,
+                            _ => OpCode.Nop,
+                        };
                     if (op != OpCode.Nop)
                     {
                         _module.Emit(Instruction.Reg2(op, dstReg, dstReg));
@@ -826,6 +866,32 @@ internal sealed class FunctionBytecodeEmitter
             return;
         }
 
+        // Real arithmetic & comparisons (both operands promoted to Real at parse time)
+        if (bin.Left.ValueKind == VariableValueKind.Real && bin.Right.ValueKind == VariableValueKind.Real)
+        {
+            var realMark = MarkTempRegs();
+            ushort lr = EmitExprToIntReg(bin.Left);
+            ushort rr = EmitExprToIntReg(bin.Right);
+            OpCode realOp = bin.Operator switch
+            {
+                OperatorKind.Plus => OpCode.AddReal,
+                OperatorKind.Minus => OpCode.SubReal,
+                OperatorKind.Multiply => OpCode.MulReal,
+                OperatorKind.Divide => OpCode.DivReal,
+                OperatorKind.Modulo => OpCode.ModReal,
+                OperatorKind.Equal => OpCode.CmpEqReal,
+                OperatorKind.NotEqual => OpCode.CmpNeReal,
+                OperatorKind.Less => OpCode.CmpLtReal,
+                OperatorKind.LessEqual => OpCode.CmpLeReal,
+                OperatorKind.Greater => OpCode.CmpGtReal,
+                OperatorKind.GreaterEqual => OpCode.CmpGeReal,
+                _ => OpCode.AddReal,
+            };
+            _module.Emit(Instruction.Reg3(realOp, dstReg, lr, rr));
+            ReleaseTempRegs(realMark);
+            return;
+        }
+
         var tempMark = MarkTempRegs();
         ushort lhs = EmitExprToIntReg(bin.Left);
         ushort rhs = EmitExprToIntReg(bin.Right);
@@ -904,6 +970,11 @@ internal sealed class FunctionBytecodeEmitter
                                 ushort r = EmitExprToIntReg(valSeg.Value);
                                 _module.Emit(Instruction.Reg1(OpCode.StrFormAppendInt, r, aux: depth));
                             }
+                            else if (valSeg.Value.ValueKind == VariableValueKind.Real)
+                            {
+                                ushort r = EmitExprToIntReg(valSeg.Value);
+                                _module.Emit(Instruction.Reg1(OpCode.StrFormAppendReal, r, aux: depth));
+                            }
                             else
                             {
                                 ushort r = EmitExprToStrReg(valSeg.Value);
@@ -926,6 +997,11 @@ internal sealed class FunctionBytecodeEmitter
                             }
                             else
                             {
+                                if (valSeg.Value.ValueKind == VariableValueKind.Real)
+                                {
+                                    fmt |= StrFormFormatFlags.IsReal;
+                                }
+
                                 ushort valReg = EmitExprToIntReg(valSeg.Value);
                                 _module.Emit(Instruction.Reg2(
                                     OpCode.StrFormAppendFormatted,
@@ -1017,8 +1093,16 @@ internal sealed class FunctionBytecodeEmitter
         ushort updatedReg = AllocateIntReg();
 
         EmitResolvedLoadInt(va.Variable, curReg, va.Subscripts.Length, s0, s1, s2);
-        EmitLoadIntLiteral(deltaReg, incDec.Operator == OperatorKind.Increment ? 1L : -1L);
-        _module.Emit(Instruction.Reg3(OpCode.AddInt, updatedReg, curReg, deltaReg));
+        if (va.ValueKind == VariableValueKind.Real)
+        {
+            EmitLoadRealLiteral(deltaReg, incDec.Operator == OperatorKind.Increment ? 1.0 : -1.0);
+            _module.Emit(Instruction.Reg3(OpCode.AddReal, updatedReg, curReg, deltaReg));
+        }
+        else
+        {
+            EmitLoadIntLiteral(deltaReg, incDec.Operator == OperatorKind.Increment ? 1L : -1L);
+            _module.Emit(Instruction.Reg3(OpCode.AddInt, updatedReg, curReg, deltaReg));
+        }
         EmitResolvedStoreInt(va.Variable, updatedReg, va.Subscripts.Length, s0, s1, s2);
 
         ushort resultSrc = incDec.IsPostfix ? curReg : updatedReg;
@@ -1274,6 +1358,16 @@ internal sealed class FunctionBytecodeEmitter
                     return;
                 }
 
+            case BuiltinMethodKind.EXISTVAR when bm.Arguments is [ExprNode strArg, ExprNode flagArg]:
+                {
+                    var m = MarkTempRegs();
+                    ushort src = EmitExprToStrReg(strArg);
+                    ushort flagReg = EmitExprToIntReg(flagArg);
+                    _module.Emit(Instruction.Reg3(OpCode.DynamicExistVarCell, dstReg, src, flagReg));
+                    ReleaseTempRegs(m);
+                    return;
+                }
+
             case BuiltinMethodKind.SETVAR when bm.Arguments is [ExprNode nameArg, ExprNode valArg]:
                 {
                     var m = MarkTempRegs();
@@ -1286,7 +1380,8 @@ internal sealed class FunctionBytecodeEmitter
                     else
                     {
                         ushort valReg = EmitExprToIntReg(valArg);
-                        _module.Emit(Instruction.Reg2(OpCode.DynamicSetVarInt, nameReg, valReg));
+                        ushort realFlag = valArg.ValueKind == VariableValueKind.Real ? (ushort)1 : (ushort)0;
+                        _module.Emit(Instruction.Reg2(OpCode.DynamicSetVarInt, nameReg, valReg, aux: realFlag));
                     }
 
                     EmitLoadIntLiteral(dstReg, 1);
@@ -1294,21 +1389,23 @@ internal sealed class FunctionBytecodeEmitter
                     return;
                 }
 
-            case BuiltinMethodKind.TOSTR when bm.Arguments is [ExprNode intArg]:
+            case BuiltinMethodKind.TOSTR when bm.Arguments.Length is 1 or 2 && bm.Arguments[0] is ExprNode numArg && (bm.Arguments.Length == 1 || bm.Arguments[1] is null):
                 {
                     var m = MarkTempRegs();
-                    ushort src = EmitExprToIntReg(intArg);
-                    _module.Emit(Instruction.Reg2(OpCode.ToStr, dstReg, src, aux: 0));
+                    ushort src = EmitExprToIntReg(numArg);
+                    OpCode op = numArg.ValueKind == VariableValueKind.Real ? OpCode.RealToStr : OpCode.ToStr;
+                    _module.Emit(Instruction.Reg2(op, dstReg, src, aux: 0));
                     ReleaseTempRegs(m);
                     return;
                 }
 
-            case BuiltinMethodKind.TOSTR when bm.Arguments is [ExprNode intArg, ExprNode fmtArg]:
+            case BuiltinMethodKind.TOSTR when bm.Arguments is [ExprNode numArg, ExprNode fmtArg]:
                 {
                     var m = MarkTempRegs();
-                    ushort src = EmitExprToIntReg(intArg);
+                    ushort src = EmitExprToIntReg(numArg);
                     ushort fmt = EmitExprToStrReg(fmtArg);
-                    _module.Emit(Instruction.Reg3(OpCode.ToStr, dstReg, src, fmt, aux: 1));
+                    OpCode op = numArg.ValueKind == VariableValueKind.Real ? OpCode.RealToStr : OpCode.ToStr;
+                    _module.Emit(Instruction.Reg3(op, dstReg, src, fmt, aux: 1));
                     ReleaseTempRegs(m);
                     return;
                 }
@@ -1316,8 +1413,21 @@ internal sealed class FunctionBytecodeEmitter
             case BuiltinMethodKind.TOINT when bm.Arguments is [ExprNode strArg]:
                 {
                     var m = MarkTempRegs();
-                    ushort src = EmitExprToStrReg(strArg);
-                    _module.Emit(Instruction.Reg2(OpCode.ToInt, dstReg, src));
+                    if (strArg.ValueKind == VariableValueKind.Real)
+                    {
+                        EmitIntExprInto(strArg, dstReg);
+                        _module.Emit(Instruction.Reg2(OpCode.RealToInt, dstReg, dstReg));
+                    }
+                    else if (strArg.ValueKind == VariableValueKind.Int)
+                    {
+                        EmitIntExprInto(strArg, dstReg);
+                    }
+                    else
+                    {
+                        ushort src = EmitExprToStrReg(strArg);
+                        _module.Emit(Instruction.Reg2(OpCode.ToInt, dstReg, src));
+                    }
+
                     ReleaseTempRegs(m);
                     return;
                 }
@@ -1327,7 +1437,8 @@ internal sealed class FunctionBytecodeEmitter
                     var m = MarkTempRegs();
                     ushort bReg = EmitExprToIntReg(bArg);
                     ushort eReg = EmitExprToIntReg(eArg);
-                    _module.Emit(Instruction.Reg3(OpCode.PowerInt, dstReg, bReg, eReg));
+                    OpCode op = bm.ValueKind == VariableValueKind.Real ? OpCode.PowerReal : OpCode.PowerInt;
+                    _module.Emit(Instruction.Reg3(op, dstReg, bReg, eReg));
                     ReleaseTempRegs(m);
                     return;
                 }

@@ -81,9 +81,15 @@ public sealed class ErhCompiler
             {
                 ParseSharpDefine(line, pos, diagnostics);
             }
-            else if (directive.Equals("DIM", cmp) || directive.Equals("DIMS", cmp))
+            else if (directive.Equals("DIM", cmp)
+                || directive.Equals("DIMS", cmp)
+                || (_symbols.Options.SkiaRealNumericProfile && directive.Equals("DIMF", cmp)))
             {
-                bool isString = directive.Equals("DIMS", cmp);
+                VariableValueKind dimKind = directive.Equals("DIMS", cmp)
+                    ? VariableValueKind.Str
+                    : directive.Equals("DIMF", cmp)
+                        ? VariableValueKind.Real
+                        : VariableValueKind.Int;
                 ImmutableArray<ErbToken> rawTokens = _lexer.TokenizeSlice(
                     line.Text,
                     ref pos,
@@ -94,12 +100,18 @@ public sealed class ErhCompiler
                     diagnostics,
                     LexModeFlags.AllowAssignment | LexModeFlags.DisableMacroExpansion,
                     stopChar: '\0');
-                _pendingGlobalDims.Add(new PendingDimDeclaration(isString, rawTokens, line));
+                _pendingGlobalDims.Add(new PendingDimDeclaration(dimKind, rawTokens, line));
             }
-            else if (directive.Equals("FUNCTION", cmp) || directive.Equals("FUNCTIONS", cmp))
+            else if (directive.Equals("FUNCTION", cmp)
+                || directive.Equals("FUNCTIONS", cmp)
+                || (_symbols.Options.SkiaRealNumericProfile && directive.Equals("FUNCTIONF", cmp)))
             {
-                bool isStr = directive.Equals("FUNCTIONS", cmp);
-                ParseSharpFunctionRef(line, pos, isStr, diagnostics);
+                VariableValueKind retKind = directive.Equals("FUNCTIONS", cmp)
+                    ? VariableValueKind.Str
+                    : directive.Equals("FUNCTIONF", cmp)
+                        ? VariableValueKind.Real
+                        : VariableValueKind.Int;
+                ParseSharpFunctionRef(line, pos, retKind, diagnostics);
             }
             else
             {
@@ -148,7 +160,7 @@ public sealed class ErhCompiler
 
                 ResolvedVariable? resolved = TryParseDimTokens(
                     expanded,
-                    item.IsString,
+                    item.ValueKind,
                     isPrivate: false,
                     ownerFunction: null,
                     item.Line,
@@ -184,7 +196,7 @@ public sealed class ErhCompiler
                 {
                     PendingDimDeclaration stuck = remaining.Dequeue();
                     ImmutableArray<ErbToken> expanded = ExpandTokensNow(stuck.UnexpandedTokens, stuck.Line, diagnostics);
-                    ResolvedVariable? fallback = TryParseDimTokens(expanded, stuck.IsString, isPrivate: false, ownerFunction: null, stuck.Line, diagnostics);
+                    ResolvedVariable? fallback = TryParseDimTokens(expanded, stuck.ValueKind, isPrivate: false, ownerFunction: null, stuck.Line, diagnostics);
                     if (fallback is not null)
                     {
                         _symbols.TryAddGlobalUserVariable(fallback, stuck.Line.CreateSpan(0, stuck.Line.Text.Length), stuck.Line.FilePath, diagnostics);
@@ -201,6 +213,19 @@ public sealed class ErhCompiler
         int afterDirectivePos,
         bool isString,
         UserFunctionSymbol ownerFunction,
+        DiagnosticBag diagnostics) =>
+        ParsePrivateDimDeclaration(
+            line,
+            afterDirectivePos,
+            isString ? VariableValueKind.Str : VariableValueKind.Int,
+            ownerFunction,
+            diagnostics);
+
+    public ResolvedVariable? ParsePrivateDimDeclaration(
+        PreprocessedLine line,
+        int afterDirectivePos,
+        VariableValueKind valueKind,
+        UserFunctionSymbol ownerFunction,
         DiagnosticBag diagnostics)
     {
         int pos = afterDirectivePos;
@@ -215,7 +240,7 @@ public sealed class ErhCompiler
             LexModeFlags.AllowAssignment,
             stopChar: '\0');
 
-        ResolvedVariable? resolved = TryParseDimTokens(tokens, isString, isPrivate: true, ownerFunction, line, diagnostics);
+        ResolvedVariable? resolved = TryParseDimTokens(tokens, valueKind, isPrivate: true, ownerFunction, line, diagnostics);
         if (resolved is null)
         {
             return null;
@@ -296,13 +321,18 @@ public sealed class ErhCompiler
         _symbols.TryAddMacro(new DefineMacroSymbol(macroName, bodyTokens, macroSpan), line.FilePath, diagnostics);
     }
 
-    private void ParseSharpFunctionRef(PreprocessedLine line, int pos, bool isString, DiagnosticBag diagnostics)
+    private void ParseSharpFunctionRef(PreprocessedLine line, int pos, VariableValueKind returnKind, DiagnosticBag diagnostics)
     {
         int idStart = pos;
         string name = ErbLexer.ReadIdentifierSlice(line.Text, ref pos);
         if (string.IsNullOrEmpty(name))
         {
-            string kind = isString ? "FUNCTIONS" : "FUNCTION";
+            string kind = returnKind switch
+            {
+                VariableValueKind.Str => "FUNCTIONS",
+                VariableValueKind.Real => "FUNCTIONF",
+                _ => "FUNCTION",
+            };
             diagnostics.ReportError(
                 "ERA1507",
                 $"Missing identifier after '#{kind}' in .ERH file.",
@@ -316,19 +346,21 @@ public sealed class ErhCompiler
 
         var span = line.CreateSpan(idStart, pos - idStart);
         _symbols.TryAddFunctionReference(
-            new FunctionReferenceSymbol(name, isString ? VariableValueKind.Str : VariableValueKind.Int, span),
+            new FunctionReferenceSymbol(name, returnKind, span),
             line.FilePath,
             diagnostics);
     }
 
     private ResolvedVariable? TryParseDimTokens(
         ImmutableArray<ErbToken> tokens,
-        bool isString,
+        VariableValueKind valueKind,
         bool isPrivate,
         UserFunctionSymbol? ownerFunction,
         PreprocessedLine line,
         DiagnosticBag diagnostics)
     {
+        bool isString = valueKind == VariableValueKind.Str;
+        bool isReal = valueKind == VariableValueKind.Real;
         SourceSpan lineSpan = line.CreateSpan(0, line.Text.Length);
         var ts = new TokenStream(tokens, lineSpan);
         StringComparison cmp = _symbols.Options.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
@@ -572,7 +604,7 @@ public sealed class ErhCompiler
                     return null;
                 }
 
-                VariableValueKind expectedKind = isString ? VariableValueKind.Str : VariableValueKind.Int;
+                VariableValueKind expectedKind = valueKind;
                 for (int initIdx = 0; initIdx < tokenSlices.Count; initIdx++)
                 {
                     ImmutableArray<ErbToken>? maybeSlice = tokenSlices[initIdx];
@@ -585,7 +617,7 @@ public sealed class ErhCompiler
                     var probeDiag = new DiagnosticBag();
                     var elemStream = new TokenStream(elemTokens, lineSpan);
                     ExprNode item = _expressionParser.ParseExpression(
-                        elemStream, ownerFunction, line.FilePath, probeDiag, stopAtComma: true);
+                        elemStream, ownerFunction, line.FilePath, probeDiag, stopAtComma: true, expectedValueKind: expectedKind);
 
                     if (!probeDiag.HasErrors && elemStream.IsAtEnd)
                     {
@@ -619,6 +651,39 @@ public sealed class ErhCompiler
                                 deferredRuntimeInits?.Add(null);
                             }
                         }
+                        else if (isReal)
+                        {
+                            if (_constantFolder.TryFoldReal(item, out double realVal, out _, out _, ownerFunction, line.FilePath, line.LineNo))
+                            {
+                                defaultInts.Add(BitConverter.DoubleToInt64Bits(realVal));
+                                runtimeInitExprs?.Add(null);
+                                deferredRuntimeInits?.Add(null);
+                            }
+                            else if (item.ValueKind is VariableValueKind.Real or VariableValueKind.Int)
+                            {
+                                ExprNode promoted = item.ValueKind == VariableValueKind.Int
+                                    ? ExpressionParser.PromoteToReal(item)
+                                    : item;
+                                EnsurePaddedList(ref runtimeInitExprs, initIdx, tokenSlices.Count);
+                                runtimeInitExprs!.Add(promoted);
+                                deferredRuntimeInits?.Add(null);
+                                defaultInts.Add(0L);
+                            }
+                            else
+                            {
+                                diagnostics.ReportError(
+                                    "ERA1521",
+                                    $"#DIMF initializer must be a numeric expression (got {item.ValueKind}).",
+                                    item.Span == default ? lineSpan : item.Span,
+                                    line.FilePath,
+                                    line.RawLineText,
+                                    [],
+                                    "diag.erh.ERA1521.int");
+                                defaultInts.Add(0L);
+                                runtimeInitExprs?.Add(null);
+                                deferredRuntimeInits?.Add(null);
+                            }
+                        }
                         else
                         {
                             if (_constantFolder.TryFoldInt(item, out long intVal, out _, out _, ownerFunction, line.FilePath, line.LineNo))
@@ -631,6 +696,13 @@ public sealed class ErhCompiler
                             {
                                 EnsurePaddedList(ref runtimeInitExprs, initIdx, tokenSlices.Count);
                                 runtimeInitExprs!.Add(item);
+                                deferredRuntimeInits?.Add(null);
+                                defaultInts.Add(0L);
+                            }
+                            else if (_symbols.Options.SkiaRealNumericProfile && item.ValueKind == VariableValueKind.Real)
+                            {
+                                EnsurePaddedList(ref runtimeInitExprs, initIdx, tokenSlices.Count);
+                                runtimeInitExprs!.Add(ExpressionParser.TruncateToInt(item));
                                 deferredRuntimeInits?.Add(null);
                                 defaultInts.Add(0L);
                             }
@@ -728,6 +800,26 @@ public sealed class ErhCompiler
                             defaultStrs.Add(string.Empty);
                         }
                     }
+                    else if (isReal)
+                    {
+                        if (_constantFolder.TryFoldReal(item, out double realVal, out SourceSpan failSpan, out string? failReason, ownerFunction, line.FilePath, line.LineNo))
+                        {
+                            defaultInts.Add(BitConverter.DoubleToInt64Bits(realVal));
+                        }
+                        else
+                        {
+                            string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
+                            diagnostics.ReportError(
+                                "ERA1521",
+                                $"#DIMF initializer must be a compile-time numeric constant{detail}.",
+                                failSpan == default ? item.Span : failSpan,
+                                line.FilePath,
+                                line.RawLineText,
+                                [],
+                                "diag.erh.ERA1521.int");
+                            defaultInts.Add(0L);
+                        }
+                    }
                     else
                     {
                         if (_constantFolder.TryFoldInt(item, out long intVal, out SourceSpan failSpan, out string? failReason, ownerFunction, line.FilePath, line.LineNo))
@@ -759,7 +851,12 @@ public sealed class ErhCompiler
         }
         else if (isConst)
         {
-            string dimKw = isString ? "DIMS" : "DIM";
+            string dimKw = valueKind switch
+            {
+                VariableValueKind.Str => "DIMS",
+                VariableValueKind.Real => "DIMF",
+                _ => "DIM",
+            };
             diagnostics.ReportError("ERA1522", $"#{dimKw} CONST '{varName}' requires an '= initialValue' clause.", lineSpan, line.FilePath, line.RawLineText, [dimKw, varName], "diag.erh.ERA1522");
             return null;
         }
@@ -823,7 +920,7 @@ public sealed class ErhCompiler
             Name = varName,
             OwnerFunctionName = isPrivate ? ownerFunction?.Name : null,
             SlotId = -1,
-            ValueKind = isString ? VariableValueKind.Str : VariableValueKind.Int,
+            ValueKind = valueKind,
             Scope = scope,
             ArrayRank = rank,
             Dimensions = [.. dimensions],
@@ -955,7 +1052,7 @@ public sealed class ErhCompiler
         probeDiag.ToImmutableArray().Any(static d => d.Code is "ERA1426" or "ERA1514" or "ERA1521");
 
     private sealed record PendingDimDeclaration(
-        bool IsString,
+        VariableValueKind ValueKind,
         ImmutableArray<ErbToken> UnexpandedTokens,
         PreprocessedLine Line);
 }

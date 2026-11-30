@@ -926,7 +926,30 @@ public sealed partial class EmueraEngine
             }
 
             EraSaveValue val;
-            if (schema.SubRank <= 0)
+            if (schema.ValueKind == VariableValueKind.Real)
+            {
+                if (schema.SubRank <= 0)
+                {
+                    val = EraSaveValue.FromFloat(BitConverter.Int64BitsToDouble(chars.ReadFlatInt(c, schema, 0)));
+                }
+                else if (schema.SubRank == 1)
+                {
+                    long[] trimmedBits = chars.ExportTrimmedIntArray(c, schema);
+                    var doubles = new double[trimmedBits.Length];
+                    for (int i = 0; i < trimmedBits.Length; i++)
+                    {
+                        doubles[i] = BitConverter.Int64BitsToDouble(trimmedBits[i]);
+                    }
+
+                    val = EraSaveValue.FromFloatArray(doubles);
+                }
+                else
+                {
+                    ReadOnlySpan<long> raw = chars.GetIntSpan(c, schema.GlobalSlotId);
+                    val = PackRealSaveValue(raw, schema.SubRank, schema.Dim0, schema.Dim1, schema.Dim2);
+                }
+            }
+            else if (schema.SubRank <= 0)
             {
                 val = EraSaveValue.FromInt(chars.ReadFlatInt(c, schema, 0));
             }

@@ -36,7 +36,7 @@ public sealed class FrameLocalStorage
 
         long[]? ints = null;
         string[]? strs = null;
-        if (desc.ValueKind == VariableValueKind.Int)
+        if (desc.ValueKind != VariableValueKind.Str)
         {
             ints = new long[total];
         }
@@ -82,9 +82,9 @@ public sealed class FrameLocalStorage
 
     public void BindIntArray(long[] backing, int offset, int rank, int dim0, int dim1 = 1, int dim2 = 1)
     {
-        if (ValueKind != VariableValueKind.Int)
+        if (ValueKind == VariableValueKind.Str)
         {
-            throw new InvalidOperationException($"Cannot bind integer array to string reference '{Name}'.");
+            throw new InvalidOperationException($"Cannot bind numeric array to string reference '{Name}'.");
         }
 
         IntArray = backing;

@@ -31,6 +31,52 @@ public sealed class ExpressionParser
 
     internal bool AllowDeferredMissingFunctions { get; set; }
 
+    internal static ExprNode PromoteToReal(ExprNode expr, SourceSpan? spanOverride = null)
+    {
+        SourceSpan span = spanOverride ?? expr.Span;
+        if (expr.ValueKind == VariableValueKind.Real)
+        {
+            return expr;
+        }
+
+        if (expr is IntLiteralExpr il)
+        {
+            return new RealLiteralExpr((double)il.Value, span);
+        }
+
+        return new CastExpr(CastKind.IntToReal, expr, VariableValueKind.Real, span);
+    }
+
+    internal static ExprNode TruncateToInt(ExprNode expr, SourceSpan? spanOverride = null)
+    {
+        SourceSpan span = spanOverride ?? expr.Span;
+        if (expr.ValueKind == VariableValueKind.Int)
+        {
+            return expr;
+        }
+
+        if (expr is RealLiteralExpr rl)
+        {
+            return new IntLiteralExpr(TruncateDoubleToInt64(rl.Value), span);
+        }
+
+        return new CastExpr(CastKind.RealToInt, expr, VariableValueKind.Int, span);
+    }
+
+    internal static ExprNode BuildRealTruthy(ExprNode expr, SourceSpan? spanOverride = null)
+    {
+        SourceSpan span = spanOverride ?? expr.Span;
+        if (expr is RealLiteralExpr rl)
+        {
+            return new IntLiteralExpr(rl.Value != 0.0 ? 1L : 0L, span);
+        }
+
+        return new BinaryExpr(OperatorKind.NotEqual, expr, new RealLiteralExpr(0.0, span), VariableValueKind.Int, span);
+    }
+
+    internal static long TruncateDoubleToInt64(double value) =>
+        double.IsNaN(value) ? 0L : unchecked((long)value);
+
     public ExprNode ParseIntExpression(
         TokenStream stream,
         UserFunctionSymbol? activeFunction,
@@ -48,6 +94,42 @@ public sealed class ExpressionParser
             expectedValueKind: VariableValueKind.Int,
             onMissingFunction: onMissingFunction);
         EnsureValueExpression(expr, filePath, diagnostics);
+        if (expr.ValueKind == VariableValueKind.Real && _symbols.Options.SkiaRealNumericProfile)
+        {
+            return TruncateToInt(expr);
+        }
+
+        if (expr.ValueKind != VariableValueKind.Int)
+        {
+            diagnostics.ReportError("ERA1401", "Expected an integer expression, but got a string expression.", expr.Span, filePath);
+            return new IntLiteralExpr(0, expr.Span);
+        }
+
+        return expr;
+    }
+
+    public ExprNode ParseConditionExpression(
+        TokenStream stream,
+        UserFunctionSymbol? activeFunction,
+        string? filePath,
+        DiagnosticBag diagnostics,
+        Action<UserFunctionSymbol>? onUserFunctionReferenced = null,
+        Action<string, string, SourceSpan, ImmutableArray<string>>? onMissingFunction = null)
+    {
+        ExprNode expr = ParseExpression(
+            stream,
+            activeFunction,
+            filePath,
+            diagnostics,
+            onUserFunctionReferenced: onUserFunctionReferenced,
+            expectedValueKind: VariableValueKind.Int,
+            onMissingFunction: onMissingFunction);
+        EnsureValueExpression(expr, filePath, diagnostics);
+        if (expr.ValueKind == VariableValueKind.Real && _symbols.Options.SkiaRealNumericProfile)
+        {
+            return BuildRealTruthy(expr);
+        }
+
         if (expr.ValueKind != VariableValueKind.Int)
         {
             diagnostics.ReportError("ERA1401", "Expected an integer expression, but got a string expression.", expr.Span, filePath);
@@ -214,21 +296,21 @@ public sealed class ExpressionParser
                 OperatorKind relOp = stream.Advance().Operator;
                 ExprNode rhs = ParseExpression(
                     stream, activeFunction, filePath, diagnostics, stopAtComma: true, onUserFunctionReferenced: onUserFunctionReferenced, expectedValueKind: selectorKind);
-                ValidateCaseOperandType(rhs, selectorKind, filePath, diagnostics);
+                rhs = ValidateAndCoerceCaseOperandType(rhs, selectorKind, filePath, diagnostics);
                 list.Add(new CaseClauseCondition(CaseMatchKind.IsRelational, rhs, RelationalOperator: relOp));
             }
             else
             {
                 ExprNode first = ParseExpression(
                     stream, activeFunction, filePath, diagnostics, stopAtComma: true, allowToKeyword: true, onUserFunctionReferenced: onUserFunctionReferenced, expectedValueKind: selectorKind);
-                ValidateCaseOperandType(first, selectorKind, filePath, diagnostics);
+                first = ValidateAndCoerceCaseOperandType(first, selectorKind, filePath, diagnostics);
 
                 if (stream.Current.Kind == ErbTokenKind.Identifier && stream.Current.Text is not null && stream.Current.Text.Equals("TO", cmp))
                 {
                     stream.Advance();
                     ExprNode second = ParseExpression(
                         stream, activeFunction, filePath, diagnostics, stopAtComma: true, allowToKeyword: true, onUserFunctionReferenced: onUserFunctionReferenced, expectedValueKind: selectorKind);
-                    ValidateCaseOperandType(second, selectorKind, filePath, diagnostics);
+                    second = ValidateAndCoerceCaseOperandType(second, selectorKind, filePath, diagnostics);
 
                     if (stream.Current.Kind == ErbTokenKind.Identifier && stream.Current.Text is not null && stream.Current.Text.Equals("TO", cmp))
                     {
@@ -276,6 +358,7 @@ public sealed class ExpressionParser
         {
             VariableAccessExpr va => va,
             IntLiteralExpr { ConstArraySource: { } constIntRef } => constIntRef,
+            RealLiteralExpr { ConstArraySource: { } constRealRef } => constRealRef,
             StrLiteralExpr { ConstArraySource: { } constStrRef } => constStrRef,
             _ => null,
         };
@@ -310,7 +393,11 @@ public sealed class ExpressionParser
                 cond = deferredCond with { ValueKind = VariableValueKind.Int };
             }
 
-            if (cond.ValueKind != VariableValueKind.Int)
+            if (cond.ValueKind == VariableValueKind.Real && _symbols.Options.SkiaRealNumericProfile)
+            {
+                cond = BuildRealTruthy(cond);
+            }
+            else if (cond.ValueKind != VariableValueKind.Int)
             {
                 ctx.Diagnostics.ReportError("ERA1412", "Ternary '?' condition must be an integer expression.", cond.Span, ctx.FilePath);
             }
@@ -342,6 +429,13 @@ public sealed class ExpressionParser
                     && trueBranch is not UserMethodCallExpr { TargetFunctionId: < 0 })
                 {
                     falseBranch = deferredFalse with { ValueKind = trueBranch.ValueKind };
+                }
+                else if (_symbols.Options.SkiaRealNumericProfile
+                    && trueBranch.ValueKind is VariableValueKind.Int or VariableValueKind.Real
+                    && falseBranch.ValueKind is VariableValueKind.Int or VariableValueKind.Real)
+                {
+                    trueBranch = PromoteToReal(trueBranch);
+                    falseBranch = PromoteToReal(falseBranch);
                 }
             }
 
@@ -517,6 +611,31 @@ public sealed class ExpressionParser
             ExprNode operand = ParseUnary(ref intCtx);
             EnsureValueExpression(operand, ref ctx);
 
+            if (operand.ValueKind == VariableValueKind.Real && _symbols.Options.SkiaRealNumericProfile)
+            {
+                if (op == OperatorKind.Plus)
+                {
+                    return operand;
+                }
+
+                if (op == OperatorKind.Minus)
+                {
+                    return operand is RealLiteralExpr rLit
+                        ? new RealLiteralExpr(-rLit.Value, MergeSpan(opTok.Span, operand.Span))
+                        : new UnaryExpr(OperatorKind.Minus, operand, VariableValueKind.Real, MergeSpan(opTok.Span, operand.Span));
+                }
+
+                if (op == OperatorKind.LogicalNot)
+                {
+                    return operand is RealLiteralExpr rLit
+                        ? new IntLiteralExpr(rLit.Value == 0.0 ? 1L : 0L, MergeSpan(opTok.Span, operand.Span))
+                        : new UnaryExpr(OperatorKind.LogicalNot, operand, VariableValueKind.Int, MergeSpan(opTok.Span, operand.Span));
+                }
+
+                ctx.Diagnostics.ReportError("ERA1415", $"Unary operator '{op}' requires an integer operand.", opTok.Span, ctx.FilePath, null, [op.ToString()]);
+                return new IntLiteralExpr(0, opTok.Span);
+            }
+
             if (operand.ValueKind != VariableValueKind.Int)
             {
                 ctx.Diagnostics.ReportError("ERA1415", $"Unary operator '{op}' requires an integer operand.", opTok.Span, ctx.FilePath, null, [op.ToString()]);
@@ -599,6 +718,10 @@ public sealed class ExpressionParser
             case ErbTokenKind.IntegerLiteral:
                 ctx.Stream.Advance();
                 return new IntLiteralExpr(cur.IntValue, cur.Span);
+
+            case ErbTokenKind.RealLiteral:
+                ctx.Stream.Advance();
+                return new RealLiteralExpr(BitConverter.Int64BitsToDouble(cur.IntValue), cur.Span);
 
             case ErbTokenKind.StringLiteral:
                 ctx.Stream.Advance();
@@ -1012,6 +1135,14 @@ public sealed class ExpressionParser
                     };
                 }
 
+                if (variable.ValueKind == VariableValueKind.Real && variable.DefaultIntValues.Length == 1)
+                {
+                    return new RealLiteralExpr(BitConverter.Int64BitsToDouble(variable.DefaultIntValues[0]), fullSpan)
+                    {
+                        ConstArraySource = constSource,
+                    };
+                }
+
                 if (variable.ValueKind == VariableValueKind.Str && variable.DefaultStrValues.Length == 1)
                 {
                     return new StrLiteralExpr(variable.DefaultStrValues[0], fullSpan)
@@ -1027,6 +1158,14 @@ public sealed class ExpressionParser
                 if (variable.ValueKind == VariableValueKind.Int && (ulong)constIdx.Value < (ulong)variable.DefaultIntValues.Length)
                 {
                     return new IntLiteralExpr(variable.DefaultIntValues[(int)constIdx.Value], fullSpan)
+                    {
+                        ConstArraySource = constSource,
+                    };
+                }
+
+                if (variable.ValueKind == VariableValueKind.Real && (ulong)constIdx.Value < (ulong)variable.DefaultIntValues.Length)
+                {
+                    return new RealLiteralExpr(BitConverter.Int64BitsToDouble(variable.DefaultIntValues[(int)constIdx.Value]), fullSpan)
                     {
                         ConstArraySource = constSource,
                     };
@@ -1051,6 +1190,11 @@ public sealed class ExpressionParser
         if (sub.ValueKind == VariableValueKind.Int)
         {
             return sub;
+        }
+
+        if (sub.ValueKind == VariableValueKind.Real && _symbols.Options.SkiaRealNumericProfile)
+        {
+            return TruncateToInt(sub);
         }
 
         // String / bare-identifier subscript: resolve at compile time via KeywordResolver using the final dimIndex,
@@ -1103,7 +1247,7 @@ public sealed class ExpressionParser
         bool ignoreFuncCase = _symbols.Options.IgnoreCase && !_symbols.Options.CompatiFunctionNoIgnoreCase;
 
         UserFunctionSymbol? userFn = _symbols.TryResolveCallableFunction(name, allowEventIfCompati: false);
-        BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, out BuiltinMethodSpec? builtinSpec);
+        BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, _symbols.Options.SkiaRealNumericProfile, out BuiltinMethodSpec? builtinSpec);
 
         // Priority: when AllowFunctionOverloading is true, user #FUNCTION/#FUNCTIONS overrides built-in method!
         if (_symbols.Options.AllowFunctionOverloading && userFn is { IsMethod: true })
@@ -1269,9 +1413,12 @@ public sealed class ExpressionParser
                 }
 
                 converted[i] = param.HasExplicitDefault
-                    ? (destVar.ValueKind == VariableValueKind.Str
-                        ? new StrLiteralExpr(param.DefaultStrValue, callSpan)
-                        : new IntLiteralExpr(param.DefaultIntValue, callSpan))
+                    ? destVar.ValueKind switch
+                    {
+                        VariableValueKind.Str => new StrLiteralExpr(param.DefaultStrValue, callSpan),
+                        VariableValueKind.Real => new RealLiteralExpr(BitConverter.Int64BitsToDouble(param.DefaultIntValue), callSpan),
+                        _ => new IntLiteralExpr(param.DefaultIntValue, callSpan),
+                    }
                     : null;
                 continue;
             }
@@ -1292,12 +1439,30 @@ public sealed class ExpressionParser
 
             if (arg.ValueKind != destVar.ValueKind)
             {
-                if (arg.ValueKind == VariableValueKind.Int && destVar.ValueKind == VariableValueKind.Str && _symbols.Options.CompatiFuncArgAutoConvert)
+                if (_symbols.Options.SkiaRealNumericProfile)
+                {
+                    if (arg.ValueKind == VariableValueKind.Int && destVar.ValueKind == VariableValueKind.Real)
+                    {
+                        converted[i] = PromoteToReal(arg);
+                        continue;
+                    }
+
+                    if (arg.ValueKind == VariableValueKind.Real && destVar.ValueKind == VariableValueKind.Int)
+                    {
+                        converted[i] = TruncateToInt(arg);
+                        continue;
+                    }
+                }
+
+                if (arg.ValueKind is VariableValueKind.Int or VariableValueKind.Real && destVar.ValueKind == VariableValueKind.Str && _symbols.Options.CompatiFuncArgAutoConvert)
                 {
                     BuiltinMethodCatalog.TryGet("TOSTR", ignoreCase: true, out BuiltinMethodSpec? toStrSpec);
-                    converted[i] = arg is IntLiteralExpr constI
-                        ? new StrLiteralExpr(constI.Value.ToString(CultureInfo.InvariantCulture), arg.Span)
-                        : new BuiltinMethodCallExpr(toStrSpec!, [arg], arg.Span);
+                    converted[i] = arg switch
+                    {
+                        IntLiteralExpr constI => new StrLiteralExpr(constI.Value.ToString(CultureInfo.InvariantCulture), arg.Span),
+                        RealLiteralExpr constR => new StrLiteralExpr(constR.Value.ToString(CultureInfo.InvariantCulture), arg.Span),
+                        _ => new BuiltinMethodCallExpr(toStrSpec!, [arg], arg.Span),
+                    };
                     continue;
                 }
 
@@ -1335,10 +1500,16 @@ public sealed class ExpressionParser
         SourceSpan callSpan,
         ref ParseContext ctx)
     {
+        if (_symbols.Options.SkiaRealNumericProfile
+            && TryBindSkiaRealBuiltinOverload(spec, rawArgs, callSpan, out ExprNode? skiaBound))
+        {
+            return skiaBound!;
+        }
+
         string? lastMismatchReason = null;
         foreach (MethodOverloadSpec ov in spec.Overloads)
         {
-            if (TryMatchOverload(spec, ov, rawArgs, out ImmutableArray<ExprNode?> resolvedArgs, out string? mismatch))
+            if (TryMatchOverload(spec, ov, rawArgs, _symbols.Options.SkiaRealNumericProfile, out ImmutableArray<ExprNode?> resolvedArgs, out string? mismatch))
             {
                 // Mark any local dynamic array passed by ref so it is not scalar-register-promoted!
                 for (int i = 0; i < resolvedArgs.Length; i++)
@@ -1369,9 +1540,201 @@ public sealed class ExpressionParser
             ctx.FilePath,
             null,
             [spec.Name, reason]);
-        return spec.ReturnKind == VariableValueKind.Str
-            ? new StrLiteralExpr(string.Empty, callSpan)
-            : new IntLiteralExpr(0, callSpan);
+        return spec.ReturnKind switch
+        {
+            VariableValueKind.Str => new StrLiteralExpr(string.Empty, callSpan),
+            VariableValueKind.Real => new RealLiteralExpr(0.0, callSpan),
+            _ => new IntLiteralExpr(0, callSpan),
+        };
+    }
+
+    private bool TryBindSkiaRealBuiltinOverload(
+        BuiltinMethodSpec spec,
+        ImmutableArray<ExprNode?> rawArgs,
+        SourceSpan callSpan,
+        out ExprNode? result)
+    {
+        result = null;
+
+        switch (spec.Kind)
+        {
+            case BuiltinMethodKind.TOINT when rawArgs is [ExprNode a0] && !IsDisallowedBareMultiDim(a0):
+                if (a0.ValueKind == VariableValueKind.Real)
+                {
+                    result = TruncateToInt(a0, callSpan);
+                    return true;
+                }
+
+                if (a0.ValueKind == VariableValueKind.Int)
+                {
+                    result = a0;
+                    return true;
+                }
+
+                return false;
+
+            case BuiltinMethodKind.TOSTR when rawArgs.Length is 1 or 2
+                && rawArgs[0] is { ValueKind: VariableValueKind.Real } rArg
+                && !IsDisallowedBareMultiDim(rArg)
+                && (rawArgs.Length == 1 || rawArgs[1] is null || (rawArgs[1]!.ValueKind == VariableValueKind.Str && !IsDisallowedBareMultiDim(rawArgs[1]!))):
+                if (rArg is RealLiteralExpr rLit
+                    && (rawArgs.Length == 1 || rawArgs[1] is null or StrLiteralExpr))
+                {
+                    string fmt = rawArgs.Length == 2 && rawArgs[1] is StrLiteralExpr fs ? fs.Value : string.Empty;
+                    string formatted = string.IsNullOrEmpty(fmt)
+                        ? rLit.Value.ToString(CultureInfo.InvariantCulture)
+                        : rLit.Value.ToString(fmt, CultureInfo.InvariantCulture);
+                    result = new StrLiteralExpr(formatted, callSpan);
+                    return true;
+                }
+
+                ImmutableArray<ExprNode?> normalizedArgs = rawArgs.Length == 2 && rawArgs[1] is null
+                    ? [rArg]
+                    : rawArgs;
+                result = new BuiltinMethodCallExpr(spec, normalizedArgs, callSpan);
+                return true;
+
+            case BuiltinMethodKind.POWER when rawArgs is [ExprNode bArg, ExprNode eArg]
+                && !IsDisallowedBareMultiDim(bArg)
+                && !IsDisallowedBareMultiDim(eArg)
+                && bArg.ValueKind != VariableValueKind.Str
+                && eArg.ValueKind != VariableValueKind.Str
+                && (bArg.ValueKind == VariableValueKind.Real || eArg.ValueKind == VariableValueKind.Real):
+            {
+                ExprNode pb = PromoteToReal(bArg);
+                ExprNode pe = PromoteToReal(eArg);
+                if (pb is RealLiteralExpr lb && pe is RealLiteralExpr le)
+                {
+                    result = new RealLiteralExpr(Math.Pow(lb.Value, le.Value), callSpan);
+                    return true;
+                }
+
+                result = new BuiltinMethodCallExpr(spec, [pb, pe], callSpan, ReturnKindOverride: VariableValueKind.Real);
+                return true;
+            }
+
+            case BuiltinMethodKind.EXISTVAR when rawArgs is [ExprNode sArg, ExprNode flagArg]
+                && !IsDisallowedBareMultiDim(sArg)
+                && !IsDisallowedBareMultiDim(flagArg)
+                && sArg.ValueKind == VariableValueKind.Str
+                && flagArg.ValueKind is VariableValueKind.Int or VariableValueKind.Real:
+            {
+                ExprNode flagInt = flagArg.ValueKind == VariableValueKind.Real ? TruncateToInt(flagArg) : flagArg;
+                result = new BuiltinMethodCallExpr(spec, [sArg, flagInt], callSpan);
+                return true;
+            }
+
+            case BuiltinMethodKind.ABS when rawArgs is [ExprNode a0] && a0.ValueKind == VariableValueKind.Real && !IsDisallowedBareMultiDim(a0):
+                result = a0 is RealLiteralExpr absLit
+                    ? new RealLiteralExpr(Math.Abs(absLit.Value), callSpan)
+                    : new BuiltinMethodCallExpr(BuiltinMethodCatalog.GetSkiaInternalRealSpec(BuiltinMethodKind.AbsReal), [a0], callSpan);
+                return true;
+
+            case BuiltinMethodKind.SQRT when rawArgs is [ExprNode a0] && a0.ValueKind == VariableValueKind.Real && !IsDisallowedBareMultiDim(a0):
+                result = a0 is RealLiteralExpr sqrtLit && sqrtLit.Value >= 0.0
+                    ? new RealLiteralExpr(Math.Sqrt(sqrtLit.Value), callSpan)
+                    : new BuiltinMethodCallExpr(BuiltinMethodCatalog.GetSkiaInternalRealSpec(BuiltinMethodKind.SqrtReal), [a0], callSpan);
+                return true;
+
+            case BuiltinMethodKind.CBRT when rawArgs is [ExprNode a0] && a0.ValueKind == VariableValueKind.Real && !IsDisallowedBareMultiDim(a0):
+                result = a0 is RealLiteralExpr cbrtLit
+                    ? new RealLiteralExpr(Math.Cbrt(cbrtLit.Value), callSpan)
+                    : new BuiltinMethodCallExpr(BuiltinMethodCatalog.GetSkiaInternalRealSpec(BuiltinMethodKind.CbrtReal), [a0], callSpan);
+                return true;
+
+            case BuiltinMethodKind.LOG when rawArgs is [ExprNode a0] && a0.ValueKind == VariableValueKind.Real && !IsDisallowedBareMultiDim(a0):
+                result = a0 is RealLiteralExpr logLit && logLit.Value > 0.0
+                    ? new RealLiteralExpr(Math.Log(logLit.Value), callSpan)
+                    : new BuiltinMethodCallExpr(BuiltinMethodCatalog.GetSkiaInternalRealSpec(BuiltinMethodKind.LogReal), [a0], callSpan);
+                return true;
+
+            case BuiltinMethodKind.LOG10 when rawArgs is [ExprNode a0] && a0.ValueKind == VariableValueKind.Real && !IsDisallowedBareMultiDim(a0):
+                result = a0 is RealLiteralExpr log10Lit && log10Lit.Value > 0.0
+                    ? new RealLiteralExpr(Math.Log10(log10Lit.Value), callSpan)
+                    : new BuiltinMethodCallExpr(BuiltinMethodCatalog.GetSkiaInternalRealSpec(BuiltinMethodKind.Log10Real), [a0], callSpan);
+                return true;
+
+            case BuiltinMethodKind.EXPONENT when rawArgs is [ExprNode a0] && a0.ValueKind == VariableValueKind.Real && !IsDisallowedBareMultiDim(a0):
+                result = a0 is RealLiteralExpr expLit
+                    ? new RealLiteralExpr(Math.Exp(expLit.Value), callSpan)
+                    : new BuiltinMethodCallExpr(BuiltinMethodCatalog.GetSkiaInternalRealSpec(BuiltinMethodKind.ExponentReal), [a0], callSpan);
+                return true;
+
+            case BuiltinMethodKind.MIN or BuiltinMethodKind.MAX when rawArgs.Length >= 1:
+            {
+                bool hasReal = false;
+                for (int i = 0; i < rawArgs.Length; i++)
+                {
+                    if (rawArgs[i] is not { } a || a.ValueKind == VariableValueKind.Str || IsDisallowedBareMultiDim(a))
+                    {
+                        return false;
+                    }
+
+                    if (a.ValueKind == VariableValueKind.Real)
+                    {
+                        hasReal = true;
+                    }
+                }
+
+                if (!hasReal)
+                {
+                    return false;
+                }
+
+                var promoted = ImmutableArray.CreateBuilder<ExprNode?>(rawArgs.Length);
+                bool allConst = true;
+                for (int i = 0; i < rawArgs.Length; i++)
+                {
+                    ExprNode p = PromoteToReal(rawArgs[i]!);
+                    promoted.Add(p);
+                    if (p is not RealLiteralExpr)
+                    {
+                        allConst = false;
+                    }
+                }
+
+                if (allConst)
+                {
+                    double best = ((RealLiteralExpr)promoted[0]!).Value;
+                    for (int i = 1; i < promoted.Count; i++)
+                    {
+                        double v = ((RealLiteralExpr)promoted[i]!).Value;
+                        best = spec.Kind == BuiltinMethodKind.MIN ? Math.Min(best, v) : Math.Max(best, v);
+                    }
+
+                    result = new RealLiteralExpr(best, callSpan);
+                    return true;
+                }
+
+                BuiltinMethodKind targetKind = spec.Kind == BuiltinMethodKind.MIN ? BuiltinMethodKind.MinReal : BuiltinMethodKind.MaxReal;
+                result = new BuiltinMethodCallExpr(BuiltinMethodCatalog.GetSkiaInternalRealSpec(targetKind), promoted.MoveToImmutable(), callSpan);
+                return true;
+            }
+
+            case BuiltinMethodKind.LIMIT when rawArgs is [ExprNode vArg, ExprNode loArg, ExprNode hiArg]
+                && !IsDisallowedBareMultiDim(vArg)
+                && !IsDisallowedBareMultiDim(loArg)
+                && !IsDisallowedBareMultiDim(hiArg)
+                && vArg.ValueKind != VariableValueKind.Str
+                && loArg.ValueKind != VariableValueKind.Str
+                && hiArg.ValueKind != VariableValueKind.Str
+                && (vArg.ValueKind == VariableValueKind.Real || loArg.ValueKind == VariableValueKind.Real || hiArg.ValueKind == VariableValueKind.Real):
+            {
+                ExprNode pv = PromoteToReal(vArg);
+                ExprNode plo = PromoteToReal(loArg);
+                ExprNode phi = PromoteToReal(hiArg);
+                if (pv is RealLiteralExpr lv && plo is RealLiteralExpr llo && phi is RealLiteralExpr lhi && llo.Value <= lhi.Value)
+                {
+                    result = new RealLiteralExpr(Math.Clamp(lv.Value, llo.Value, lhi.Value), callSpan);
+                    return true;
+                }
+
+                result = new BuiltinMethodCallExpr(BuiltinMethodCatalog.GetSkiaInternalRealSpec(BuiltinMethodKind.LimitReal), [pv, plo, phi], callSpan);
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static MethodParamKind GetParamKindAt(MethodOverloadSpec ov, int index)
@@ -1401,6 +1764,7 @@ public sealed class ExpressionParser
         BuiltinMethodSpec spec,
         MethodOverloadSpec ov,
         ImmutableArray<ExprNode?> args,
+        bool skiaRealProfile,
         out ImmutableArray<ExprNode?> resolvedArgs,
         out string? error)
     {
@@ -1454,10 +1818,43 @@ public sealed class ExpressionParser
             switch (pk)
             {
                 case MethodParamKind.Int:
-                    if (arg.ValueKind != VariableValueKind.Int || IsDisallowedBareMultiDim(arg))
+                    if (IsDisallowedBareMultiDim(arg))
                     {
                         error = $"argument {i + 1} must be Int";
                         return false;
+                    }
+
+                    if (arg.ValueKind == VariableValueKind.Real && skiaRealProfile)
+                    {
+                        rewritten ??= [.. args];
+                        rewritten[i] = TruncateToInt(arg);
+                    }
+                    else if (arg.ValueKind != VariableValueKind.Int)
+                    {
+                        error = $"argument {i + 1} must be Int";
+                        return false;
+                    }
+                    break;
+
+                case MethodParamKind.Real:
+                    if (arg.ValueKind != VariableValueKind.Real || IsDisallowedBareMultiDim(arg))
+                    {
+                        error = $"argument {i + 1} must be Real";
+                        return false;
+                    }
+                    break;
+
+                case MethodParamKind.Numeric:
+                    if (IsDisallowedBareMultiDim(arg) || arg.ValueKind == VariableValueKind.Str)
+                    {
+                        error = $"argument {i + 1} must be numeric";
+                        return false;
+                    }
+
+                    if (arg.ValueKind == VariableValueKind.Int)
+                    {
+                        rewritten ??= [.. args];
+                        rewritten[i] = PromoteToReal(arg);
                     }
                     break;
 
@@ -1525,6 +1922,10 @@ public sealed class ExpressionParser
                         if (arg is IntLiteralExpr { ConstArraySource: { } constIntVa })
                         {
                             candidate = constIntVa;
+                        }
+                        else if (arg is RealLiteralExpr { ConstArraySource: { } constRealVa })
+                        {
+                            candidate = constRealVa;
                         }
                         else if (arg is StrLiteralExpr { ConstArraySource: { } constStrVa })
                         {
@@ -1619,7 +2020,8 @@ public sealed class ExpressionParser
             return new IntLiteralExpr(0, span);
         }
 
-        if (varExpr.ValueKind != VariableValueKind.Int)
+        if (varExpr.ValueKind == VariableValueKind.Str
+            || (varExpr.ValueKind == VariableValueKind.Real && !_symbols.Options.SkiaRealNumericProfile))
         {
             ctx.Diagnostics.ReportError("ERA1446", $"Operator '{op}' cannot be applied to string variable '{varExpr.Variable.Name}'.", span, ctx.FilePath, null, [op.ToString(), varExpr.Variable.Name]);
             return new IntLiteralExpr(0, span);
@@ -1721,6 +2123,86 @@ public sealed class ExpressionParser
             return new BinaryExpr(op, left, right, VariableValueKind.Int, span);
         }
 
+        // Skia Real Numeric Profile: Int op Real / Real op Int / Real op Real
+        if (_symbols.Options.SkiaRealNumericProfile
+            && left.ValueKind != VariableValueKind.Str
+            && right.ValueKind != VariableValueKind.Str
+            && (left.ValueKind == VariableValueKind.Real || right.ValueKind == VariableValueKind.Real))
+        {
+            if (op is OperatorKind.LogicalAnd or OperatorKind.LogicalNand
+                or OperatorKind.LogicalOr or OperatorKind.LogicalNor or OperatorKind.LogicalXor)
+            {
+                ExprNode lBool = left.ValueKind == VariableValueKind.Real ? BuildRealTruthy(left) : left;
+                ExprNode rBool = right.ValueKind == VariableValueKind.Real ? BuildRealTruthy(right) : right;
+                if (lBool is IntLiteralExpr lbi && rBool is IntLiteralExpr rbi)
+                {
+                    return new IntLiteralExpr(FoldIntBinary(op, lbi.Value, rbi.Value), span);
+                }
+
+                return new BinaryExpr(op, lBool, rBool, VariableValueKind.Int, span);
+            }
+
+            if (op is OperatorKind.Plus or OperatorKind.Minus or OperatorKind.Multiply or OperatorKind.Divide or OperatorKind.Modulo)
+            {
+                ExprNode rl = PromoteToReal(left);
+                ExprNode rr = PromoteToReal(right);
+                if (rl is RealLiteralExpr lr && rr is RealLiteralExpr rrv)
+                {
+                    if (op is OperatorKind.Divide or OperatorKind.Modulo && rrv.Value == 0.0)
+                    {
+                        ctx.Diagnostics.ReportError("ERA1449", "Division or modulo by constant zero.", right.Span, ctx.FilePath);
+                        return new RealLiteralExpr(0.0, span);
+                    }
+
+                    double folded = op switch
+                    {
+                        OperatorKind.Plus => lr.Value + rrv.Value,
+                        OperatorKind.Minus => lr.Value - rrv.Value,
+                        OperatorKind.Multiply => lr.Value * rrv.Value,
+                        OperatorKind.Divide => lr.Value / rrv.Value,
+                        OperatorKind.Modulo => lr.Value % rrv.Value,
+                        _ => 0.0,
+                    };
+                    return new RealLiteralExpr(folded, span);
+                }
+
+                return new BinaryExpr(op, rl, rr, VariableValueKind.Real, span);
+            }
+
+            if (op is OperatorKind.Equal or OperatorKind.NotEqual
+                or OperatorKind.Less or OperatorKind.LessEqual
+                or OperatorKind.Greater or OperatorKind.GreaterEqual)
+            {
+                ExprNode rl = PromoteToReal(left);
+                ExprNode rr = PromoteToReal(right);
+                if (rl is RealLiteralExpr lr && rr is RealLiteralExpr rrv)
+                {
+                    bool res = op switch
+                    {
+                        OperatorKind.Equal => lr.Value == rrv.Value,
+                        OperatorKind.NotEqual => lr.Value != rrv.Value,
+                        OperatorKind.Less => lr.Value < rrv.Value,
+                        OperatorKind.LessEqual => lr.Value <= rrv.Value,
+                        OperatorKind.Greater => lr.Value > rrv.Value,
+                        OperatorKind.GreaterEqual => lr.Value >= rrv.Value,
+                        _ => false,
+                    };
+                    return new IntLiteralExpr(res ? 1L : 0L, span);
+                }
+
+                return new BinaryExpr(op, rl, rr, VariableValueKind.Int, span);
+            }
+
+            ctx.Diagnostics.ReportError(
+                "ERA1448",
+                $"Operator '{op}' cannot be applied to operands of type '{left.ValueKind}' and '{right.ValueKind}'.",
+                span,
+                ctx.FilePath,
+                null,
+                [op.ToString(), left.ValueKind.ToString(), right.ValueKind.ToString()]);
+            return new IntLiteralExpr(0, span);
+        }
+
         // All remaining binary operators require Int operands -> Int
         if (left.ValueKind != VariableValueKind.Int || right.ValueKind != VariableValueKind.Int)
         {
@@ -1789,13 +2271,49 @@ public sealed class ExpressionParser
         out ExprNode? folded)
     {
         folded = null;
-        if (args.Any(static a => a is not (null or IntLiteralExpr or StrLiteralExpr)))
+        if (args.Any(static a => a is not (null or IntLiteralExpr or RealLiteralExpr or StrLiteralExpr)))
         {
             return false;
         }
 
         switch (kind)
         {
+            case BuiltinMethodKind.ROUND when args is [RealLiteralExpr r]:
+                folded = new RealLiteralExpr(Math.Round(r.Value), span);
+                return true;
+
+            case BuiltinMethodKind.FLOOR when args is [RealLiteralExpr r]:
+                folded = new RealLiteralExpr(Math.Floor(r.Value), span);
+                return true;
+
+            case BuiltinMethodKind.CEIL when args is [RealLiteralExpr r]:
+                folded = new RealLiteralExpr(Math.Ceiling(r.Value), span);
+                return true;
+
+            case BuiltinMethodKind.SIN when args is [RealLiteralExpr r]:
+                folded = new RealLiteralExpr(Math.Sin(r.Value), span);
+                return true;
+
+            case BuiltinMethodKind.COS when args is [RealLiteralExpr r]:
+                folded = new RealLiteralExpr(Math.Cos(r.Value), span);
+                return true;
+
+            case BuiltinMethodKind.TAN when args is [RealLiteralExpr r]:
+                folded = new RealLiteralExpr(Math.Tan(r.Value), span);
+                return true;
+
+            case BuiltinMethodKind.ASIN when args is [RealLiteralExpr r]:
+                folded = new RealLiteralExpr(Math.Asin(r.Value), span);
+                return true;
+
+            case BuiltinMethodKind.ACOS when args is [RealLiteralExpr r]:
+                folded = new RealLiteralExpr(Math.Acos(r.Value), span);
+                return true;
+
+            case BuiltinMethodKind.ATAN when args is [RealLiteralExpr r]:
+                folded = new RealLiteralExpr(Math.Atan(r.Value), span);
+                return true;
+
             case BuiltinMethodKind.ABS when args is [IntLiteralExpr x]:
                 folded = new IntLiteralExpr(x.Value == long.MinValue ? long.MinValue : Math.Abs(x.Value), span);
                 return true;
@@ -1955,19 +2473,35 @@ public sealed class ExpressionParser
     private static void EnsureValueExpression(ExprNode expr, ref ParseContext ctx) =>
         EnsureValueExpression(expr, ctx.FilePath, ctx.Diagnostics);
 
-    private static void ValidateCaseOperandType(ExprNode expr, VariableValueKind expected, string? filePath, DiagnosticBag diagnostics)
+    private ExprNode ValidateAndCoerceCaseOperandType(ExprNode expr, VariableValueKind expected, string? filePath, DiagnosticBag diagnostics)
     {
         EnsureValueExpression(expr, filePath, diagnostics);
-        if (expr.ValueKind != expected)
+        if (expr.ValueKind == expected)
         {
-            diagnostics.ReportError(
-                "ERA1451",
-                $"CASE condition expression type ({expr.ValueKind}) does not match SELECTCASE expression type ({expected}).",
-                expr.Span,
-                filePath,
-                null,
-                [expr.ValueKind.ToString(), expected.ToString()]);
+            return expr;
         }
+
+        if (_symbols.Options.SkiaRealNumericProfile)
+        {
+            if (expected == VariableValueKind.Real && expr.ValueKind == VariableValueKind.Int)
+            {
+                return PromoteToReal(expr);
+            }
+
+            if (expected == VariableValueKind.Int && expr.ValueKind == VariableValueKind.Real)
+            {
+                return TruncateToInt(expr);
+            }
+        }
+
+        diagnostics.ReportError(
+            "ERA1451",
+            $"CASE condition expression type ({expr.ValueKind}) does not match SELECTCASE expression type ({expected}).",
+            expr.Span,
+            filePath,
+            null,
+            [expr.ValueKind.ToString(), expected.ToString()]);
+        return expr;
     }
 
     private static bool IsBinaryCaseOperator(OperatorKind op) =>

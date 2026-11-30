@@ -31,7 +31,7 @@ public sealed record CompilationResult(
                 continue;
             }
 
-            if (rv.ValueKind == VariableValueKind.Int && !rv.DefaultIntValues.IsEmpty)
+            if (rv.ValueKind is VariableValueKind.Int or VariableValueKind.Real && !rv.DefaultIntValues.IsEmpty)
             {
                 VariableSlotStorage slot = store.GetSlotOrThrow(rv.SlotId);
                 slot.ApplyInitialIntValues([.. rv.DefaultIntValues]);
@@ -695,9 +695,15 @@ public sealed class ErbProjectCompiler
             return;
         }
 
-        if (directive.Equals("FUNCTION", cmp) || directive.Equals("FUNCTIONS", cmp))
+        if (directive.Equals("FUNCTION", cmp)
+            || directive.Equals("FUNCTIONS", cmp)
+            || (_options.SkiaRealNumericProfile && directive.Equals("FUNCTIONF", cmp)))
         {
-            bool isStrMethod = directive.Equals("FUNCTIONS", cmp);
+            VariableValueKind retKind = directive.Equals("FUNCTIONS", cmp)
+                ? VariableValueKind.Str
+                : directive.Equals("FUNCTIONF", cmp)
+                    ? VariableValueKind.Real
+                    : VariableValueKind.Int;
             if (fn.IsEvent || fn.IsSystem)
             {
                 diagnostics.ReportError(
@@ -735,14 +741,17 @@ public sealed class ErbProjectCompiler
             }
 
             fn.IsMethod = true;
-            fn.MethodReturnKind = isStrMethod ? VariableValueKind.Str : VariableValueKind.Int;
+            fn.MethodReturnKind = retKind;
             fn.EventFlags = EventDirectiveFlags.None;
             return;
         }
 
-        if (directive.Equals("LOCALSIZE", cmp) || directive.Equals("LOCALSSIZE", cmp))
+        if (directive.Equals("LOCALSIZE", cmp)
+            || directive.Equals("LOCALSSIZE", cmp)
+            || (_options.SkiaRealNumericProfile && directive.Equals("LOCALFSIZE", cmp)))
         {
             bool isStr = directive.Equals("LOCALSSIZE", cmp);
+            bool isReal = directive.Equals("LOCALFSIZE", cmp);
             ImmutableArray<ErbToken> sizeTokens = lexer.Tokenize(
                 restSpan.Trim().ToString(),
                 line.FileId,
@@ -771,6 +780,10 @@ public sealed class ErbProjectCompiler
             {
                 fn.ExplicitLocalsSize = (int)sizeVal;
             }
+            else if (isReal)
+            {
+                fn.ExplicitLocalfSize = (int)sizeVal;
+            }
             else
             {
                 fn.ExplicitLocalSize = (int)sizeVal;
@@ -779,11 +792,17 @@ public sealed class ErbProjectCompiler
             return;
         }
 
-        if (directive.Equals("DIM", cmp) || directive.Equals("DIMS", cmp))
+        if (directive.Equals("DIM", cmp)
+            || directive.Equals("DIMS", cmp)
+            || (_options.SkiaRealNumericProfile && directive.Equals("DIMF", cmp)))
         {
-            bool isStr = directive.Equals("DIMS", cmp);
+            VariableValueKind dimKind = directive.Equals("DIMS", cmp)
+                ? VariableValueKind.Str
+                : directive.Equals("DIMF", cmp)
+                    ? VariableValueKind.Real
+                    : VariableValueKind.Int;
             int afterDirPos = leadSkip + 1 + directive.Length;
-            erhCompiler.ParsePrivateDimDeclaration(line, afterDirPos, isStr, fn, diagnostics);
+            erhCompiler.ParsePrivateDimDeclaration(line, afterDirPos, dimKind, fn, diagnostics);
             return;
         }
 
@@ -832,7 +851,7 @@ public sealed class ErbProjectCompiler
         if (symbols.IsScopedVarForbiddenKeyword(varName)
             || symbols.IsMacroDefined(varName)
             || BuiltinInstructionCatalog.TryGet(varName, _options.IgnoreCase, _options.UseScopedVariableInstruction, out _)
-            || BuiltinMethodCatalog.TryGet(varName, _options.IgnoreCase, out _))
+            || BuiltinMethodCatalog.TryGet(varName, _options.IgnoreCase, _options.SkiaRealNumericProfile, out _))
         {
             diagnostics.ReportError("ERA1521", $"Scoped variable '{varName}' conflicts with a reserved keyword, instruction, or method.", span, fn.FilePath, null, [varName], "diag.ERA1521.conflict");
             return;
@@ -1084,6 +1103,7 @@ public sealed class ErbProjectCompiler
 
         int autoArgIdx = 0;
         int autoArgsIdx = 0;
+        int autoArgfIdx = 0;
         StringComparison cmp = _options.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
 
         while (!stream.IsAtEnd)
@@ -1093,34 +1113,73 @@ public sealed class ErbProjectCompiler
                 break;
             }
 
-            // Support inline REF keyword in parameter list (e.g. @FOO(REF ARR)) as well as pre-declared #DIM REF ARR!
-            if (stream.Current.Kind == ErbTokenKind.Identifier && stream.Current.Text is not null && stream.Current.Text.Equals("REF", cmp))
+            // Support inline REF and Skia-profile FLOAT/INT/STR parameter modifiers
+            // (e.g. @FOO(REF ARR), @FOO(FLOAT X = 1.5), @FOO(FLOAT REF ARR)).
+            bool inlineRef = false;
+            VariableValueKind? inlineTypeMod = null;
+            while (stream.Current.Kind == ErbTokenKind.Identifier && stream.Current.Text is { } modTok)
             {
-                stream.Advance();
-                if (stream.Current.Kind == ErbTokenKind.Identifier
-                    && stream.Current.Text is { } refName
-                    && !fn.PrivateVariables.ContainsKey(refName)
-                    && !symbols.IsReservedKeyword(refName)
-                    && !symbols.IsFunctionLocalBuiltinName(refName))
+                if (modTok.Equals("REF", cmp))
                 {
-                    fn.PrivateVariables[refName] = new ResolvedVariable
-                    {
-                        SlotId = -1,
-                        Name = refName,
-                        ValueKind = VariableValueKind.Int,
-                        Scope = VariableScopeKind.Reference,
-                        ArrayRank = 1,
-                        Dimensions = [0],
-                        IsByRef = true,
-                        OwnerFunctionName = fn.Name,
-                    };
+                    inlineRef = true;
+                    stream.Advance();
+                    continue;
                 }
+
+                if (_options.SkiaRealNumericProfile && stream.Peek(1).Kind == ErbTokenKind.Identifier)
+                {
+                    if (modTok.Equals("FLOAT", cmp))
+                    {
+                        inlineTypeMod = VariableValueKind.Real;
+                        stream.Advance();
+                        continue;
+                    }
+
+                    if (modTok.Equals("INT", cmp))
+                    {
+                        inlineTypeMod = VariableValueKind.Int;
+                        stream.Advance();
+                        continue;
+                    }
+
+                    if (modTok.Equals("STR", cmp))
+                    {
+                        inlineTypeMod = VariableValueKind.Str;
+                        stream.Advance();
+                        continue;
+                    }
+                }
+
+                break;
+            }
+
+            if ((inlineRef || inlineTypeMod.HasValue)
+                && stream.Current.Kind == ErbTokenKind.Identifier
+                && stream.Current.Text is { } modVarName
+                && !fn.PrivateVariables.ContainsKey(modVarName)
+                && !symbols.IsReservedKeyword(modVarName)
+                && !symbols.IsFunctionLocalBuiltinName(modVarName))
+            {
+                VariableValueKind modKind = inlineTypeMod ?? VariableValueKind.Int;
+                fn.PrivateVariables[modVarName] = new ResolvedVariable
+                {
+                    SlotId = -1,
+                    Name = modVarName,
+                    ValueKind = modKind,
+                    Scope = inlineRef ? VariableScopeKind.Reference : VariableScopeKind.FunctionDynamic,
+                    ArrayRank = 1,
+                    Dimensions = inlineRef ? [0] : [1],
+                    IsByRef = inlineRef,
+                    OwnerFunctionName = fn.Name,
+                };
             }
 
             bool wasBareArg = false;
             if (stream.Current.Kind == ErbTokenKind.Identifier
                 && stream.Current.Text is { } pTokName
-                && (pTokName.Equals("ARG", cmp) || pTokName.Equals("ARGS", cmp))
+                && (pTokName.Equals("ARG", cmp)
+                    || pTokName.Equals("ARGS", cmp)
+                    || (_options.SkiaRealNumericProfile && pTokName.Equals("ARGF", cmp)))
                 && stream.Peek(1).Kind != ErbTokenKind.Colon)
             {
                 wasBareArg = true;
@@ -1205,15 +1264,20 @@ public sealed class ErbProjectCompiler
 
             bool isArg = ReferenceEquals(v, fn.ArgArray);
             bool isArgs = ReferenceEquals(v, fn.ArgsArray);
+            bool isArgf = fn.ArgfArray is not null && ReferenceEquals(v, fn.ArgfArray);
 
-            if (!v.IsByRef && (isArg || isArgs))
+            if (!v.IsByRef && (isArg || isArgs || isArgf))
             {
                 if (wasBareArg)
                 {
-                    int subIdx = isArgs ? autoArgsIdx++ : autoArgIdx++;
+                    int subIdx = isArgs ? autoArgsIdx++ : isArgf ? autoArgfIdx++ : autoArgIdx++;
                     if (isArgs)
                     {
                         fn.MaxArgsIndexPlusOne = Math.Max(fn.MaxArgsIndexPlusOne, subIdx + 1);
+                    }
+                    else if (isArgf)
+                    {
+                        fn.MaxArgfIndexPlusOne = Math.Max(fn.MaxArgfIndexPlusOne, subIdx + 1);
                     }
                     else
                     {
@@ -1230,6 +1294,11 @@ public sealed class ErbProjectCompiler
                     {
                         fn.MaxArgsIndexPlusOne = Math.Max(fn.MaxArgsIndexPlusOne, needed);
                         autoArgsIdx = Math.Max(autoArgsIdx, needed);
+                    }
+                    else if (isArgf)
+                    {
+                        fn.MaxArgfIndexPlusOne = Math.Max(fn.MaxArgfIndexPlusOne, needed);
+                        autoArgfIdx = Math.Max(autoArgfIdx, needed);
                     }
                     else
                     {
@@ -1299,6 +1368,26 @@ public sealed class ErbProjectCompiler
                             null,
                             [v.Name, fn.Name],
                             "diag.ERA1536.str");
+                    }
+                }
+                else if (v.ValueKind == VariableValueKind.Real)
+                {
+                    ExprNode defExpr = exprParser.ParseExpression(stream, fn, fn.FilePath, diagnostics, stopAtComma: true, expectedValueKind: VariableValueKind.Real);
+                    if (constantFolder.TryFoldReal(defExpr, out double foldedReal, out SourceSpan failSpan, out string? failReason, fn, fn.FilePath, unit.HeaderLine.LineNo))
+                    {
+                        defInt = BitConverter.DoubleToInt64Bits(foldedReal);
+                    }
+                    else
+                    {
+                        string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
+                        diagnostics.ReportError(
+                            "ERA1536",
+                            $"Default value for real parameter '{v.Name}' in '@{fn.Name}' must be a compile-time numeric constant{detail}.",
+                            failSpan == default ? defExpr.Span : failSpan,
+                            fn.FilePath,
+                            null,
+                            [v.Name, fn.Name],
+                            "diag.ERA1536.int");
                     }
                 }
                 else
@@ -2206,7 +2295,7 @@ public sealed class ErbProjectCompiler
                 return true;
             }
 
-            if (BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, out _))
+            if (BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, _options.SkiaRealNumericProfile, out _))
             {
                 return true;
             }
@@ -2230,7 +2319,8 @@ public sealed class ErbProjectCompiler
                 return;
             }
 
-            if (target.ValueKind != VariableValueKind.Int)
+            if (target.ValueKind == VariableValueKind.Str
+                || (target.ValueKind == VariableValueKind.Real && !_options.SkiaRealNumericProfile))
             {
                 string opStr = op == OperatorKind.Increment ? "++" : "--";
                 _diagnostics.ReportError("ERA1551", $"Cannot apply '{opStr}' to string variable '{target.Variable.Name}'.", target.Span, _fn.FilePath, null, [opStr, target.Variable.Name]);
@@ -2409,7 +2499,9 @@ public sealed class ErbProjectCompiler
 
         private void CompileIntAssignmentRhs(VariableAccessExpr lhs, SourceSpan opSpan, OperatorKind assignOp, TokenStream rhsStream)
         {
-            ExprNode firstRhs = ParseCommaItemInt(rhsStream);
+            ExprNode firstRhs = assignOp == OperatorKind.Assign
+                ? ParseCommaItemNumeric(rhsStream, lhs.ValueKind)
+                : ParseCommaItemRawNumeric(rhsStream, lhs.ValueKind);
 
             // Comma-list bulk array assignment: `A:10 = 1, 2, 3`!
             if (rhsStream.Match(ErbTokenKind.Comma))
@@ -2429,7 +2521,7 @@ public sealed class ErbProjectCompiler
                 var items = new List<ExprNode> { firstRhs };
                 while (!rhsStream.IsAtEnd)
                 {
-                    items.Add(ParseCommaItemInt(rhsStream));
+                    items.Add(ParseCommaItemNumeric(rhsStream, lhs.ValueKind));
                     if (!rhsStream.Match(ErbTokenKind.Comma))
                     {
                         break;
@@ -2463,7 +2555,7 @@ public sealed class ErbProjectCompiler
                 return;
             }
 
-            EmitCompoundIntAssignment(lhs, assignOp, firstRhs);
+            EmitCompoundIntAssignment(lhs, opSpan, assignOp, firstRhs);
         }
 
         private void EmitRawFormStringAssignment(
@@ -2608,6 +2700,11 @@ public sealed class ErbProjectCompiler
         private ExprNode ParseCommaItemInt(TokenStream stream)
         {
             ExprNode expr = _exprParser.ParseExpression(stream, _fn, _fn.FilePath, _diagnostics, stopAtComma: true, expectedValueKind: VariableValueKind.Int);
+            if (expr.ValueKind == VariableValueKind.Real && _options.SkiaRealNumericProfile)
+            {
+                return ExpressionParser.TruncateToInt(expr);
+            }
+
             if (expr.ValueKind != VariableValueKind.Int)
             {
                 _diagnostics.ReportError("ERA1401", "Expected an integer expression.", expr.Span, _fn.FilePath);
@@ -2615,6 +2712,47 @@ public sealed class ErbProjectCompiler
             }
 
             return expr;
+        }
+
+        private ExprNode ParseCommaItemNumeric(TokenStream stream, VariableValueKind targetKind)
+        {
+            if (targetKind != VariableValueKind.Real)
+            {
+                return ParseCommaItemInt(stream);
+            }
+
+            ExprNode expr = _exprParser.ParseExpression(stream, _fn, _fn.FilePath, _diagnostics, stopAtComma: true, expectedValueKind: VariableValueKind.Real);
+            if (expr.ValueKind == VariableValueKind.Real)
+            {
+                return expr;
+            }
+
+            if (expr.ValueKind == VariableValueKind.Int)
+            {
+                return ExpressionParser.PromoteToReal(expr);
+            }
+
+            _diagnostics.ReportError("ERA1401", "Expected a numeric expression.", expr.Span, _fn.FilePath);
+            return new RealLiteralExpr(0.0, expr.Span);
+        }
+
+        private ExprNode ParseCommaItemRawNumeric(TokenStream stream, VariableValueKind expectedKind)
+        {
+            ExprNode expr = _exprParser.ParseExpression(stream, _fn, _fn.FilePath, _diagnostics, stopAtComma: true, expectedValueKind: expectedKind);
+            if (expr.ValueKind == VariableValueKind.Int)
+            {
+                return expr;
+            }
+
+            if (expr.ValueKind == VariableValueKind.Real && _options.SkiaRealNumericProfile)
+            {
+                return expr;
+            }
+
+            _diagnostics.ReportError("ERA1401", "Expected an integer expression.", expr.Span, _fn.FilePath);
+            return expectedKind == VariableValueKind.Real
+                ? new RealLiteralExpr(0.0, expr.Span)
+                : new IntLiteralExpr(0, expr.Span);
         }
 
         private ExprNode ParseCommaItemStr(TokenStream stream)
@@ -2719,8 +2857,66 @@ public sealed class ErbProjectCompiler
             _emitter.ReleaseTempRegs(mark);
         }
 
-        private void EmitCompoundIntAssignment(VariableAccessExpr lhs, OperatorKind assignOp, ExprNode rhs)
+        private void EmitCompoundIntAssignment(VariableAccessExpr lhs, SourceSpan opSpan, OperatorKind assignOp, ExprNode rhs)
         {
+            if (lhs.ValueKind == VariableValueKind.Real)
+            {
+                OpCode realOp = assignOp switch
+                {
+                    OperatorKind.AddAssign => OpCode.AddReal,
+                    OperatorKind.SubAssign => OpCode.SubReal,
+                    OperatorKind.MulAssign => OpCode.MulReal,
+                    OperatorKind.DivAssign => OpCode.DivReal,
+                    OperatorKind.ModAssign => OpCode.ModReal,
+                    _ => OpCode.Nop,
+                };
+                if (realOp == OpCode.Nop)
+                {
+                    string opText = assignOp.ToString();
+                    _diagnostics.ReportError("ERA1557", $"Invalid real compound assignment operator '{opText}'.", opSpan, _fn.FilePath, null, [opText]);
+                    return;
+                }
+
+                var realMark = _emitter.MarkTempRegs();
+                _emitter.EmitSubscriptRegs(lhs.Subscripts, out ushort rs0, out ushort rs1, out ushort rs2);
+                ushort curRealReg = _emitter.AllocateIntReg();
+                _emitter.EmitResolvedLoadInt(lhs.Variable, curRealReg, lhs.Subscripts.Length, rs0, rs1, rs2);
+                ushort rhsRealReg = _emitter.EmitExprToIntReg(ExpressionParser.PromoteToReal(rhs));
+                _module.Emit(Instruction.Reg3(realOp, curRealReg, curRealReg, rhsRealReg));
+                _emitter.EmitResolvedStoreInt(lhs.Variable, curRealReg, lhs.Subscripts.Length, rs0, rs1, rs2);
+                _emitter.ReleaseTempRegs(realMark);
+                return;
+            }
+
+            if (rhs.ValueKind == VariableValueKind.Real && _options.SkiaRealNumericProfile)
+            {
+                OpCode mixedRealOp = assignOp switch
+                {
+                    OperatorKind.AddAssign => OpCode.AddReal,
+                    OperatorKind.SubAssign => OpCode.SubReal,
+                    OperatorKind.MulAssign => OpCode.MulReal,
+                    OperatorKind.DivAssign => OpCode.DivReal,
+                    OperatorKind.ModAssign => OpCode.ModReal,
+                    _ => OpCode.Nop,
+                };
+                if (mixedRealOp != OpCode.Nop)
+                {
+                    var mixedMark = _emitter.MarkTempRegs();
+                    _emitter.EmitSubscriptRegs(lhs.Subscripts, out ushort ms0, out ushort ms1, out ushort ms2);
+                    ushort curIntReg = _emitter.AllocateIntReg();
+                    _emitter.EmitResolvedLoadInt(lhs.Variable, curIntReg, lhs.Subscripts.Length, ms0, ms1, ms2);
+                    _module.Emit(Instruction.Reg2(OpCode.IntToReal, curIntReg, curIntReg));
+                    ushort rhsRealReg = _emitter.EmitExprToIntReg(rhs);
+                    _module.Emit(Instruction.Reg3(mixedRealOp, curIntReg, curIntReg, rhsRealReg));
+                    _module.Emit(Instruction.Reg2(OpCode.RealToInt, curIntReg, curIntReg));
+                    _emitter.EmitResolvedStoreInt(lhs.Variable, curIntReg, lhs.Subscripts.Length, ms0, ms1, ms2);
+                    _emitter.ReleaseTempRegs(mixedMark);
+                    return;
+                }
+
+                rhs = ExpressionParser.TruncateToInt(rhs);
+            }
+
             var mark = _emitter.MarkTempRegs();
             _emitter.EmitSubscriptRegs(lhs.Subscripts, out ushort s0, out ushort s1, out ushort s2);
             ushort curReg = _emitter.AllocateIntReg();
@@ -3589,6 +3785,11 @@ public sealed class ErbProjectCompiler
                                 ushort r = _emitter.EmitExprToStrReg(item);
                                 _module.Emit(Instruction.Reg1(OpCode.StrFormAppendStr, r));
                             }
+                            else if (item.ValueKind == VariableValueKind.Real)
+                            {
+                                ushort r = _emitter.EmitExprToIntReg(item);
+                                _module.Emit(Instruction.Reg1(OpCode.StrFormAppendReal, r));
+                            }
                             else
                             {
                                 ushort r = _emitter.EmitExprToIntReg(item);
@@ -3943,7 +4144,7 @@ public sealed class ErbProjectCompiler
         {
             int prevDiag = _diagnostics.Count;
             int prevErr = _diagnostics.ErrorCount;
-            ExprNode cond = ParseSingleIntArg("IF", line, argSpan, argCol, lineSpan);
+            ExprNode cond = ParseSingleConditionArg("IF", line, argSpan, argCol, lineSpan);
             if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
             {
                 cond = new IntLiteralExpr(0, lineSpan);
@@ -3977,7 +4178,7 @@ public sealed class ErbProjectCompiler
 
             int prevDiag = _diagnostics.Count;
             int prevErr = _diagnostics.ErrorCount;
-            ExprNode cond = ParseSingleIntArg("ELSEIF", line, argSpan, argCol, lineSpan);
+            ExprNode cond = ParseSingleConditionArg("ELSEIF", line, argSpan, argCol, lineSpan);
             if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
             {
                 cond = new IntLiteralExpr(0, lineSpan);
@@ -4035,7 +4236,7 @@ public sealed class ErbProjectCompiler
         {
             int prevDiag = _diagnostics.Count;
             int prevErr = _diagnostics.ErrorCount;
-            ExprNode cond = ParseSingleIntArg("SIF", sifLine, argSpan, argCol, sifSpan);
+            ExprNode cond = ParseSingleConditionArg("SIF", sifLine, argSpan, argCol, sifSpan);
             if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, sifSpan))
             {
                 // Skip the SIF target line without emitting it so source-map PC monotonicity is preserved.
@@ -4190,6 +4391,11 @@ public sealed class ErbProjectCompiler
                             ushort valReg = _emitter.EmitExprToStrReg(c.PrimaryExpr);
                             _module.Emit(Instruction.Reg3(OpCode.CmpEqStr, cmpReg, frame.SubjectReg, valReg));
                         }
+                        else if (frame.SubjectKind == VariableValueKind.Real)
+                        {
+                            ushort valReg = _emitter.EmitExprToIntReg(c.PrimaryExpr);
+                            _module.Emit(Instruction.Reg3(OpCode.CmpEqReal, cmpReg, frame.SubjectReg, valReg));
+                        }
                         else
                         {
                             ushort valReg = _emitter.EmitExprToIntReg(c.PrimaryExpr);
@@ -4214,6 +4420,21 @@ public sealed class ErbProjectCompiler
                                 _ => OpCode.CmpEqStr,
                             };
                             _module.Emit(Instruction.Reg3(strOp, cmpReg, frame.SubjectReg, valReg));
+                        }
+                        else if (frame.SubjectKind == VariableValueKind.Real)
+                        {
+                            ushort valReg = _emitter.EmitExprToIntReg(c.PrimaryExpr);
+                            OpCode realOp = c.RelationalOperator switch
+                            {
+                                OperatorKind.Equal => OpCode.CmpEqReal,
+                                OperatorKind.NotEqual => OpCode.CmpNeReal,
+                                OperatorKind.Less => OpCode.CmpLtReal,
+                                OperatorKind.LessEqual => OpCode.CmpLeReal,
+                                OperatorKind.Greater => OpCode.CmpGtReal,
+                                OperatorKind.GreaterEqual => OpCode.CmpGeReal,
+                                _ => OpCode.CmpEqReal,
+                            };
+                            _module.Emit(Instruction.Reg3(realOp, cmpReg, frame.SubjectReg, valReg));
                         }
                         else
                         {
@@ -4244,6 +4465,13 @@ public sealed class ErbProjectCompiler
                                 ushort hi = _emitter.EmitExprToStrReg(upper);
                                 _module.Emit(Instruction.Reg3(OpCode.CmpGeStr, geReg, frame.SubjectReg, lo));
                                 _module.Emit(Instruction.Reg3(OpCode.CmpLeStr, cmpReg, frame.SubjectReg, hi));
+                            }
+                            else if (frame.SubjectKind == VariableValueKind.Real)
+                            {
+                                ushort lo = _emitter.EmitExprToIntReg(c.PrimaryExpr);
+                                ushort hi = _emitter.EmitExprToIntReg(upper);
+                                _module.Emit(Instruction.Reg3(OpCode.CmpGeReal, geReg, frame.SubjectReg, lo));
+                                _module.Emit(Instruction.Reg3(OpCode.CmpLeReal, cmpReg, frame.SubjectReg, hi));
                             }
                             else
                             {
@@ -4487,7 +4715,7 @@ public sealed class ErbProjectCompiler
             int condStartPc = _module.CurrentPc;
             int prevDiag = _diagnostics.Count;
             int prevErr = _diagnostics.ErrorCount;
-            ExprNode condExpr = ParseSingleIntArg("WHILE", line, argSpan, argCol, lineSpan);
+            ExprNode condExpr = ParseSingleConditionArg("WHILE", line, argSpan, argCol, lineSpan);
             if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan, allowReduceArgDefer: true))
             {
                 condExpr = new IntLiteralExpr(0, lineSpan);
@@ -4553,7 +4781,7 @@ public sealed class ErbProjectCompiler
 
             int prevDiag = _diagnostics.Count;
             int prevErr = _diagnostics.ErrorCount;
-            ExprNode condExpr = ParseSingleIntArg("LOOP", line, argSpan, argCol, lineSpan);
+            ExprNode condExpr = ParseSingleConditionArg("LOOP", line, argSpan, argCol, lineSpan);
             if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
             {
                 condExpr = new IntLiteralExpr(0, lineSpan);
@@ -5108,7 +5336,7 @@ public sealed class ErbProjectCompiler
             }
 
             bool ignoreFuncCase = _options.IgnoreCase && !_options.CompatiFunctionNoIgnoreCase;
-            if (BuiltinMethodCatalog.TryGet(rawName, ignoreFuncCase, out BuiltinMethodSpec? bm) && bm is not null)
+            if (BuiltinMethodCatalog.TryGet(rawName, ignoreFuncCase, _options.SkiaRealNumericProfile, out BuiltinMethodSpec? bm) && bm is not null)
             {
                 CompileBareMethodCallStatement(rawName, argSpan[rawName.Length..], line, argCol, lineSpan);
                 return;
@@ -5257,6 +5485,11 @@ public sealed class ErbProjectCompiler
                 ushort sr = _emitter.EmitExprToStrReg(callExpr);
                 StoreIntoResults0(sr);
             }
+            else if (callExpr.ValueKind == VariableValueKind.Real)
+            {
+                ushort rr = _emitter.EmitExprToIntReg(callExpr);
+                StoreIntoResultF0(rr);
+            }
             else
             {
                 ushort ir = _emitter.EmitExprToIntReg(callExpr);
@@ -5274,6 +5507,12 @@ public sealed class ErbProjectCompiler
                 ushort sr = _emitter.AllocateStrReg();
                 _emitter.EmitUserCall(targetFn.FunctionId, callArgs, sr, expectsStr: true, isMethodCall: true, isTry: isTry, isJump: false);
                 StoreIntoResults0(sr);
+            }
+            else if (targetFn.MethodReturnKind == VariableValueKind.Real)
+            {
+                ushort rr = _emitter.AllocateIntReg();
+                _emitter.EmitUserCall(targetFn.FunctionId, callArgs, rr, expectsStr: false, isMethodCall: true, isTry: isTry, isJump: false);
+                StoreIntoResultF0(rr);
             }
             else
             {
@@ -5431,6 +5670,12 @@ public sealed class ErbProjectCompiler
                     _emitter.EmitLoadStrLiteral(sr, string.Empty);
                     _module.Emit(Instruction.Reg1(OpCode.ReturnStr, sr));
                 }
+                else if (_fn.MethodReturnKind == VariableValueKind.Real)
+                {
+                    ushort rr = _emitter.AllocateIntReg();
+                    _emitter.EmitLoadRealLiteral(rr, 0.0);
+                    _module.Emit(Instruction.Reg1(OpCode.ReturnInt, rr));
+                }
                 else
                 {
                     ushort ir = _emitter.AllocateIntReg();
@@ -5467,8 +5712,25 @@ public sealed class ErbProjectCompiler
                     _module.Emit(Instruction.Reg1(OpCode.ReturnStr, sr));
                 }
             }
+            else if (_fn.MethodReturnKind == VariableValueKind.Real)
+            {
+                if (retExpr.ValueKind == VariableValueKind.Str)
+                {
+                    _diagnostics.ReportError("ERA1633", $"Cannot return string expression from '#FUNCTIONF' real method '@{_fn.Name}'.", retExpr.Span, _fn.FilePath, null, [_fn.Name]);
+                }
+                else
+                {
+                    ushort rr = _emitter.EmitExprToIntReg(ExpressionParser.PromoteToReal(retExpr));
+                    _module.Emit(Instruction.Reg1(OpCode.ReturnInt, rr));
+                }
+            }
             else
             {
+                if (retExpr.ValueKind == VariableValueKind.Real && _options.SkiaRealNumericProfile)
+                {
+                    retExpr = ExpressionParser.TruncateToInt(retExpr);
+                }
+
                 if (retExpr.ValueKind != VariableValueKind.Int)
                 {
                     _diagnostics.ReportError("ERA1633", $"Cannot return string expression from '#FUNCTION' integer method '@{_fn.Name}'.", retExpr.Span, _fn.FilePath, null, [_fn.Name]);
@@ -5547,6 +5809,11 @@ public sealed class ErbProjectCompiler
             }
             else
             {
+                if (valExpr.ValueKind == VariableValueKind.Real && _options.SkiaRealNumericProfile)
+                {
+                    valExpr = ExpressionParser.TruncateToInt(valExpr);
+                }
+
                 ushort valReg = _emitter.EmitExprToIntReg(valExpr);
                 _module.Emit(Instruction.Reg2(OpCode.PrintButton, lblReg, valReg, aux: aux));
             }
@@ -5873,6 +6140,7 @@ public sealed class ErbProjectCompiler
                 return;
             }
 
+            var coercedItems = new ExprNode[items.Length];
             for (int i = 0; i < items.Length; i++)
             {
                 ExprNode? item = items[i];
@@ -5883,6 +6151,11 @@ public sealed class ErbProjectCompiler
                 }
 
                 ExpressionParser.EnsureValueExpression(item, _fn.FilePath, _diagnostics);
+                if (!isString && item.ValueKind == VariableValueKind.Real && _options.SkiaRealNumericProfile)
+                {
+                    item = ExpressionParser.TruncateToInt(item);
+                }
+
                 if (item.ValueKind != expectedKind)
                 {
                     if (isString)
@@ -5896,18 +6169,20 @@ public sealed class ErbProjectCompiler
 
                     return;
                 }
+
+                coercedItems[i] = item;
             }
 
             var m = _emitter.MarkTempRegs();
             if (isString)
             {
-                ushort baseReg = _emitter.AllocateContiguousStrRegs(items.Length);
-                for (int i = 0; i < items.Length; i++)
+                ushort baseReg = _emitter.AllocateContiguousStrRegs(coercedItems.Length);
+                for (int i = 0; i < coercedItems.Length; i++)
                 {
-                    _emitter.EmitStrExprInto(items[i]!, (ushort)(baseReg + i));
+                    _emitter.EmitStrExprInto(coercedItems[i], (ushort)(baseReg + i));
                 }
 
-                for (int i = 0; i < items.Length; i++)
+                for (int i = 0; i < coercedItems.Length; i++)
                 {
                     var elemVa = new VariableAccessExpr(priv, [new IntLiteralExpr(i, lineSpan)], IsBareArrayReference: false, lineSpan);
                     _emitter.EmitVariableStoreStr(elemVa, (ushort)(baseReg + i));
@@ -5915,13 +6190,13 @@ public sealed class ErbProjectCompiler
             }
             else
             {
-                ushort baseReg = _emitter.AllocateContiguousIntRegs(items.Length);
-                for (int i = 0; i < items.Length; i++)
+                ushort baseReg = _emitter.AllocateContiguousIntRegs(coercedItems.Length);
+                for (int i = 0; i < coercedItems.Length; i++)
                 {
-                    _emitter.EmitIntExprInto(items[i]!, (ushort)(baseReg + i));
+                    _emitter.EmitIntExprInto(coercedItems[i], (ushort)(baseReg + i));
                 }
 
-                for (int i = 0; i < items.Length; i++)
+                for (int i = 0; i < coercedItems.Length; i++)
                 {
                     var elemVa = new VariableAccessExpr(priv, [new IntLiteralExpr(i, lineSpan)], IsBareArrayReference: false, lineSpan);
                     _emitter.EmitVariableStoreInt(elemVa, (ushort)(baseReg + i));
@@ -5958,7 +6233,8 @@ public sealed class ErbProjectCompiler
             VariableAccessExpr? dst = _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
             if (dst is null) return;
 
-            if (dst.ValueKind != VariableValueKind.Int)
+            if (dst.ValueKind == VariableValueKind.Str
+                || (dst.ValueKind == VariableValueKind.Real && !_options.SkiaRealNumericProfile))
             {
                 _diagnostics.ReportError("ERA1581", $"'TIMES' target '{dst.Variable.Name}' must be an integer variable.", dst.Span, _fn.FilePath, null, [dst.Variable.Name]);
                 return;
@@ -5975,8 +6251,18 @@ public sealed class ErbProjectCompiler
             _emitter.EmitSubscriptRegs(dst.Subscripts, out ushort s0, out ushort s1, out ushort s2);
             ushort valReg = _emitter.AllocateIntReg();
             _emitter.EmitResolvedLoadInt(dst.Variable, valReg, dst.Subscripts.Length, s0, s1, s2);
-            int constIdx = _module.InternInt(BitConverter.DoubleToInt64Bits(factor));
-            _module.Emit(Instruction.Reg2(OpCode.TimesFloat, valReg, valReg, constIdx, aux: 0));
+            if (dst.ValueKind == VariableValueKind.Real)
+            {
+                ushort factorReg = _emitter.AllocateIntReg();
+                _emitter.EmitLoadRealLiteral(factorReg, factor);
+                _module.Emit(Instruction.Reg3(OpCode.MulReal, valReg, valReg, factorReg));
+            }
+            else
+            {
+                int constIdx = _module.InternInt(BitConverter.DoubleToInt64Bits(factor));
+                _module.Emit(Instruction.Reg2(OpCode.TimesFloat, valReg, valReg, constIdx, aux: 0));
+            }
+
             _emitter.EmitResolvedStoreInt(dst.Variable, valReg, dst.Subscripts.Length, s0, s1, s2);
             _emitter.ReleaseTempRegs(mark);
         }
@@ -5986,7 +6272,8 @@ public sealed class ErbProjectCompiler
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, lineSpan);
             VariableAccessExpr? dst = _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
             if (dst is null) return;
-            if (dst.ValueKind != VariableValueKind.Int)
+            if (dst.ValueKind == VariableValueKind.Str
+                || (dst.ValueKind == VariableValueKind.Real && !_options.SkiaRealNumericProfile))
             {
                 _diagnostics.ReportError("ERA1583", $"'POWER' destination '{dst.Variable.Name}' must be an integer variable.", dst.Span, _fn.FilePath, null, [dst.Variable.Name]);
                 return;
@@ -5998,19 +6285,50 @@ public sealed class ErbProjectCompiler
                 return;
             }
 
-            ExprNode xExpr = ParseCommaItemInt(ts);
+            ExprNode xExpr = _options.SkiaRealNumericProfile
+                ? ParseCommaItemRawNumeric(ts, dst.ValueKind)
+                : ParseCommaItemInt(ts);
             if (!ts.Match(ErbTokenKind.Comma))
             {
                 _diagnostics.ReportError("ERA1584", "Expected ',' before exponent in 'POWER'.", ts.Current.Span, _fn.FilePath);
                 return;
             }
 
-            ExprNode yExpr = _exprParser.ParseIntExpression(ts, _fn, _fn.FilePath, _diagnostics);
+            ExprNode yExpr;
+            if (_options.SkiaRealNumericProfile)
+            {
+                yExpr = _exprParser.ParseExpression(ts, _fn, _fn.FilePath, _diagnostics, expectedValueKind: dst.ValueKind);
+                ExpressionParser.EnsureValueExpression(yExpr, _fn.FilePath, _diagnostics);
+                if (yExpr.ValueKind == VariableValueKind.Str)
+                {
+                    _diagnostics.ReportError("ERA1401", "Expected a numeric expression.", yExpr.Span, _fn.FilePath);
+                    yExpr = new IntLiteralExpr(0, yExpr.Span);
+                }
+            }
+            else
+            {
+                yExpr = _exprParser.ParseIntExpression(ts, _fn, _fn.FilePath, _diagnostics);
+            }
+
             var mark = _emitter.MarkTempRegs();
-            ushort xReg = _emitter.EmitExprToIntReg(xExpr);
-            ushort yReg = _emitter.EmitExprToIntReg(yExpr);
             ushort outReg = _emitter.AllocateIntReg();
-            _module.Emit(Instruction.Reg3(OpCode.PowerInt, outReg, xReg, yReg));
+            if (dst.ValueKind == VariableValueKind.Real || xExpr.ValueKind == VariableValueKind.Real || yExpr.ValueKind == VariableValueKind.Real)
+            {
+                ushort xReg = _emitter.EmitExprToIntReg(ExpressionParser.PromoteToReal(xExpr));
+                ushort yReg = _emitter.EmitExprToIntReg(ExpressionParser.PromoteToReal(yExpr));
+                _module.Emit(Instruction.Reg3(OpCode.PowerReal, outReg, xReg, yReg));
+                if (dst.ValueKind == VariableValueKind.Int)
+                {
+                    _module.Emit(Instruction.Reg2(OpCode.RealToInt, outReg, outReg));
+                }
+            }
+            else
+            {
+                ushort xReg = _emitter.EmitExprToIntReg(xExpr);
+                ushort yReg = _emitter.EmitExprToIntReg(yExpr);
+                _module.Emit(Instruction.Reg3(OpCode.PowerInt, outReg, xReg, yReg));
+            }
+
             _emitter.EmitVariableStoreInt(dst, outReg);
             _emitter.ReleaseTempRegs(mark);
         }
@@ -6208,6 +6526,18 @@ public sealed class ErbProjectCompiler
                     ExprNode valExpr = _exprParser.ParseExpression(
                         ts, _fn, _fn.FilePath, _diagnostics, stopAtComma: true, expectedValueKind: dst.ValueKind);
                     ExpressionParser.EnsureValueExpression(valExpr, _fn.FilePath, _diagnostics);
+                    if (_diagnostics.ErrorCount == errBeforeVal && _options.SkiaRealNumericProfile)
+                    {
+                        if (dst.ValueKind == VariableValueKind.Real && valExpr.ValueKind == VariableValueKind.Int)
+                        {
+                            valExpr = ExpressionParser.PromoteToReal(valExpr);
+                        }
+                        else if (dst.ValueKind == VariableValueKind.Int && valExpr.ValueKind == VariableValueKind.Real)
+                        {
+                            valExpr = ExpressionParser.TruncateToInt(valExpr);
+                        }
+                    }
+
                     if (_diagnostics.ErrorCount == errBeforeVal && valExpr.ValueKind != dst.ValueKind)
                     {
                         string msg = $"VARSET value expression type ({valExpr.ValueKind}) does not match variable '{dst.Variable.Name}' ({dst.ValueKind}); matching upstream Emuera, this statement will fail at runtime if executed.";
@@ -6262,6 +6592,18 @@ public sealed class ErbProjectCompiler
                         ExprNode valExpr = _exprParser.ParseExpression(
                             ts, _fn, _fn.FilePath, _diagnostics, stopAtComma: true, expectedValueKind: dst.ValueKind);
                         ExpressionParser.EnsureValueExpression(valExpr, _fn.FilePath, _diagnostics);
+                        if (_diagnostics.ErrorCount == errBeforeVal && _options.SkiaRealNumericProfile)
+                        {
+                            if (dst.ValueKind == VariableValueKind.Real && valExpr.ValueKind == VariableValueKind.Int)
+                            {
+                                valExpr = ExpressionParser.PromoteToReal(valExpr);
+                            }
+                            else if (dst.ValueKind == VariableValueKind.Int && valExpr.ValueKind == VariableValueKind.Real)
+                            {
+                                valExpr = ExpressionParser.TruncateToInt(valExpr);
+                            }
+                        }
+
                         if (_diagnostics.ErrorCount == errBeforeVal && valExpr.ValueKind != dst.ValueKind)
                         {
                             string msg = $"CVARSET value expression type ({valExpr.ValueKind}) does not match variable '{dst.Variable.Name}' ({dst.ValueKind}); matching upstream Emuera, this statement will fail at runtime if executed.";
@@ -6324,7 +6666,9 @@ public sealed class ErbProjectCompiler
             if (arr is null || !ts.Match(ErbTokenKind.Comma)) return;
             ExprNode shift = ParseCommaItemInt(ts);
             if (!ts.Match(ErbTokenKind.Comma)) return;
-            ExprNode def = arr.ValueKind == VariableValueKind.Str ? ParseCommaItemStr(ts) : ParseCommaItemInt(ts);
+            ExprNode def = arr.ValueKind == VariableValueKind.Str
+                ? ParseCommaItemStr(ts)
+                : ParseCommaItemNumeric(ts, arr.ValueKind);
             var args = new List<ExprNode?> { arr, shift, def };
             if (ts.Match(ErbTokenKind.Comma))
             {
@@ -6566,7 +6910,9 @@ public sealed class ErbProjectCompiler
                 }
 
                 case InstructionArgumentPattern.IntExpr:
-                    args.Add(ParseSingleIntArg(spec.Name, line, argSpan, argCol, lineSpan));
+                    args.Add(spec.Kind == BuiltinInstructionKind.ASSERT
+                        ? ParseSingleConditionArg(spec.Name, line, argSpan, argCol, lineSpan)
+                        : ParseSingleIntArg(spec.Name, line, argSpan, argCol, lineSpan));
                     break;
 
                 case InstructionArgumentPattern.IntExprNullable:
@@ -6664,6 +7010,25 @@ public sealed class ErbProjectCompiler
 
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, fallbackSpan);
             ExprNode expr = _exprParser.ParseIntExpression(ts, _fn, _fn.FilePath, _diagnostics);
+            if (!ts.IsAtEnd)
+            {
+                string tok = ts.Current.Text ?? ts.Current.Kind.ToString();
+                _diagnostics.ReportError("ERA1596", $"Unexpected token '{tok}' after '{instrName}' expression.", ts.Current.Span, _fn.FilePath, null, [instrName, tok]);
+            }
+
+            return expr;
+        }
+
+        private ExprNode ParseSingleConditionArg(string instrName, PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan fallbackSpan)
+        {
+            if (argSpan.IsEmpty)
+            {
+                _diagnostics.ReportError("ERA1595", $"Missing integer expression after '{instrName}'.", fallbackSpan, _fn.FilePath, null, [instrName]);
+                return new IntLiteralExpr(0, fallbackSpan);
+            }
+
+            TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, fallbackSpan);
+            ExprNode expr = _exprParser.ParseConditionExpression(ts, _fn, _fn.FilePath, _diagnostics);
             if (!ts.IsAtEnd)
             {
                 string tok = ts.Current.Text ?? ts.Current.Kind.ToString();
@@ -6986,12 +7351,33 @@ public sealed class ErbProjectCompiler
 
                 if (actual.ValueKind != fv.ValueKind)
                 {
-                    if (fv.ValueKind == VariableValueKind.Str && actual.ValueKind == VariableValueKind.Int && _options.CompatiFuncArgAutoConvert)
+                    if (_options.SkiaRealNumericProfile && fv.ValueKind == VariableValueKind.Real && actual.ValueKind == VariableValueKind.Int)
+                    {
+                        rewritten ??= args.ToBuilder();
+                        rewritten[i] = ExpressionParser.PromoteToReal(actual);
+                        continue;
+                    }
+
+                    if (_options.SkiaRealNumericProfile && fv.ValueKind == VariableValueKind.Int && actual.ValueKind == VariableValueKind.Real)
+                    {
+                        rewritten ??= args.ToBuilder();
+                        rewritten[i] = ExpressionParser.TruncateToInt(actual);
+                        continue;
+                    }
+
+                    if (fv.ValueKind == VariableValueKind.Str
+                        && (actual.ValueKind == VariableValueKind.Int
+                            || (actual.ValueKind == VariableValueKind.Real && _options.SkiaRealNumericProfile))
+                        && _options.CompatiFuncArgAutoConvert)
                     {
                         ExprNode convertedArg;
                         if (actual is IntLiteralExpr constInt)
                         {
                             convertedArg = new StrLiteralExpr(constInt.Value.ToString(CultureInfo.InvariantCulture), actual.Span);
+                        }
+                        else if (actual is RealLiteralExpr constReal)
+                        {
+                            convertedArg = new StrLiteralExpr(constReal.Value.ToString(CultureInfo.InvariantCulture), actual.Span);
                         }
                         else
                         {
@@ -7024,6 +7410,16 @@ public sealed class ErbProjectCompiler
                 ushort zero = _emitter.AllocateIntReg();
                 _emitter.EmitLoadIntLiteral(zero, 0L);
                 _module.Emit(Instruction.Reg2(OpCode.StoreStaticInt1D, srcIntReg, zero, resVar.SlotId));
+            }
+        }
+
+        private void StoreIntoResultF0(ushort srcRealReg)
+        {
+            if (_symbols.TryResolveVariable("RESULTF", null, null, out ResolvedVariable? resVar) && resVar is not null)
+            {
+                ushort zero = _emitter.AllocateIntReg();
+                _emitter.EmitLoadIntLiteral(zero, 0L);
+                _module.Emit(Instruction.Reg2(OpCode.StoreStaticInt1D, srcRealReg, zero, resVar.SlotId));
             }
         }
 

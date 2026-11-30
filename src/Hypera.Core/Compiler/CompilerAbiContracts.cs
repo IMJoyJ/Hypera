@@ -44,6 +44,7 @@ public enum StrFormFormatFlags : ushort
     IntRightAlign = 0,
     IsString = 1 << 0,
     LeftAlign = 1 << 1,
+    IsReal = 1 << 2,
 }
 
 /// <summary>

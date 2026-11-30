@@ -20,6 +20,7 @@ public enum ErbTokenKind : byte
     Comma = 12,         // ,
     At = 13,            // @
     Dot = 14,           // .
+    RealLiteral = 15,   // IEEE-754 double bits in ErbToken.IntValue (SkiaRealNumericProfile only)
 }
 
 public enum OperatorKind : byte

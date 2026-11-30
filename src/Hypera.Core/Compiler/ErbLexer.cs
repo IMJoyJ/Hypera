@@ -145,6 +145,15 @@ public sealed class ErbLexer
             if (char.IsAsciiDigit(c))
             {
                 int start = pos;
+                if (_options.SkiaRealNumericProfile && TryScanRealLiteral(text, ref pos, fileId, filePath, lineNo, baseColumn, diagnostics, out double realVal))
+                {
+                    tokens.Add(new ErbToken(
+                        ErbTokenKind.RealLiteral,
+                        MakeSpan(fileId, lineNo, baseColumn, start, pos - start),
+                        IntValue: BitConverter.DoubleToInt64Bits(realVal)));
+                    continue;
+                }
+
                 long val = ScanInt64Literal(text, ref pos, fileId, filePath, lineNo, baseColumn, diagnostics);
                 tokens.Add(new ErbToken(ErbTokenKind.IntegerLiteral, MakeSpan(fileId, lineNo, baseColumn, start, pos - start), IntValue: val));
                 continue;
@@ -213,6 +222,19 @@ public sealed class ErbLexer
 
             if (c == '.')
             {
+                if (_options.SkiaRealNumericProfile && pos + 1 < text.Length && char.IsAsciiDigit(text[pos + 1]))
+                {
+                    int start = pos;
+                    if (TryScanRealLiteral(text, ref pos, fileId, filePath, lineNo, baseColumn, diagnostics, out double realVal))
+                    {
+                        tokens.Add(new ErbToken(
+                            ErbTokenKind.RealLiteral,
+                            MakeSpan(fileId, lineNo, baseColumn, start, pos - start),
+                            IntValue: BitConverter.DoubleToInt64Bits(realVal)));
+                        continue;
+                    }
+                }
+
                 tokens.Add(new ErbToken(ErbTokenKind.Dot, MakeSpan(fileId, lineNo, baseColumn, pos, 1)));
                 pos++;
                 continue;
@@ -854,6 +876,82 @@ public sealed class ErbLexer
         }
 
         return false;
+    }
+
+    private static bool TryScanRealLiteral(
+        string text,
+        ref int pos,
+        int fileId,
+        string? filePath,
+        int lineNo,
+        int baseColumn,
+        DiagnosticBag diagnostics,
+        out double value)
+    {
+        value = 0.0;
+        int start = pos;
+
+        // Hex (0x) and binary (0b) literals are always integer literals
+        if (text[start] == '0' && start + 1 < text.Length && text[start + 1] is 'x' or 'X' or 'b' or 'B')
+        {
+            return false;
+        }
+
+        int scan = start;
+        while (scan < text.Length && char.IsAsciiDigit(text[scan]))
+        {
+            scan++;
+        }
+
+        // Must contain a decimal point followed by at least one ASCII digit (e.g. 0.7, 1.4, .5, 1.5e-3)
+        if (scan >= text.Length || text[scan] != '.' || scan + 1 >= text.Length || !char.IsAsciiDigit(text[scan + 1]))
+        {
+            return false;
+        }
+
+        scan++; // skip '.'
+        while (scan < text.Length && char.IsAsciiDigit(text[scan]))
+        {
+            scan++;
+        }
+
+        // Optional scientific exponent [eE][+-]?\d+
+        if (scan < text.Length && text[scan] is 'e' or 'E')
+        {
+            int expPos = scan + 1;
+            if (expPos < text.Length && text[expPos] is '+' or '-')
+            {
+                expPos++;
+            }
+
+            int expDigitsStart = expPos;
+            while (expPos < text.Length && char.IsAsciiDigit(text[expPos]))
+            {
+                expPos++;
+            }
+
+            if (expPos > expDigitsStart)
+            {
+                scan = expPos;
+            }
+        }
+
+        ReadOnlySpan<char> slice = text.AsSpan(start, scan - start);
+        if (!double.TryParse(slice, NumberStyles.Float, CultureInfo.InvariantCulture, out value) || double.IsNaN(value))
+        {
+            string litText = slice.ToString();
+            diagnostics.ReportError(
+                "ERA1119",
+                $"Invalid real literal '{litText}'.",
+                MakeSpan(fileId, lineNo, baseColumn, start, scan - start),
+                filePath,
+                text,
+                [litText]);
+            value = 0.0;
+        }
+
+        pos = scan;
+        return true;
     }
 
     private static long ScanInt64Literal(
