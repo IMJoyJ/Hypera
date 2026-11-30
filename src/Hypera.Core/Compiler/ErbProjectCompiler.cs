@@ -53,11 +53,19 @@ public sealed class ErbProjectCompiler
 {
     private readonly CompilerOptions _options;
     private readonly CompilerExternalContext? _externalOverride;
+    private readonly ConfigLoadResult? _configOverride;
+    private readonly GameData? _gameDataOverride;
 
-    public ErbProjectCompiler(CompilerOptions? options = null, CompilerExternalContext? external = null)
+    public ErbProjectCompiler(
+        CompilerOptions? options = null,
+        CompilerExternalContext? external = null,
+        ConfigLoadResult? config = null,
+        GameData? gameData = null)
     {
         _options = options ?? CompilerOptions.Default;
         _externalOverride = external;
+        _configOverride = config;
+        _gameDataOverride = gameData;
     }
 
     /// <summary>
@@ -70,11 +78,13 @@ public sealed class ErbProjectCompiler
         CompilerExternalContext? external = null)
     {
         ArgumentNullException.ThrowIfNull(vfs);
-        CompilerOptions resolvedOptions = options ?? ConfigLoader.Default.Load(vfs).CompilerOptions;
+        ConfigLoadResult? loadedConfig = options is null ? ConfigLoader.Default.Load(vfs) : null;
+        CompilerOptions resolvedOptions = options ?? loadedConfig!.CompilerOptions;
+        GameData? loadedGameData = external is null ? CsvGameDataLoader.Default.Load(vfs, resolvedOptions) : null;
         CompilerExternalContext resolvedExternal = external
-            ?? CompilerExternalContext.FromGameData(CsvGameDataLoader.Default.Load(vfs, resolvedOptions), resolvedOptions.IgnoreCase);
+            ?? CompilerExternalContext.FromGameData(loadedGameData!, resolvedOptions.IgnoreCase);
 
-        var compiler = new ErbProjectCompiler(resolvedOptions, resolvedExternal);
+        var compiler = new ErbProjectCompiler(resolvedOptions, resolvedExternal, loadedConfig, loadedGameData);
         return compiler.CompileProject(vfs, throwOnError: true).Module;
     }
 
@@ -86,14 +96,37 @@ public sealed class ErbProjectCompiler
         ArgumentNullException.ThrowIfNull(vfs);
 
         var diagnostics = new DiagnosticBag();
-        CompilerExternalContext external = _externalOverride
-            ?? CompilerExternalContext.FromGameData(CsvGameDataLoader.Default.Load(vfs, _options), _options.IgnoreCase);
+        GameData? loadedGameData = _gameDataOverride;
+        CompilerExternalContext external;
+        if (_externalOverride is not null)
+        {
+            external = _externalOverride;
+        }
+        else
+        {
+            loadedGameData ??= CsvGameDataLoader.Default.Load(vfs, _options);
+            external = CompilerExternalContext.FromGameData(loadedGameData, _options.IgnoreCase);
+        }
+
+        ConfigLoadResult config = _configOverride ?? ConfigLoader.Default.Load(vfs);
+        GameBaseData gameBase = loadedGameData?.GameBase
+            ?? (vfs.FileExists("csv/GameBase.csv")
+                ? CsvGameDataLoader.ParseGameBase(vfs.ReadAllText("csv/GameBase.csv"))
+                : GameBaseData.Default);
 
         var symbols = new SymbolTable(_options, external);
         var preprocessor = new ErbPreprocessor(_options, external.IsDebugMode, external.RenameDictionary);
         var lexer = new ErbLexer(_options, external.IsDebugMode, symbols.TryGetMacroTokens);
         var exprParser = new ExpressionParser(symbols);
-        var erhCompiler = new ErhCompiler(symbols, lexer, exprParser);
+        var constantFolder = new CompileTimeConstantFolder(
+            symbols,
+            config,
+            gameBase,
+            lexer,
+            exprParser,
+            lazyGameDataProvider: loadedGameData is null ? () => CsvGameDataLoader.Default.Load(vfs, _options) : null,
+            preloadedGameData: loadedGameData);
+        var erhCompiler = new ErhCompiler(symbols, lexer, exprParser, constantFolder);
         var moduleBuilder = new ModuleEmitBuilder(symbols);
 
         var seenFiles = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
@@ -141,7 +174,7 @@ public sealed class ErbProjectCompiler
                 diagnostics,
                 symbols.IsMacroDefined,
                 isErhFile: false);
-            ScanErbFileFunctions(erbPath, lines, symbols, lexer, exprParser, erhCompiler, diagnostics, external.IsDebugMode, parsedUnits);
+            ScanErbFileFunctions(erbPath, lines, symbols, lexer, exprParser, erhCompiler, constantFolder, diagnostics, external.IsDebugMode, parsedUnits);
         }
 
         erhCompiler.FinalizeGlobalDimDeclarations(diagnostics);
@@ -153,7 +186,7 @@ public sealed class ErbProjectCompiler
 
         foreach (ParsedFunctionUnit unit in parsedUnits)
         {
-            ParseFunctionParameters(unit, symbols, lexer, exprParser, diagnostics);
+            ParseFunctionParameters(unit, symbols, lexer, exprParser, constantFolder, diagnostics);
         }
 
         // ---------------------------------------------------------------------
@@ -301,6 +334,7 @@ public sealed class ErbProjectCompiler
         ErbLexer lexer,
         ExpressionParser exprParser,
         ErhCompiler erhCompiler,
+        CompileTimeConstantFolder constantFolder,
         DiagnosticBag diagnostics,
         bool isDebugMode,
         List<ParsedFunctionUnit> outputUnits)
@@ -365,7 +399,7 @@ public sealed class ErbProjectCompiler
                     continue;
                 }
 
-                ParseFunctionDirectiveLine(currentUnit, line, trimmed, leadSkip, symbols, lexer, exprParser, erhCompiler, diagnostics);
+                ParseFunctionDirectiveLine(currentUnit, line, trimmed, leadSkip, symbols, lexer, exprParser, erhCompiler, constantFolder, diagnostics);
                 continue;
             }
 
@@ -497,6 +531,7 @@ public sealed class ErbProjectCompiler
         ErbLexer lexer,
         ExpressionParser exprParser,
         ErhCompiler erhCompiler,
+        CompileTimeConstantFolder constantFolder,
         DiagnosticBag diagnostics)
     {
         UserFunctionSymbol fn = unit.Symbol;
@@ -631,7 +666,9 @@ public sealed class ErbProjectCompiler
             }
 
             ExprNode sizeExpr = exprParser.ParseIntExpression(ts, activeFunction: null, fn.FilePath, diagnostics);
-            if (sizeExpr is not IntLiteralExpr sizeLit || sizeLit.Value <= 0 || sizeLit.Value > 1_000_000)
+            if (!constantFolder.TryFoldInt(sizeExpr, out long sizeVal, out _, out _, activeFunction: null, fn.FilePath, line.LineNo)
+                || sizeVal <= 0
+                || sizeVal > 1_000_000)
             {
                 diagnostics.ReportError("ERA1515", $"Invalid size in '#{directive}': expected positive constant integer.", span, fn.FilePath, null, [directive]);
                 return;
@@ -639,11 +676,11 @@ public sealed class ErbProjectCompiler
 
             if (isStr)
             {
-                fn.ExplicitLocalsSize = (int)sizeLit.Value;
+                fn.ExplicitLocalsSize = (int)sizeVal;
             }
             else
             {
-                fn.ExplicitLocalSize = (int)sizeLit.Value;
+                fn.ExplicitLocalSize = (int)sizeVal;
             }
 
             return;
@@ -755,6 +792,7 @@ public sealed class ErbProjectCompiler
         SymbolTable symbols,
         ErbLexer lexer,
         ExpressionParser exprParser,
+        CompileTimeConstantFolder constantFolder,
         DiagnosticBag diagnostics)
     {
         UserFunctionSymbol fn = unit.Symbol;
@@ -871,7 +909,47 @@ public sealed class ErbProjectCompiler
 
             if (paramVar is null)
             {
-                break;
+                // Recover to the next top-level ',' or ')' so subsequent parameters still parse cleanly.
+                int parenDepth = 0;
+                while (!stream.IsAtEnd)
+                {
+                    if (stream.Current.Kind == ErbTokenKind.OpenParen)
+                    {
+                        parenDepth++;
+                        stream.Advance();
+                    }
+                    else if (stream.Current.Kind == ErbTokenKind.CloseParen)
+                    {
+                        if (parenDepth == 0)
+                        {
+                            if (parenthesized)
+                            {
+                                stream.Advance();
+                            }
+
+                            break;
+                        }
+
+                        parenDepth--;
+                        stream.Advance();
+                    }
+                    else if (parenDepth == 0 && stream.Current.Kind == ErbTokenKind.Comma)
+                    {
+                        stream.Advance();
+                        break;
+                    }
+                    else
+                    {
+                        stream.Advance();
+                    }
+                }
+
+                if (stream.IsAtEnd)
+                {
+                    break;
+                }
+
+                continue;
             }
 
             ResolvedVariable v = paramVar.Variable;
@@ -884,6 +962,19 @@ public sealed class ErbProjectCompiler
                     fn.FilePath,
                     null,
                     [v.Name, fn.Name]);
+            }
+
+            // Fold any compile-time constant expression subscript on a formal parameter (e.g. ARG:MY_CONST).
+            if (!v.IsByRef && !wasBareArg && paramVar.Subscripts.Length == 1 && paramVar.Subscripts[0] is not IntLiteralExpr)
+            {
+                if (constantFolder.TryFoldInt(paramVar.Subscripts[0], out long foldedSub, out _, out _, fn, fn.FilePath, unit.HeaderLine.LineNo))
+                {
+                    paramVar = new VariableAccessExpr(
+                        v,
+                        [new IntLiteralExpr(foldedSub, paramVar.Subscripts[0].Span)],
+                        paramVar.IsBareArrayReference,
+                        paramVar.Span);
+                }
             }
 
             bool isArg = ReferenceEquals(v, fn.ArgArray);
@@ -967,16 +1058,17 @@ public sealed class ErbProjectCompiler
                 if (v.ValueKind == VariableValueKind.Str)
                 {
                     ExprNode defExpr = exprParser.ParseExpression(stream, fn, fn.FilePath, diagnostics, stopAtComma: true);
-                    if (defExpr is StrLiteralExpr sLit)
+                    if (constantFolder.TryFoldStr(defExpr, out string foldedStr, out SourceSpan failSpan, out string? failReason, fn, fn.FilePath, unit.HeaderLine.LineNo))
                     {
-                        defStr = sLit.Value;
+                        defStr = foldedStr;
                     }
                     else
                     {
+                        string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
                         diagnostics.ReportError(
                             "ERA1536",
-                            $"Default value for string parameter '{v.Name}' in '@{fn.Name}' must be a constant string literal.",
-                            defExpr.Span,
+                            $"Default value for string parameter '{v.Name}' in '@{fn.Name}' must be a compile-time string constant{detail}.",
+                            failSpan == default ? defExpr.Span : failSpan,
                             fn.FilePath,
                             null,
                             [v.Name, fn.Name],
@@ -986,16 +1078,17 @@ public sealed class ErbProjectCompiler
                 else
                 {
                     ExprNode defExpr = exprParser.ParseExpression(stream, fn, fn.FilePath, diagnostics, stopAtComma: true);
-                    if (defExpr is IntLiteralExpr iLit)
+                    if (constantFolder.TryFoldInt(defExpr, out long foldedInt, out SourceSpan failSpan, out string? failReason, fn, fn.FilePath, unit.HeaderLine.LineNo))
                     {
-                        defInt = iLit.Value;
+                        defInt = foldedInt;
                     }
                     else
                     {
+                        string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
                         diagnostics.ReportError(
                             "ERA1536",
-                            $"Default value for integer parameter '{v.Name}' in '@{fn.Name}' must be a constant integer.",
-                            defExpr.Span,
+                            $"Default value for integer parameter '{v.Name}' in '@{fn.Name}' must be a compile-time integer constant{detail}.",
+                            failSpan == default ? defExpr.Span : failSpan,
                             fn.FilePath,
                             null,
                             [v.Name, fn.Name],
@@ -5801,6 +5894,16 @@ public sealed class ErbProjectCompiler
                             _fn.FilePath,
                             null,
                             [targetFn.Name, (i + 1).ToString(), fv.ValueKind.ToString()]);
+                    }
+                    else if (va.Variable.ArrayRank != fv.ArrayRank)
+                    {
+                        _diagnostics.ReportError(
+                            "ERA1440",
+                            $"By-reference argument {i + 1} type/dimension ({va.Variable.ValueKind} {va.Variable.ArrayRank}D) does not match parameter '{fv.Name}' ({fv.ValueKind} {fv.ArrayRank}D).",
+                            actual.Span,
+                            _fn.FilePath,
+                            null,
+                            [(i + 1).ToString(), va.Variable.ValueKind.ToString(), va.Variable.ArrayRank.ToString(), fv.Name, fv.ValueKind.ToString(), fv.ArrayRank.ToString()]);
                     }
 
                     continue;

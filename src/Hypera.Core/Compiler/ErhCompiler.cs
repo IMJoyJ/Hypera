@@ -16,14 +16,20 @@ public sealed class ErhCompiler
     private readonly SymbolTable _symbols;
     private readonly ErbLexer _lexer;
     private readonly ExpressionParser _expressionParser;
+    private readonly CompileTimeConstantFolder _constantFolder;
 
     private readonly List<PendingDimDeclaration> _pendingGlobalDims = [];
 
-    public ErhCompiler(SymbolTable symbols, ErbLexer lexer, ExpressionParser expressionParser)
+    public ErhCompiler(
+        SymbolTable symbols,
+        ErbLexer lexer,
+        ExpressionParser expressionParser,
+        CompileTimeConstantFolder? constantFolder = null)
     {
         _symbols = symbols;
         _lexer = lexer;
         _expressionParser = expressionParser;
+        _constantFolder = constantFolder ?? new CompileTimeConstantFolder(symbols, lexer: lexer, expressionParser: expressionParser);
     }
 
     public void ProcessHeaderLines(ImmutableArray<PreprocessedLine> lines, DiagnosticBag diagnostics)
@@ -161,18 +167,28 @@ public sealed class ErhCompiler
                 else
                 {
                     foreach (Diagnostic d in probeDiag.ToImmutableArray()) diagnostics.Add(d);
+                    if (resolved is not null)
+                    {
+                        _symbols.TryAddGlobalUserVariable(resolved, item.Line.CreateSpan(0, item.Line.Text.Length), item.Line.FilePath, diagnostics);
+                    }
+
                     madeProgress = true;
                 }
             }
 
             if (!madeProgress)
             {
-                // Remaining declarations reference genuinely undefined identifiers or form a cycle; emit all diagnostics!
+                // Remaining declarations reference genuinely undefined identifiers or form a cycle; emit all diagnostics
+                // and still register placeholder symbols when a typed declaration could be parsed to suppress cascades.
                 while (remaining.Count > 0)
                 {
                     PendingDimDeclaration stuck = remaining.Dequeue();
                     ImmutableArray<ErbToken> expanded = ExpandTokensNow(stuck.UnexpandedTokens, stuck.Line, diagnostics);
-                    _ = TryParseDimTokens(expanded, stuck.IsString, isPrivate: false, ownerFunction: null, stuck.Line, diagnostics);
+                    ResolvedVariable? fallback = TryParseDimTokens(expanded, stuck.IsString, isPrivate: false, ownerFunction: null, stuck.Line, diagnostics);
+                    if (fallback is not null)
+                    {
+                        _symbols.TryAddGlobalUserVariable(fallback, stuck.Line.CreateSpan(0, stuck.Line.Text.Length), stuck.Line.FilePath, diagnostics);
+                    }
                 }
 
                 break;
@@ -460,29 +476,26 @@ public sealed class ErhCompiler
             {
                 if (isRef)
                 {
-                    // #DIM REF ARR, 0, 0 or #DIM REF ARR,, declares 2D/3D ref rank!
-                    if (ts.IsAtEnd || ts.Current.Kind == ErbTokenKind.Comma)
+                    // Each comma introduces one REF dimension slot (empty slot is equivalent to ', 0'):
+                    // REF X -> 1D (default), REF X, -> 1D, REF X, , -> 2D, REF X,, -> 2D, REF X, , , -> 3D.
+                    if (ts.IsAtEnd
+                        || ts.Current.Kind == ErbTokenKind.Comma
+                        || (ts.Current.Kind == ErbTokenKind.Operator && ts.Current.Operator == OperatorKind.Assign))
                     {
-                        if (dimensions.Count == 0)
-                        {
-                            // First comma after '#DIM REF ARR,' adds rank 2!
-                            dimensions.Add(0);
-                        }
-
                         dimensions.Add(0);
                         continue;
                     }
 
                     ExprNode refDimExpr = _expressionParser.ParseExpression(
                         ts, ownerFunction, line.FilePath, diagnostics, stopAtComma: true, stopAtAssign: true);
-                    if (refDimExpr is not IntLiteralExpr { Value: 0 })
+                    if (!_constantFolder.TryFoldInt(refDimExpr, out long refDimVal, out _, out _, ownerFunction, line.FilePath, line.LineNo)
+                        || refDimVal != 0L)
                     {
                         diagnostics.ReportError("ERA1512", "REF array dimensions cannot specify non-zero element counts (use ', 0' or ',').", refDimExpr.Span, line.FilePath, line.RawLineText, [], "diag.erh.ERA1512");
                         return null;
                     }
 
-                    if (dimensions.Count == 0) dimensions.Add(0);
-                    else dimensions.Add(0);
+                    dimensions.Add(0);
                     continue;
                 }
 
@@ -494,19 +507,27 @@ public sealed class ErhCompiler
 
                 ExprNode dimExpr = _expressionParser.ParseExpression(
                     ts, ownerFunction, line.FilePath, diagnostics, stopAtComma: true, stopAtAssign: true);
-                if (dimExpr is not IntLiteralExpr constDim)
+                if (!_constantFolder.TryFoldInt(dimExpr, out long constDimValue, out SourceSpan dimFailSpan, out string? dimFailReason, ownerFunction, line.FilePath, line.LineNo))
                 {
-                    diagnostics.ReportError("ERA1514", "#DIM/#DIMS array dimension must be a compile-time integer constant.", dimExpr.Span, line.FilePath, line.RawLineText, [], "diag.erh.ERA1514");
+                    string dimDetail = string.IsNullOrEmpty(dimFailReason) ? string.Empty : $" ({dimFailReason})";
+                    diagnostics.ReportError(
+                        "ERA1514",
+                        $"#DIM/#DIMS array dimension must be a compile-time integer constant{dimDetail}.",
+                        dimFailSpan == default ? dimExpr.Span : dimFailSpan,
+                        line.FilePath,
+                        line.RawLineText,
+                        [],
+                        "diag.erh.ERA1514");
                     return null;
                 }
 
-                if (constDim.Value <= 0 || constDim.Value > MaxTotalVariableElements)
+                if (constDimValue <= 0 || constDimValue > MaxTotalVariableElements)
                 {
-                    diagnostics.ReportError("ERA1515", $"#DIM/#DIMS dimension '{constDim.Value}' is out of valid range (1..{MaxTotalVariableElements}).", dimExpr.Span, line.FilePath, line.RawLineText, [constDim.Value.ToString(), MaxTotalVariableElements.ToString()], "diag.erh.ERA1515.dim");
+                    diagnostics.ReportError("ERA1515", $"#DIM/#DIMS dimension '{constDimValue}' is out of valid range (1..{MaxTotalVariableElements}).", dimExpr.Span, line.FilePath, line.RawLineText, [constDimValue.ToString(), MaxTotalVariableElements.ToString()], "diag.erh.ERA1515.dim");
                     return null;
                 }
 
-                dimensions.Add((int)constDim.Value);
+                dimensions.Add((int)constDimValue);
             }
         }
 
@@ -567,23 +588,45 @@ public sealed class ErhCompiler
 
                 if (isString)
                 {
-                    if (item is not StrLiteralExpr sl)
+                    if (_constantFolder.TryFoldStr(item, out string strVal, out SourceSpan failSpan, out string? failReason, ownerFunction, line.FilePath, line.LineNo))
                     {
-                        diagnostics.ReportError("ERA1521", "#DIMS initializer must be a compile-time string constant.", item.Span, line.FilePath, line.RawLineText, [], "diag.erh.ERA1521.str");
-                        return null;
+                        defaultStrs.Add(strVal);
                     }
-
-                    defaultStrs.Add(sl.Value);
+                    else
+                    {
+                        string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
+                        diagnostics.ReportError(
+                            "ERA1521",
+                            $"#DIMS initializer must be a compile-time string constant{detail}.",
+                            failSpan == default ? item.Span : failSpan,
+                            line.FilePath,
+                            line.RawLineText,
+                            [],
+                            "diag.erh.ERA1521.str");
+                        // Keep a typed placeholder element so downstream references do not cascade ERA1426/ERA1444/ERA1410.
+                        defaultStrs.Add(string.Empty);
+                    }
                 }
                 else
                 {
-                    if (item is not IntLiteralExpr il)
+                    if (_constantFolder.TryFoldInt(item, out long intVal, out SourceSpan failSpan, out string? failReason, ownerFunction, line.FilePath, line.LineNo))
                     {
-                        diagnostics.ReportError("ERA1521", "#DIM initializer must be a compile-time integer constant.", item.Span, line.FilePath, line.RawLineText, [], "diag.erh.ERA1521.int");
-                        return null;
+                        defaultInts.Add(intVal);
                     }
-
-                    defaultInts.Add(il.Value);
+                    else
+                    {
+                        string detail = string.IsNullOrEmpty(failReason) ? string.Empty : $" ({failReason})";
+                        diagnostics.ReportError(
+                            "ERA1521",
+                            $"#DIM initializer must be a compile-time integer constant{detail}.",
+                            failSpan == default ? item.Span : failSpan,
+                            line.FilePath,
+                            line.RawLineText,
+                            [],
+                            "diag.erh.ERA1521.int");
+                        // Keep a typed placeholder element so downstream references do not cascade ERA1426/ERA1444/ERA1410.
+                        defaultInts.Add(0L);
+                    }
                 }
             }
 
