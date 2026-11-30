@@ -1095,6 +1095,11 @@ public sealed partial class EmueraEngine : IDisposable
 
                 case ParamBindKind.GlobalInt0D:
                 {
+                    if (tag == CallArgTag.Omitted && !b.HasDefaultValue)
+                    {
+                        break;
+                    }
+
                     long val = tag == CallArgTag.Int
                         ? caller.IntRegisters[intBase + i]
                         : b.HasDefaultValue ? b.DefaultIntValue : 0L;
@@ -1104,6 +1109,11 @@ public sealed partial class EmueraEngine : IDisposable
 
                 case ParamBindKind.GlobalInt1D:
                 {
+                    if (tag == CallArgTag.Omitted && !b.HasDefaultValue)
+                    {
+                        break;
+                    }
+
                     long val = tag == CallArgTag.Int
                         ? caller.IntRegisters[intBase + i]
                         : b.HasDefaultValue ? b.DefaultIntValue : 0L;
@@ -1126,6 +1136,11 @@ public sealed partial class EmueraEngine : IDisposable
 
                 case ParamBindKind.GlobalStr0D:
                 {
+                    if (tag == CallArgTag.Omitted && !b.HasDefaultValue)
+                    {
+                        break;
+                    }
+
                     string val = tag switch
                     {
                         CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
@@ -1139,6 +1154,11 @@ public sealed partial class EmueraEngine : IDisposable
 
                 case ParamBindKind.GlobalStr1D:
                 {
+                    if (tag == CallArgTag.Omitted && !b.HasDefaultValue)
+                    {
+                        break;
+                    }
+
                     string val = tag switch
                     {
                         CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,

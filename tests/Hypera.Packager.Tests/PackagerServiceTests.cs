@@ -130,7 +130,7 @@ public sealed class PackagerServiceTests : IDisposable
         Directory.CreateDirectory(Path.Combine(gameDir, "ERB"));
         File.WriteAllText(
             Path.Combine(gameDir, "ERB", "Broken.erb"),
-            "@SYSTEM_TITLE\nCALL NON_EXISTENT_FUNC_XYZ\n");
+            "@SYSTEM_TITLE\nA:0 = NON_EXISTENT_FUNC_XYZ()\n");
 
         string outHep = Path.Combine(_tempRoot, "BrokenGame.hep");
         PackResult result = PackagerService.ExecutePack(new PackRequest(gameDir, outHep));
@@ -148,6 +148,25 @@ public sealed class PackagerServiceTests : IDisposable
             Assert.Contains("Broken.erb", formatted, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(result.Diagnostics[0].Code, formatted, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public void ExecutePack_CompatiErrorLineEnabled_SucceedsWithWarnings()
+    {
+        string gameDir = Path.Combine(_tempRoot, "CompatiErrorGame");
+        Directory.CreateDirectory(Path.Combine(gameDir, "ERB"));
+        File.WriteAllText(Path.Combine(gameDir, "emuera.config"), "解釈不可能な行があっても実行する:YES\n");
+        File.WriteAllText(
+            Path.Combine(gameDir, "ERB", "Title.erb"),
+            "@SYSTEM_TITLE\nIF 0\n    A:0 = NON_EXISTENT_EXPR_FUNC()\nENDIF\nQUIT\n");
+
+        string outHep = Path.Combine(_tempRoot, "CompatiErrorGame.hep");
+        PackResult result = PackagerService.ExecutePack(new PackRequest(gameDir, outHep));
+
+        Assert.True(result.Success, result.ErrorMessage);
+        Assert.Equal(0, result.ErrorCount);
+        Assert.True(result.WarningCount >= 1);
+        Assert.True(File.Exists(outHep));
     }
 
     [Fact]
@@ -171,7 +190,7 @@ public sealed class PackagerServiceTests : IDisposable
 
         string brokenDir = Path.Combine(_tempRoot, "CliBroken");
         Directory.CreateDirectory(Path.Combine(brokenDir, "ERB"));
-        File.WriteAllText(Path.Combine(brokenDir, "ERB", "Bad.erb"), "@SYSTEM_TITLE\nCALL MISSING_TARGET\n");
+        File.WriteAllText(Path.Combine(brokenDir, "ERB", "Bad.erb"), "@SYSTEM_TITLE\nA:0 = MISSING_TARGET()\n");
         string badHep = Path.Combine(_tempRoot, "cli_bad.hep");
 
         using var outBad = new StringWriter();

@@ -72,6 +72,14 @@ internal sealed class ModuleEmitBuilder
         _instructions[instructionIndex] = old with { Immediate = newImmediate };
     }
 
+    public void TruncateInstructions(int pc)
+    {
+        if (pc >= 0 && pc < _instructions.Count)
+        {
+            _instructions.RemoveRange(pc, _instructions.Count - pc);
+        }
+    }
+
     public int ReserveJumpTable(int count)
     {
         int tableBase = _intConstants.Count;
@@ -286,6 +294,16 @@ internal sealed class FunctionBytecodeEmitter
         _resolvedLabelPcs[labelName] = _module.CurrentPc;
     }
 
+    public int PendingLabelJumpCount => _pendingLabelJumps.Count;
+
+    public void TruncatePendingLabelJumps(int count)
+    {
+        if (count >= 0 && count < _pendingLabelJumps.Count)
+        {
+            _pendingLabelJumps.RemoveRange(count, _pendingLabelJumps.Count - count);
+        }
+    }
+
     public void EmitLabelJump(string labelName, bool isTry, bool isTryC, int catchTargetPatchGroup, SourceSpan span)
     {
         int jmpIdx = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
@@ -294,6 +312,7 @@ internal sealed class FunctionBytecodeEmitter
 
     public void ResolvePendingLabelJumps(IReadOnlyDictionary<int, int> catchGroupTargetPcs)
     {
+        int skipTrapsJump = -1;
         foreach (PendingLabelJump p in _pendingLabelJumps)
         {
             if (_resolvedLabelPcs.TryGetValue(p.LabelName, out int targetPc))
@@ -304,9 +323,30 @@ internal sealed class FunctionBytecodeEmitter
 
             if (!p.IsTry)
             {
+                string msg = $"Undefined label '${p.LabelName}' in function '@{_fn.Name}'.";
+                if (_module.Symbols.Options.CompatiErrorLine)
+                {
+                    _diagnostics.ReportWarning(
+                        "ERA1601",
+                        msg,
+                        p.Span,
+                        _fn.FilePath,
+                        null,
+                        [p.LabelName, _fn.Name]);
+                    if (skipTrapsJump < 0)
+                    {
+                        skipTrapsJump = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
+                    }
+
+                    int trapPc = _module.CurrentPc;
+                    EmitBuiltinInstruction(BuiltinInstructionKind.THROW, [new StrLiteralExpr(msg, p.Span)]);
+                    _module.PatchImmediate(p.InstructionIndex, trapPc);
+                    continue;
+                }
+
                 _diagnostics.ReportError(
                     "ERA1601",
-                    $"Undefined label '${p.LabelName}' in function '@{_fn.Name}'.",
+                    msg,
                     p.Span,
                     _fn.FilePath,
                     null,
@@ -323,6 +363,11 @@ internal sealed class FunctionBytecodeEmitter
                 // TRYGOTO to missing label: jump to the very next instruction (acts as no-op)
                 _module.PatchImmediate(p.InstructionIndex, p.InstructionIndex + 1);
             }
+        }
+
+        if (skipTrapsJump >= 0)
+        {
+            _module.PatchImmediate(skipTrapsJump, _module.CurrentPc);
         }
     }
 

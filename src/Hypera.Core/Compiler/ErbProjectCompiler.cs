@@ -156,6 +156,10 @@ public sealed class ErbProjectCompiler
         }
 
         erhCompiler.FinalizeGlobalDimDeclarations(diagnostics);
+        if (_options.CompatiErrorLine && diagnostics.HasErrors)
+        {
+            diagnostics.DowngradeErrorsFrom(0);
+        }
 
         // ---------------------------------------------------------------------
         // Phase 2: Discover .ERB Files & Scan Function Headers, Directives, Labels
@@ -167,6 +171,8 @@ public sealed class ErbProjectCompiler
         {
             int fileId = moduleBuilder.SourceMap.GetOrAddFile(erbPath);
             string text = vfs.ReadAllText(erbPath);
+            int preDiagCount = diagnostics.Count;
+            int preErrCount = diagnostics.ErrorCount;
             ImmutableArray<PreprocessedLine> lines = preprocessor.PreprocessFile(
                 fileId,
                 erbPath,
@@ -174,10 +180,19 @@ public sealed class ErbProjectCompiler
                 diagnostics,
                 symbols.IsMacroDefined,
                 isErhFile: false);
+            if (_options.CompatiErrorLine && diagnostics.ErrorCount > preErrCount)
+            {
+                diagnostics.DowngradeErrorsFrom(preDiagCount);
+            }
+
             ScanErbFileFunctions(erbPath, lines, symbols, lexer, exprParser, erhCompiler, constantFolder, diagnostics, external.IsDebugMode, parsedUnits);
         }
 
         erhCompiler.FinalizeGlobalDimDeclarations(diagnostics);
+        if (_options.CompatiErrorLine && diagnostics.HasErrors)
+        {
+            diagnostics.DowngradeErrorsFrom(0);
+        }
 
         // ---------------------------------------------------------------------
         // Phase 3: Bind Function-Static Slots & Parse @Function Parameter Lists
@@ -186,7 +201,17 @@ public sealed class ErbProjectCompiler
 
         foreach (ParsedFunctionUnit unit in parsedUnits)
         {
+            int paramDiagCount = diagnostics.Count;
+            int paramErrCount = diagnostics.ErrorCount;
             ParseFunctionParameters(unit, symbols, lexer, exprParser, constantFolder, diagnostics);
+            if (_options.CompatiErrorLine && diagnostics.ErrorCount > paramErrCount)
+            {
+                string? firstErr = diagnostics.DowngradeErrorsFrom(paramDiagCount);
+                if (!string.IsNullOrEmpty(firstErr))
+                {
+                    unit.EntryErrorTrapMessage ??= firstErr;
+                }
+            }
         }
 
         // ---------------------------------------------------------------------
@@ -195,6 +220,12 @@ public sealed class ErbProjectCompiler
         HashSet<UserFunctionSymbol>? reachableSet = ComputeReachableFunctions(parsedUnits, symbols);
 
         var descriptorsById = new FunctionDescriptor[symbols.AllFunctions.Count];
+        var missingFuncWarnedFiles = _options.FunctionNotFoundWarning == DisplayWarningFlag.ONCE
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : null;
+        var deferredMissingFuncWarnings = _options.FunctionNotFoundWarning == DisplayWarningFlag.LATER
+            ? new List<Diagnostic>()
+            : null;
 
         foreach (ParsedFunctionUnit unit in parsedUnits)
         {
@@ -208,7 +239,22 @@ public sealed class ErbProjectCompiler
                 symbols,
                 lexer,
                 exprParser,
-                diagnostics);
+                diagnostics,
+                missingFuncWarnedFiles,
+                deferredMissingFuncWarnings);
+        }
+
+        if (deferredMissingFuncWarnings is not null)
+        {
+            foreach (Diagnostic w in deferredMissingFuncWarnings)
+            {
+                diagnostics.Add(w);
+            }
+        }
+
+        if (_options.CompatiErrorLine && diagnostics.HasErrors)
+        {
+            diagnostics.DowngradeErrorsFrom(0);
         }
 
         if (throwOnError)
@@ -358,7 +404,18 @@ public sealed class ErbProjectCompiler
             {
                 dataOrCallListDepth = 0;
                 seenBodyStatementInCurrentFunc = false;
+                int hdrDiagCount = diagnostics.Count;
+                int hdrErrCount = diagnostics.ErrorCount;
                 currentUnit = ParseFunctionHeaderLine(filePath, line, trimmed, leadSkip, symbols, lexer, diagnostics, isDebugMode);
+                if (_options.CompatiErrorLine && diagnostics.ErrorCount > hdrErrCount)
+                {
+                    string? firstErr = diagnostics.DowngradeErrorsFrom(hdrDiagCount);
+                    if (currentUnit is not null && !string.IsNullOrEmpty(firstErr))
+                    {
+                        currentUnit.EntryErrorTrapMessage ??= firstErr;
+                    }
+                }
+
                 if (currentUnit is not null)
                 {
                     outputUnits.Add(currentUnit);
@@ -369,23 +426,34 @@ public sealed class ErbProjectCompiler
 
             if (currentUnit is null)
             {
+                int preFnDiag = diagnostics.Count;
+                int preFnErr = diagnostics.ErrorCount;
                 if (trimmed[0] == '#')
                 {
                     erhCompiler.ProcessHeaderLines([line], diagnostics);
-                    continue;
+                }
+                else
+                {
+                    diagnostics.ReportError(
+                        "ERA1501",
+                        "Executable statement cannot appear before the first '@Function' declaration in an ERB file.",
+                        line.CreateSpan(leadSkip, trimmed.Length),
+                        filePath,
+                        line.RawLineText);
                 }
 
-                diagnostics.ReportError(
-                    "ERA1501",
-                    "Executable statement cannot appear before the first '@Function' declaration in an ERB file.",
-                    line.CreateSpan(leadSkip, trimmed.Length),
-                    filePath,
-                    line.RawLineText);
+                if (_options.CompatiErrorLine && diagnostics.ErrorCount > preFnErr)
+                {
+                    diagnostics.DowngradeErrorsFrom(preFnDiag);
+                }
+
                 continue;
             }
 
             if (trimmed[0] == '#')
             {
+                int dirDiag = diagnostics.Count;
+                int dirErr = diagnostics.ErrorCount;
                 if (seenBodyStatementInCurrentFunc)
                 {
                     string dirText = trimmed.ToString();
@@ -396,10 +464,17 @@ public sealed class ErbProjectCompiler
                         filePath,
                         line.RawLineText,
                         [dirText, currentUnit.Symbol.Name]);
-                    continue;
+                }
+                else
+                {
+                    ParseFunctionDirectiveLine(currentUnit, line, trimmed, leadSkip, symbols, lexer, exprParser, erhCompiler, constantFolder, diagnostics);
                 }
 
-                ParseFunctionDirectiveLine(currentUnit, line, trimmed, leadSkip, symbols, lexer, exprParser, erhCompiler, constantFolder, diagnostics);
+                if (_options.CompatiErrorLine && diagnostics.ErrorCount > dirErr)
+                {
+                    diagnostics.DowngradeErrorsFrom(dirDiag);
+                }
+
                 continue;
             }
 
@@ -408,10 +483,17 @@ public sealed class ErbProjectCompiler
 
             if (trimmed[0] == '$')
             {
+                int lblDiag = diagnostics.Count;
+                int lblErr = diagnostics.ErrorCount;
                 ReadOnlySpan<char> labelSpan = trimmed[1..].Trim();
                 if (labelSpan.IsEmpty)
                 {
                     diagnostics.ReportError("ERA1600", "Empty '$' goto label name.", line.CreateSpan(leadSkip, 1), filePath, line.RawLineText);
+                    if (_options.CompatiErrorLine && diagnostics.ErrorCount > lblErr)
+                    {
+                        diagnostics.DowngradeErrorsFrom(lblDiag);
+                    }
+
                     continue;
                 }
 
@@ -451,6 +533,11 @@ public sealed class ErbProjectCompiler
                     currentUnit.Symbol.DollarLabelSpans[labelName] = lblSpan;
                 }
 
+                if (_options.CompatiErrorLine && diagnostics.ErrorCount > lblErr)
+                {
+                    diagnostics.DowngradeErrorsFrom(lblDiag);
+                }
+
                 continue;
             }
 
@@ -474,7 +561,13 @@ public sealed class ErbProjectCompiler
                 }
                 else if (spec.Kind is BuiltinInstructionKind.VARI or BuiltinInstructionKind.VARS)
                 {
+                    int varDiag = diagnostics.Count;
+                    int varErr = diagnostics.ErrorCount;
                     PreRegisterScopedVariable(currentUnit.Symbol, spec.Kind == BuiltinInstructionKind.VARS, afterKw, line, leadSkip, symbols, diagnostics, isDebugMode);
+                    if (_options.CompatiErrorLine && diagnostics.ErrorCount > varErr)
+                    {
+                        diagnostics.DowngradeErrorsFrom(varDiag);
+                    }
                 }
             }
         }
@@ -1097,6 +1190,20 @@ public sealed class ErbProjectCompiler
                 }
             }
 
+            // Upstream ErbLoader.cs:581-591: ARG, ARGS, and non-REF function-private #DIM/#DIMS
+            // (both static and dynamic) implicitly default to 0 / "" even when CompatiFuncArgOptional=NO.
+            // Global variables and LOCAL/LOCALS do NOT have an implicit default and require
+            // CompatiFuncArgOptional=YES (leaving the target unmodified when omitted).
+            bool isOwnPrivateDim = !v.IsByRef
+                && fn.PrivateVariables.TryGetValue(v.Name, out ResolvedVariable? ownPriv)
+                && ReferenceEquals(ownPriv, v)
+                && v.Scope is VariableScopeKind.FunctionStatic or VariableScopeKind.FunctionDynamic;
+            bool canHaveImplicitDefault = !v.IsByRef && (isArg || isArgs || isOwnPrivateDim);
+            if (!hasDefault && canHaveImplicitDefault)
+            {
+                hasDefault = true;
+            }
+
             fn.Parameters.Add(new ParsedFunctionParameter(paramVar, hasDefault, defInt, defStr, paramVar.Span));
 
             if (parenthesized && stream.Match(ErbTokenKind.CloseParen))
@@ -1273,7 +1380,9 @@ public sealed class ErbProjectCompiler
         SymbolTable symbols,
         ErbLexer lexer,
         ExpressionParser exprParser,
-        DiagnosticBag diagnostics)
+        DiagnosticBag diagnostics,
+        HashSet<string>? missingFuncWarnedFiles,
+        List<Diagnostic>? deferredMissingFuncWarnings)
     {
         UserFunctionSymbol fn = unit.Symbol;
         var emitter = new FunctionBytecodeEmitter(moduleBuilder, fn, lexer, exprParser, diagnostics);
@@ -1289,6 +1398,14 @@ public sealed class ErbProjectCompiler
         emitter.EmitPrologueInitializers();
         fn.RestartBodyPc = moduleBuilder.CurrentPc;
 
+        if (!string.IsNullOrEmpty(unit.EntryErrorTrapMessage))
+        {
+            emitter.EmitBuiltinInstruction(
+                BuiltinInstructionKind.THROW,
+                [new StrLiteralExpr(unit.EntryErrorTrapMessage, fn.HeaderSpan)]);
+            return emitter.FinalizeFunctionDescriptor();
+        }
+
         var fnCompiler = new FunctionStatementCompiler(
             _options,
             isDebugMode,
@@ -1299,7 +1416,9 @@ public sealed class ErbProjectCompiler
             emitter,
             fn,
             unit.BodyLines,
-            diagnostics);
+            diagnostics,
+            missingFuncWarnedFiles,
+            deferredMissingFuncWarnings);
 
         fnCompiler.CompileAllStatements();
         return emitter.FinalizeFunctionDescriptor();
@@ -1318,6 +1437,7 @@ public sealed class ErbProjectCompiler
         public PreprocessedLine HeaderLine { get; } = headerLine;
         public string RawArgsTail { get; } = rawArgsTail;
         public List<PreprocessedLine> BodyLines { get; } = [];
+        public string? EntryErrorTrapMessage { get; set; }
     }
 
     private sealed class FunctionStatementCompiler
@@ -1332,6 +1452,8 @@ public sealed class ErbProjectCompiler
         private readonly UserFunctionSymbol _fn;
         private readonly List<PreprocessedLine> _lines;
         private readonly DiagnosticBag _diagnostics;
+        private readonly HashSet<string>? _missingFuncWarnedFiles;
+        private readonly List<Diagnostic>? _deferredMissingFuncWarnings;
 
         private readonly Stack<IfBlockFrame> _ifStack = new();
         private readonly Stack<SelectCaseFrame> _selectStack = new();
@@ -1351,7 +1473,9 @@ public sealed class ErbProjectCompiler
             FunctionBytecodeEmitter emitter,
             UserFunctionSymbol fn,
             List<PreprocessedLine> lines,
-            DiagnosticBag diagnostics)
+            DiagnosticBag diagnostics,
+            HashSet<string>? missingFuncWarnedFiles,
+            List<Diagnostic>? deferredMissingFuncWarnings)
         {
             _options = options;
             _isDebugMode = isDebugMode;
@@ -1363,6 +1487,8 @@ public sealed class ErbProjectCompiler
             _fn = fn;
             _lines = lines;
             _diagnostics = diagnostics;
+            _missingFuncWarnedFiles = missingFuncWarnedFiles;
+            _deferredMissingFuncWarnings = deferredMissingFuncWarnings;
         }
 
         public void CompileAllStatements()
@@ -1373,36 +1499,97 @@ public sealed class ErbProjectCompiler
                 CompileStatementAt(ref index);
             }
 
+            int eofPc = _module.CurrentPc;
+
             while (_ifStack.Count > 0)
             {
                 IfBlockFrame open = _ifStack.Pop();
-                _diagnostics.ReportError("ERA1701", $"Unclosed 'IF' block in function '@{_fn.Name}' (missing 'ENDIF').", open.OpenSpan, _fn.FilePath, null, [_fn.Name]);
+                if (_options.CompatiErrorLine)
+                {
+                    if (open.LastFalseJumpIndex >= 0) _module.PatchImmediate(open.LastFalseJumpIndex, eofPc);
+                    foreach (int j in open.EndJumps) _module.PatchImmediate(j, eofPc);
+                    _diagnostics.ReportWarning("ERA1701", $"Unclosed 'IF' block in function '@{_fn.Name}' (missing 'ENDIF').", open.OpenSpan, _fn.FilePath, null, [_fn.Name]);
+                }
+                else
+                {
+                    _diagnostics.ReportError("ERA1701", $"Unclosed 'IF' block in function '@{_fn.Name}' (missing 'ENDIF').", open.OpenSpan, _fn.FilePath, null, [_fn.Name]);
+                }
             }
 
             while (_selectStack.Count > 0)
             {
                 SelectCaseFrame open = _selectStack.Pop();
-                _diagnostics.ReportError("ERA1702", $"Unclosed 'SELECTCASE' block in function '@{_fn.Name}' (missing 'ENDSELECT').", open.OpenSpan, _fn.FilePath, null, [_fn.Name]);
+                if (_options.CompatiErrorLine)
+                {
+                    if (open.PreCaseDispatchJumpIndex >= 0) _module.PatchImmediate(open.PreCaseDispatchJumpIndex, eofPc);
+                    if (open.PendingMissJumpIndex >= 0) _module.PatchImmediate(open.PendingMissJumpIndex, eofPc);
+                    foreach (int j in open.EndJumps) _module.PatchImmediate(j, eofPc);
+                    _diagnostics.ReportWarning("ERA1702", $"Unclosed 'SELECTCASE' block in function '@{_fn.Name}' (missing 'ENDSELECT').", open.OpenSpan, _fn.FilePath, null, [_fn.Name]);
+                }
+                else
+                {
+                    _diagnostics.ReportError("ERA1702", $"Unclosed 'SELECTCASE' block in function '@{_fn.Name}' (missing 'ENDSELECT').", open.OpenSpan, _fn.FilePath, null, [_fn.Name]);
+                }
             }
 
             while (_loopStack.Count > 0)
             {
                 LoopFrame open = _loopStack.Pop();
-                _diagnostics.ReportError("ERA1703", $"Unclosed '{open.Kind}' loop in function '@{_fn.Name}'.", open.OpenSpan, _fn.FilePath, null, [_fn.Name, open.Kind.ToString()]);
+                if (_options.CompatiErrorLine)
+                {
+                    if (open.InitJumpIndex >= 0) _module.PatchImmediate(open.InitJumpIndex, eofPc);
+                    foreach (int j in open.BreakJumps) _module.PatchImmediate(j, eofPc);
+                    foreach (int j in open.ContinueJumps) _module.PatchImmediate(j, eofPc);
+                    _diagnostics.ReportWarning("ERA1703", $"Unclosed '{open.Kind}' loop in function '@{_fn.Name}'.", open.OpenSpan, _fn.FilePath, null, [_fn.Name, open.Kind.ToString()]);
+                }
+                else
+                {
+                    _diagnostics.ReportError("ERA1703", $"Unclosed '{open.Kind}' loop in function '@{_fn.Name}'.", open.OpenSpan, _fn.FilePath, null, [_fn.Name, open.Kind.ToString()]);
+                }
             }
 
             while (_catchStack.Count > 0)
             {
                 CatchFrame open = _catchStack.Pop();
-                _diagnostics.ReportError("ERA1704", $"Unclosed '{open.OpenKeyword}' block in function '@{_fn.Name}' (missing 'CATCH'/'ENDCATCH').", open.OpenSpan, _fn.FilePath, null, [_fn.Name, open.OpenKeyword]);
+                if (_options.CompatiErrorLine)
+                {
+                    if (open.CatchEnterInsnIndex >= 0) _module.PatchImmediate(open.CatchEnterInsnIndex, eofPc);
+                    if (open.SkipCatchJumpIndex >= 0) _module.PatchImmediate(open.SkipCatchJumpIndex, eofPc);
+                    _diagnostics.ReportWarning("ERA1704", $"Unclosed '{open.OpenKeyword}' block in function '@{_fn.Name}' (missing 'CATCH'/'ENDCATCH').", open.OpenSpan, _fn.FilePath, null, [_fn.Name, open.OpenKeyword]);
+                }
+                else
+                {
+                    _diagnostics.ReportError("ERA1704", $"Unclosed '{open.OpenKeyword}' block in function '@{_fn.Name}' (missing 'CATCH'/'ENDCATCH').", open.OpenSpan, _fn.FilePath, null, [_fn.Name, open.OpenKeyword]);
+                }
             }
 
             if (_noSkipSavedRegStack.Count > 0)
             {
-                _diagnostics.ReportError("ERA1705", $"Unclosed 'NOSKIP' block in function '@{_fn.Name}' (missing 'ENDNOSKIP').", _fn.HeaderSpan, _fn.FilePath, null, [_fn.Name]);
+                if (_options.CompatiErrorLine)
+                {
+                    _diagnostics.ReportWarning("ERA1705", $"Unclosed 'NOSKIP' block in function '@{_fn.Name}' (missing 'ENDNOSKIP').", _fn.HeaderSpan, _fn.FilePath, null, [_fn.Name]);
+                }
+                else
+                {
+                    _diagnostics.ReportError("ERA1705", $"Unclosed 'NOSKIP' block in function '@{_fn.Name}' (missing 'ENDNOSKIP').", _fn.HeaderSpan, _fn.FilePath, null, [_fn.Name]);
+                }
             }
 
             _emitter.ResolvePendingLabelJumps(_catchGroupTargetPcs);
+        }
+
+        private bool TryEmitCompatiHeaderTrap(int prevDiagCount, int prevErrCount, SourceSpan span)
+        {
+            if (!_options.CompatiErrorLine || _diagnostics.ErrorCount <= prevErrCount)
+            {
+                return false;
+            }
+
+            string firstErr = _diagnostics.DowngradeErrorsFrom(prevDiagCount) ?? "Compile error line.";
+            _emitter.EmitBuiltinInstruction(
+                BuiltinInstructionKind.THROW,
+                [new StrLiteralExpr(firstErr, span)]);
+            return true;
         }
 
         private void CompileStatementAt(ref int index)
@@ -1420,24 +1607,56 @@ public sealed class ErbProjectCompiler
             SourceSpan lineSpan = line.CreateSpan(leadSkip, trimmed.Length);
             _module.MarkSourceLocation(line.FileId, line.LineNo);
 
-            // Reject statements positioned directly between SELECTCASE and its first CASE / CASEELSE!
-            if (_selectStack.Count > 0 && !_selectStack.Peek().HasSeenAnyClause)
+            if (!_options.CompatiErrorLine)
             {
-                ReadFirstKeyword(trimmed, out ReadOnlySpan<char> peekKw, out _);
-                StringComparison sc = _options.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
-                if (!peekKw.Equals("CASE", sc) && !peekKw.Equals("CASEELSE", sc) && !peekKw.Equals("ENDSELECT", sc))
-                {
-                    _diagnostics.ReportError(
-                        "ERA1710",
-                        "Statements cannot appear between 'SELECTCASE' and the first 'CASE' or 'CASEELSE'.",
-                        lineSpan,
-                        _fn.FilePath);
-                    index++;
-                    return;
-                }
+                CompileStatementCore(ref index, line, trimmed, leadSkip, col1Based, lineSpan);
+                return;
             }
 
-            // 1. $Label declaration
+            int prevDiagCount = _diagnostics.Count;
+            int prevErrCount = _diagnostics.ErrorCount;
+            int prevPc = _module.CurrentPc;
+            int prevLabelJumps = _emitter.PendingLabelJumpCount;
+            var regMark = _emitter.MarkTempRegs();
+            int ifDepth = _ifStack.Count;
+            int selectDepth = _selectStack.Count;
+            int loopDepth = _loopStack.Count;
+            int catchDepth = _catchStack.Count;
+            int noSkipDepth = _noSkipSavedRegStack.Count;
+
+            CompileStatementCore(ref index, line, trimmed, leadSkip, col1Based, lineSpan);
+
+            if (_diagnostics.ErrorCount > prevErrCount)
+            {
+                string firstErr = _diagnostics.DowngradeErrorsFrom(prevDiagCount) ?? "Compile error line.";
+                bool stacksUnchanged = _ifStack.Count == ifDepth
+                    && _selectStack.Count == selectDepth
+                    && _loopStack.Count == loopDepth
+                    && _catchStack.Count == catchDepth
+                    && _noSkipSavedRegStack.Count == noSkipDepth;
+
+                if (stacksUnchanged)
+                {
+                    _module.TruncateInstructions(prevPc);
+                    _emitter.TruncatePendingLabelJumps(prevLabelJumps);
+                    _emitter.ReleaseTempRegs(regMark);
+                }
+
+                _emitter.EmitBuiltinInstruction(
+                    BuiltinInstructionKind.THROW,
+                    [new StrLiteralExpr(firstErr, lineSpan)]);
+            }
+        }
+
+        private void CompileStatementCore(
+            ref int index,
+            PreprocessedLine line,
+            ReadOnlySpan<char> trimmed,
+            int leadSkip,
+            int col1Based,
+            SourceSpan lineSpan)
+        {
+            // 1. $Label declaration — allowed anywhere in a function body, including between SELECTCASE and its first CASE
             if (trimmed[0] == '$')
             {
                 ReadOnlySpan<char> labelSpan = trimmed[1..].Trim();
@@ -1452,12 +1671,47 @@ public sealed class ErbProjectCompiler
                 string labelName = labelSpan[..endId].ToString();
                 if (!string.IsNullOrEmpty(labelName))
                 {
-                    _emitter.RecordLabelPc(labelName);
-                    _fn.DollarLabels[labelName] = _module.CurrentPc;
+                    if (_selectStack.Count > 0 && !_selectStack.Peek().HasSeenAnyClause)
+                    {
+                        // Upstream semantics: a $label between SELECTCASE and the first CASE is reachable via GOTO,
+                        // hits the immediately following CASE boundary, and jumps past ENDSELECT without re-dispatching.
+                        // Normal SELECTCASE flow jumps over pre-CASE labels directly to the first CASE condition check.
+                        SelectCaseFrame selFrame = _selectStack.Peek();
+                        if (selFrame.PreCaseDispatchJumpIndex < 0)
+                        {
+                            selFrame.PreCaseDispatchJumpIndex = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
+                        }
+
+                        _emitter.RecordLabelPc(labelName);
+                        _fn.DollarLabels[labelName] = _module.CurrentPc;
+                        selFrame.EndJumps.Add(_module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0)));
+                    }
+                    else
+                    {
+                        _emitter.RecordLabelPc(labelName);
+                        _fn.DollarLabels[labelName] = _module.CurrentPc;
+                    }
                 }
 
                 index++;
                 return;
+            }
+
+            // Reject executable statements positioned directly between SELECTCASE and its first CASE / CASEELSE!
+            if (_selectStack.Count > 0 && !_selectStack.Peek().HasSeenAnyClause)
+            {
+                ReadFirstKeyword(trimmed, out ReadOnlySpan<char> peekKw, out _);
+                StringComparison sc = _options.IgnoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+                if (!peekKw.Equals("CASE", sc) && !peekKw.Equals("CASEELSE", sc) && !peekKw.Equals("ENDSELECT", sc))
+                {
+                    _diagnostics.ReportError(
+                        "ERA1710",
+                        "Statements cannot appear between 'SELECTCASE' and the first 'CASE' or 'CASEELSE'.",
+                        lineSpan,
+                        _fn.FilePath);
+                    index++;
+                    return;
+                }
             }
 
             // 2. Prefix ++ / -- statement
@@ -1551,6 +1805,10 @@ public sealed class ErbProjectCompiler
                 {
                     argSpan = TrimSpaces(rawAfterKw);
                     leadArgSkip = rawAfterKw.Length - TrimLeadingSpaces(rawAfterKw).Length;
+                    if (!argSpan.IsEmpty && IsCommentStartAt(argSpan, 0, _options.EnableSpecialCommentPrefixes, _isDebugMode))
+                    {
+                        argSpan = ReadOnlySpan<char>.Empty;
+                    }
                 }
 
                 int argCol1Based = rawAfterKw.IsEmpty ? col1Based + kw.Length : col1Based + kw.Length + leadArgSkip;
@@ -1564,7 +1822,7 @@ public sealed class ErbProjectCompiler
                     || rawAfterKw[0] is ' ' or '\t' or '('
                     || (_options.SystemAllowFullSpace && rawAfterKw[0] == '\u3000')
                     || IsCommentStartAt(rawAfterKw, 0, _options.EnableSpecialCommentPrefixes, _isDebugMode))
-                && !LooksLikeAssignmentLine(trimmed, _options.EnableSpecialCommentPrefixes, _isDebugMode)
+                && !LooksLikeAssignmentLine(trimmed, _options.SystemAllowFullSpace, _options.EnableSpecialCommentPrefixes, _isDebugMode)
                 && CanResolveAsExpressionMethod(kw))
             {
                 index++;
@@ -1613,42 +1871,147 @@ public sealed class ErbProjectCompiler
         // Assignments & Prefix/Postfix IncDec
         // ---------------------------------------------------------------------
 
-        private static bool LooksLikeAssignmentLine(ReadOnlySpan<char> trimmed, bool enableSpecialPrefixes, bool isDebugMode)
+        private static bool LooksLikeAssignmentLine(
+            ReadOnlySpan<char> trimmed,
+            bool allowFullSpace,
+            bool enableSpecialPrefixes,
+            bool isDebugMode)
         {
-            int depth = 0;
-            for (int i = 0; i < trimmed.Length; i++)
+            int len = trimmed.Length;
+            if (len == 0)
             {
-                if (TrySkipStringLiteral(trimmed, ref i))
+                return false;
+            }
+
+            // Scan ONLY the LHS grammar: IDENT ('@' IDENT)? (':' subscript)*
+            int i = 0;
+            if (!(char.IsLetter(trimmed[0]) || trimmed[0] == '_' || trimmed[0] > 0x7F))
+            {
+                return false;
+            }
+
+            i++;
+            while (i < len && (char.IsLetterOrDigit(trimmed[i]) || trimmed[i] == '_' || trimmed[i] > 0x7F))
+            {
+                i++;
+            }
+
+            if (i < len && trimmed[i] == '@')
+            {
+                i++;
+                if (i >= len || !(char.IsLetter(trimmed[i]) || trimmed[i] == '_' || trimmed[i] > 0x7F))
                 {
-                    i--;
-                    continue;
+                    return false;
                 }
 
-                char c = trimmed[i];
-                if (c is '(' or '[') depth++;
-                else if (c is ')' or ']' && depth > 0) depth--;
-                else if (depth == 0)
+                while (i < len && (char.IsLetterOrDigit(trimmed[i]) || trimmed[i] == '_' || trimmed[i] > 0x7F))
                 {
-                    if (c == ';')
+                    i++;
+                }
+            }
+
+            while (i < len && trimmed[i] == ':')
+            {
+                i++;
+                if (i >= len)
+                {
+                    return false;
+                }
+
+                if (trimmed[i] is '(' or '[')
+                {
+                    int depth = 0;
+                    while (i < len)
                     {
-                        if (IsCommentStartAt(trimmed, i, enableSpecialPrefixes, isDebugMode))
+                        if (TrySkipStringLiteral(trimmed, ref i))
                         {
-                            return false;
+                            continue;
                         }
 
-                        i += 2;
-                        continue;
+                        char sc = trimmed[i++];
+                        if (sc is '(' or '[')
+                        {
+                            depth++;
+                        }
+                        else if (sc is ')' or ']')
+                        {
+                            depth--;
+                            if (depth == 0)
+                            {
+                                break;
+                            }
+                        }
                     }
 
-                    if ((c == '=' && (i == 0 || trimmed[i - 1] is not ('!' or '<' or '>')
-                            || (i >= 2 && ((trimmed[i - 2] == '<' && trimmed[i - 1] == '<') || (trimmed[i - 2] == '>' && trimmed[i - 1] == '>')))))
-                        || (c == '\'' && i + 1 < trimmed.Length && trimmed[i + 1] == '=')
-                        || (c == '+' && i + 1 < trimmed.Length && trimmed[i + 1] == '+')
-                        || (c == '-' && i + 1 < trimmed.Length && trimmed[i + 1] == '-'))
+                    if (depth != 0)
                     {
-                        return true;
+                        return false;
                     }
                 }
+                else if (TrySkipStringLiteral(trimmed, ref i))
+                {
+                    // String or @"..." literal subscript consumed
+                }
+                else if (char.IsLetterOrDigit(trimmed[i]) || trimmed[i] == '_' || trimmed[i] > 0x7F)
+                {
+                    while (i < len && (char.IsLetterOrDigit(trimmed[i]) || trimmed[i] == '_' || trimmed[i] > 0x7F))
+                    {
+                        i++;
+                    }
+                }
+                else
+                {
+                    return false;
+                }
+            }
+
+            while (i < len && (trimmed[i] == ' ' || trimmed[i] == '\t' || (allowFullSpace && trimmed[i] == '\u3000')))
+            {
+                i++;
+            }
+
+            if (i >= len)
+            {
+                return false;
+            }
+
+            char c = trimmed[i];
+            if (c == '=')
+            {
+                // '=' or legacy '==' assignment
+                return true;
+            }
+
+            if (c == '\'' && i + 1 < len && trimmed[i + 1] == '=')
+            {
+                // String expression assignment '=
+                return true;
+            }
+
+            if (i + 1 < len && trimmed[i + 1] == '=' && c is '+' or '-' or '*' or '/' or '%' or '&' or '|' or '^')
+            {
+                // Compound assignment +=, -=, *=, /=, %=, &=, |=, ^=
+                return true;
+            }
+
+            if (i + 2 < len
+                && trimmed[i + 2] == '='
+                && ((c == '<' && trimmed[i + 1] == '<') || (c == '>' && trimmed[i + 1] == '>')))
+            {
+                // Shift compound assignment <<= or >>=
+                return true;
+            }
+
+            if (i + 1 < len && ((c == '+' && trimmed[i + 1] == '+') || (c == '-' && trimmed[i + 1] == '-')))
+            {
+                // Postfix ++ / -- statement must be followed only by whitespace or EOL/comment
+                int j = i + 2;
+                while (j < len && (trimmed[j] == ' ' || trimmed[j] == '\t' || (allowFullSpace && trimmed[j] == '\u3000')))
+                {
+                    j++;
+                }
+
+                return j >= len || IsCommentStartAt(trimmed, j, enableSpecialPrefixes, isDebugMode);
             }
 
             return false;
@@ -1656,12 +2019,13 @@ public sealed class ErbProjectCompiler
 
         private bool CanResolveAsExpressionMethod(string name)
         {
+            bool ignoreFuncCase = _options.IgnoreCase && !_options.CompatiFunctionNoIgnoreCase;
             if (_options.AllowFunctionOverloading && _symbols.TryResolveCallableFunction(name) is { IsMethod: true })
             {
                 return true;
             }
 
-            if (BuiltinMethodCatalog.TryGet(name, _options.IgnoreCase, out _))
+            if (BuiltinMethodCatalog.TryGet(name, ignoreFuncCase, out _))
             {
                 return true;
             }
@@ -2298,10 +2662,6 @@ public sealed class ErbProjectCompiler
 
             switch (spec.Kind)
             {
-                case BuiltinInstructionKind.SET:
-                    CompileAssignmentStatement(line, argSpan, argCol, lineSpan);
-                    return;
-
                 case BuiltinInstructionKind.VARI:
                 case BuiltinInstructionKind.VARS:
                     CompileScopedVarRuntimeInit(spec.Kind == BuiltinInstructionKind.VARS, line, argSpan, argCol, lineSpan);
@@ -2881,12 +3241,6 @@ public sealed class ErbProjectCompiler
 
                 case BuiltinInstructionKind.PUTFORM:
                 {
-                    if (!_fn.Name.Equals("SAVEINFO", StringComparison.OrdinalIgnoreCase))
-                    {
-                        _diagnostics.ReportError("ERA1573", "'PUTFORM' can only be used inside '@SAVEINFO'.", lineSpan, _fn.FilePath);
-                        return;
-                    }
-
                     StrFormExpr form = ParseFormString(argSpan.ToString(), line, argCol, lineSpan);
                     _emitter.EmitBuiltinInstruction(BuiltinInstructionKind.PUTFORM, [form]);
                     return;
@@ -3340,7 +3694,14 @@ public sealed class ErbProjectCompiler
 
         private void CompileIfOpen(PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
         {
+            int prevDiag = _diagnostics.Count;
+            int prevErr = _diagnostics.ErrorCount;
             ExprNode cond = ParseSingleIntArg("IF", line, argSpan, argCol, lineSpan);
+            if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
+            {
+                cond = new IntLiteralExpr(0, lineSpan);
+            }
+
             var mark = _emitter.MarkTempRegs();
             ushort condReg = _emitter.EmitExprToIntReg(cond);
             int jmpFalse = _module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, condReg, immediate: 0));
@@ -3367,7 +3728,14 @@ public sealed class ErbProjectCompiler
             frame.EndJumps.Add(_module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0)));
             _module.PatchImmediate(frame.LastFalseJumpIndex, _module.CurrentPc);
 
+            int prevDiag = _diagnostics.Count;
+            int prevErr = _diagnostics.ErrorCount;
             ExprNode cond = ParseSingleIntArg("ELSEIF", line, argSpan, argCol, lineSpan);
+            if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
+            {
+                cond = new IntLiteralExpr(0, lineSpan);
+            }
+
             var mark = _emitter.MarkTempRegs();
             ushort condReg = _emitter.EmitExprToIntReg(cond);
             frame.LastFalseJumpIndex = _module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, condReg, immediate: 0));
@@ -3418,7 +3786,19 @@ public sealed class ErbProjectCompiler
 
         private void CompileSif(PreprocessedLine sifLine, ReadOnlySpan<char> argSpan, int argCol, SourceSpan sifSpan, ref int nextIndex)
         {
+            int prevDiag = _diagnostics.Count;
+            int prevErr = _diagnostics.ErrorCount;
             ExprNode cond = ParseSingleIntArg("SIF", sifLine, argSpan, argCol, sifSpan);
+            if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, sifSpan))
+            {
+                // Skip the SIF target line without emitting it so source-map PC monotonicity is preserved.
+                if (nextIndex < _lines.Count)
+                {
+                    nextIndex++;
+                }
+
+                return;
+            }
 
             if (nextIndex >= _lines.Count)
             {
@@ -3478,12 +3858,19 @@ public sealed class ErbProjectCompiler
                 return;
             }
 
+            int prevDiag = _diagnostics.Count;
+            int prevErr = _diagnostics.ErrorCount;
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, lineSpan);
             ExprNode subject = _exprParser.ParseExpression(ts, _fn, _fn.FilePath, _diagnostics);
             if (!ts.IsAtEnd)
             {
                 string tok = ts.Current.Text ?? ts.Current.Kind.ToString();
                 _diagnostics.ReportError("ERA1741", $"Unexpected token '{tok}' in 'SELECTCASE'.", ts.Current.Span, _fn.FilePath, null, [tok]);
+            }
+
+            if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
+            {
+                subject = new IntLiteralExpr(0, lineSpan);
             }
 
             ushort subjectReg;
@@ -3525,10 +3912,22 @@ public sealed class ErbProjectCompiler
                     frame.PendingMissJumpIndex = -1;
                 }
             }
+            else if (frame.PreCaseDispatchJumpIndex >= 0)
+            {
+                _module.PatchImmediate(frame.PreCaseDispatchJumpIndex, _module.CurrentPc);
+                frame.PreCaseDispatchJumpIndex = -1;
+            }
 
             frame.HasSeenAnyClause = true;
+            int prevDiag = _diagnostics.Count;
+            int prevErr = _diagnostics.ErrorCount;
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, lineSpan);
             ImmutableArray<CaseClauseCondition> conditions = _exprParser.ParseCaseClauseConditions(ts, frame.SubjectKind, _fn, _fn.FilePath, _diagnostics);
+            if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
+            {
+                frame.PendingMissJumpIndex = _module.Emit(Instruction.Simple(OpCode.Jump, immediate: 0));
+                return;
+            }
 
             var matchBodyJumps = new List<int>(conditions.Length);
             foreach (CaseClauseCondition c in conditions)
@@ -3648,6 +4047,11 @@ public sealed class ErbProjectCompiler
                     frame.PendingMissJumpIndex = -1;
                 }
             }
+            else if (frame.PreCaseDispatchJumpIndex >= 0)
+            {
+                _module.PatchImmediate(frame.PreCaseDispatchJumpIndex, _module.CurrentPc);
+                frame.PreCaseDispatchJumpIndex = -1;
+            }
 
             frame.HasSeenAnyClause = true;
             frame.HasSeenCaseElse = true;
@@ -3663,6 +4067,11 @@ public sealed class ErbProjectCompiler
 
             SelectCaseFrame frame = _selectStack.Pop();
             int endPc = _module.CurrentPc;
+            if (frame.PreCaseDispatchJumpIndex >= 0)
+            {
+                _module.PatchImmediate(frame.PreCaseDispatchJumpIndex, endPc);
+            }
+
             if (frame.PendingMissJumpIndex >= 0)
             {
                 _module.PatchImmediate(frame.PendingMissJumpIndex, endPc);
@@ -3678,6 +4087,8 @@ public sealed class ErbProjectCompiler
 
         private void CompileForOpen(PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
         {
+            int prevDiag = _diagnostics.Count;
+            int prevErr = _diagnostics.ErrorCount;
             TokenStream ts = MakeStream(argSpan.ToString(), line, argCol, lineSpan);
             VariableAccessExpr? counterVar = _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
             if (counterVar is null)
@@ -3705,7 +4116,7 @@ public sealed class ErbProjectCompiler
             }
 
             ExprNode endExpr = ParseCommaItemInt(ts);
-            ExprNode stepExpr = ts.Match(ErbTokenKind.Comma)
+            ExprNode stepExpr = ts.Match(ErbTokenKind.Comma) && !ts.IsAtEnd
                 ? ParseCommaItemInt(ts)
                 : new IntLiteralExpr(1, lineSpan);
 
@@ -3713,6 +4124,13 @@ public sealed class ErbProjectCompiler
             {
                 string tok = ts.Current.Text ?? ts.Current.Kind.ToString();
                 _diagnostics.ReportError("ERA1753", $"Unexpected token '{tok}' in 'FOR' header.", ts.Current.Span, _fn.FilePath, null, [tok]);
+            }
+
+            if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
+            {
+                startExpr = new IntLiteralExpr(0, lineSpan);
+                endExpr = new IntLiteralExpr(0, lineSpan);
+                stepExpr = new IntLiteralExpr(1, lineSpan);
             }
 
             ushort cntReg = _emitter.AllocateIntReg();
@@ -3772,7 +4190,14 @@ public sealed class ErbProjectCompiler
 
         private void CompileRepeatOpen(PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
         {
+            int prevDiag = _diagnostics.Count;
+            int prevErr = _diagnostics.ErrorCount;
             ExprNode countExpr = ParseSingleIntArg("REPEAT", line, argSpan, argCol, lineSpan);
+            if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
+            {
+                countExpr = new IntLiteralExpr(0, lineSpan);
+            }
+
             ushort endReg = _emitter.AllocateIntReg();
             _emitter.EmitIntExprInto(countExpr, endReg);
             int initIdx = _module.Emit(Instruction.Reg1(OpCode.RepeatInit, endReg, immediate: 0, aux: 0));
@@ -3813,7 +4238,14 @@ public sealed class ErbProjectCompiler
         private void CompileWhileOpen(PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
         {
             int condStartPc = _module.CurrentPc;
+            int prevDiag = _diagnostics.Count;
+            int prevErr = _diagnostics.ErrorCount;
             ExprNode condExpr = ParseSingleIntArg("WHILE", line, argSpan, argCol, lineSpan);
+            if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
+            {
+                condExpr = new IntLiteralExpr(0, lineSpan);
+            }
+
             var mark = _emitter.MarkTempRegs();
             ushort condReg = _emitter.EmitExprToIntReg(condExpr);
             int jmpExit = _module.Emit(Instruction.Reg1(OpCode.JumpIfFalse, condReg, immediate: 0));
@@ -3872,7 +4304,14 @@ public sealed class ErbProjectCompiler
                 _module.PatchImmediate(cj, condPc);
             }
 
+            int prevDiag = _diagnostics.Count;
+            int prevErr = _diagnostics.ErrorCount;
             ExprNode condExpr = ParseSingleIntArg("LOOP", line, argSpan, argCol, lineSpan);
+            if (TryEmitCompatiHeaderTrap(prevDiag, prevErr, lineSpan))
+            {
+                condExpr = new IntLiteralExpr(0, lineSpan);
+            }
+
             var mark = _emitter.MarkTempRegs();
             ushort condReg = _emitter.EmitExprToIntReg(condExpr);
             _module.Emit(Instruction.Reg1(OpCode.JumpIfTrue, condReg, immediate: frame.BodyStartPc));
@@ -4120,13 +4559,21 @@ public sealed class ErbProjectCompiler
             {
                 if (!isTry)
                 {
-                    _diagnostics.ReportError(
+                    ReportMissingFunctionWarning(
                         "ERA1612",
                         $"Undefined function '@{rawName}' in '{spec.Name}'.",
                         lineSpan,
-                        _fn.FilePath,
-                        null,
                         [spec.Name, rawName]);
+
+                    ImmutableArray<ExprNode?> lateArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
+                    _emitter.EmitDynamicUserCall(
+                        new StrLiteralExpr(rawName, lineSpan),
+                        lateArgs,
+                        dstReturnReg: 0,
+                        expectsStr: false,
+                        isMethodCall: false,
+                        isTry: false,
+                        isJump: isJump);
                     return;
                 }
 
@@ -4413,7 +4860,8 @@ public sealed class ErbProjectCompiler
                 return;
             }
 
-            if (BuiltinMethodCatalog.TryGet(rawName, _options.IgnoreCase, out BuiltinMethodSpec? bm) && bm is not null)
+            bool ignoreFuncCase = _options.IgnoreCase && !_options.CompatiFunctionNoIgnoreCase;
+            if (BuiltinMethodCatalog.TryGet(rawName, ignoreFuncCase, out BuiltinMethodSpec? bm) && bm is not null)
             {
                 CompileBareMethodCallStatement(rawName, argSpan[rawName.Length..], line, argCol, lineSpan);
                 return;
@@ -4421,7 +4869,74 @@ public sealed class ErbProjectCompiler
 
             if (!isTry)
             {
-                _diagnostics.ReportError("ERA1616", $"Undefined '#FUNCTION(S)' method '{rawName}' in 'CALLF'.", lineSpan, _fn.FilePath, null, [rawName]);
+                ReportMissingFunctionWarning(
+                    "ERA1616",
+                    $"Undefined '#FUNCTION(S)' method '{rawName}' in 'CALLF'.",
+                    lineSpan,
+                    [rawName]);
+
+                ImmutableArray<ExprNode?> lateArgs = ParseCallRawArgsList(line, rawArgs, argCol + argsOffset, targetFn: null, lineSpan);
+                var mark = _emitter.MarkTempRegs();
+                ushort dstInt = _emitter.AllocateIntReg();
+                _emitter.EmitDynamicUserCall(
+                    new StrLiteralExpr(rawName, lineSpan),
+                    lateArgs,
+                    dstReturnReg: dstInt,
+                    expectsStr: false,
+                    isMethodCall: true,
+                    isTry: false,
+                    isJump: false);
+                StoreIntoResult0(dstInt);
+                _emitter.ReleaseTempRegs(mark);
+            }
+        }
+
+        private void ReportMissingFunctionWarning(
+            string code,
+            string message,
+            SourceSpan span,
+            ImmutableArray<string> arguments)
+        {
+            switch (_options.FunctionNotFoundWarning)
+            {
+                case DisplayWarningFlag.IGNORE:
+                    return;
+
+                case DisplayWarningFlag.ONCE:
+                {
+                    string fileKey = _fn.FilePath ?? string.Empty;
+                    if (_missingFuncWarnedFiles is not null && !_missingFuncWarnedFiles.Add(fileKey))
+                    {
+                        return;
+                    }
+
+                    _diagnostics.ReportWarning(code, message, span, _fn.FilePath, null, arguments);
+                    return;
+                }
+
+                case DisplayWarningFlag.LATER:
+                    if (_deferredMissingFuncWarnings is not null)
+                    {
+                        _deferredMissingFuncWarnings.Add(new Diagnostic(
+                            code,
+                            DiagnosticSeverity.Warning,
+                            message,
+                            span,
+                            _fn.FilePath,
+                            null,
+                            arguments));
+                    }
+                    else
+                    {
+                        _diagnostics.ReportWarning(code, message, span, _fn.FilePath, null, arguments);
+                    }
+
+                    return;
+
+                case DisplayWarningFlag.DISPLAY:
+                default:
+                    _diagnostics.ReportWarning(code, message, span, _fn.FilePath, null, arguments);
+                    return;
             }
         }
 
@@ -4816,15 +5331,19 @@ public sealed class ErbProjectCompiler
             VariableAccessExpr? outNum = null;
             if (ts.Match(ErbTokenKind.Comma))
             {
-                outArr = _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
+                outArr = ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd
+                    ? null
+                    : _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
                 if (ts.Match(ErbTokenKind.Comma))
                 {
-                    outNum = _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
+                    outNum = ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd
+                        ? null
+                        : _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
                 }
             }
 
             var args = new List<ExprNode?> { strExpr };
-            if (outArr is not null)
+            if (outArr is not null || outNum is not null)
             {
                 args.Add(outArr);
                 if (outNum is not null)
@@ -4852,13 +5371,13 @@ public sealed class ErbProjectCompiler
                     if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) _ = ParseCommaItemStr(ts);
                     if (ts.Match(ErbTokenKind.Comma))
                     {
-                        hExpr = ParseMixedNumInt(ts);
+                        if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) hExpr = ParseMixedNumInt(ts);
                         if (ts.Match(ErbTokenKind.Comma))
                         {
-                            wExpr = ParseMixedNumInt(ts);
+                            if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) wExpr = ParseMixedNumInt(ts);
                             if (ts.Match(ErbTokenKind.Comma))
                             {
-                                yExpr = ParseMixedNumInt(ts);
+                                if (ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd) yExpr = ParseMixedNumInt(ts);
                             }
                         }
                     }
@@ -5294,13 +5813,15 @@ public sealed class ErbProjectCompiler
             var args = new List<ExprNode?> { dst };
             if (ts.Match(ErbTokenKind.Comma))
             {
-                args.Add(ts.Current.Kind == ErbTokenKind.Comma ? null : (dst.ValueKind == VariableValueKind.Str ? ParseCommaItemStr(ts) : ParseCommaItemInt(ts)));
+                args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd
+                    ? null
+                    : (dst.ValueKind == VariableValueKind.Str ? ParseCommaItemStr(ts) : ParseCommaItemInt(ts)));
                 if (ts.Match(ErbTokenKind.Comma))
                 {
-                    args.Add(ts.Current.Kind == ErbTokenKind.Comma ? null : ParseCommaItemInt(ts));
+                    args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd ? null : ParseCommaItemInt(ts));
                     if (ts.Match(ErbTokenKind.Comma))
                     {
-                        args.Add(ParseCommaItemInt(ts));
+                        args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd ? null : ParseCommaItemInt(ts));
                     }
                 }
             }
@@ -5322,22 +5843,55 @@ public sealed class ErbProjectCompiler
             var args = new List<ExprNode?> { dst };
             if (ts.Match(ErbTokenKind.Comma))
             {
-                args.Add(ts.Current.Kind == ErbTokenKind.Comma ? null : ParseCommaItemInt(ts));
+                args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd
+                    ? null
+                    : ParseCVarSetIndexArg(ts, dst.Variable));
                 if (ts.Match(ErbTokenKind.Comma))
                 {
-                    args.Add(ts.Current.Kind == ErbTokenKind.Comma ? null : (dst.ValueKind == VariableValueKind.Str ? ParseCommaItemStr(ts) : ParseCommaItemInt(ts)));
+                    args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd
+                        ? null
+                        : (dst.ValueKind == VariableValueKind.Str ? ParseCommaItemStr(ts) : ParseCommaItemInt(ts)));
                     if (ts.Match(ErbTokenKind.Comma))
                     {
-                        args.Add(ts.Current.Kind == ErbTokenKind.Comma ? null : ParseCommaItemInt(ts));
+                        args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd ? null : ParseCommaItemInt(ts));
                         if (ts.Match(ErbTokenKind.Comma))
                         {
-                            args.Add(ParseCommaItemInt(ts));
+                            args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd ? null : ParseCommaItemInt(ts));
                         }
                     }
                 }
             }
 
             _emitter.EmitBuiltinInstruction(BuiltinInstructionKind.CVARSET, args, static idx => idx == 0);
+        }
+
+        private ExprNode ParseCVarSetIndexArg(TokenStream ts, ResolvedVariable dstVar)
+        {
+            ExprNode expr = _exprParser.ParseExpression(ts, _fn, _fn.FilePath, _diagnostics, stopAtComma: true);
+            if (expr.ValueKind == VariableValueKind.Int)
+            {
+                return expr;
+            }
+
+            if (expr is StrLiteralExpr constKey)
+            {
+                if (_symbols.External.KeywordResolver is not null
+                    && _symbols.External.KeywordResolver(dstVar.Name, 1, constKey.Value, out long resolvedIdx))
+                {
+                    return new IntLiteralExpr(resolvedIdx, expr.Span);
+                }
+
+                _diagnostics.ReportError(
+                    "ERA1434",
+                    $"Keyword '{constKey.Value}' is not defined for variable '{dstVar.Name}' dimension 1.",
+                    expr.Span,
+                    _fn.FilePath,
+                    null,
+                    [constKey.Value, dstVar.Name, "1"]);
+                return new IntLiteralExpr(0, expr.Span);
+            }
+
+            return new KeywordSubscriptExpr(dstVar.Name, 1, expr, expr.Span);
         }
 
         private void CompileArrayShift(PreprocessedLine line, ReadOnlySpan<char> argSpan, int argCol, SourceSpan lineSpan)
@@ -5351,10 +5905,10 @@ public sealed class ErbProjectCompiler
             var args = new List<ExprNode?> { arr, shift, def };
             if (ts.Match(ErbTokenKind.Comma))
             {
-                args.Add(ParseCommaItemInt(ts));
+                args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd ? null : ParseCommaItemInt(ts));
                 if (ts.Match(ErbTokenKind.Comma))
                 {
-                    args.Add(ParseCommaItemInt(ts));
+                    args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd ? null : ParseCommaItemInt(ts));
                 }
             }
 
@@ -5391,10 +5945,10 @@ public sealed class ErbProjectCompiler
                 args.Add(new IntLiteralExpr(order, lineSpan));
                 if (ts.Match(ErbTokenKind.Comma))
                 {
-                    args.Add(ParseCommaItemInt(ts));
+                    args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd ? null : ParseCommaItemInt(ts));
                     if (ts.Match(ErbTokenKind.Comma))
                     {
-                        args.Add(ParseCommaItemInt(ts));
+                        args.Add(ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd ? null : ParseCommaItemInt(ts));
                     }
                 }
             }
@@ -5417,11 +5971,15 @@ public sealed class ErbProjectCompiler
             var args = new List<ExprNode?> { src, delim };
             if (ts.Match(ErbTokenKind.Comma))
             {
-                VariableAccessExpr? dstArr = _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
+                VariableAccessExpr? dstArr = ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd
+                    ? null
+                    : _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
                 args.Add(dstArr);
                 if (ts.Match(ErbTokenKind.Comma))
                 {
-                    VariableAccessExpr? dstCnt = _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
+                    VariableAccessExpr? dstCnt = ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd
+                        ? null
+                        : _exprParser.ParseVariableLValue(ts, _fn, _fn.FilePath, _diagnostics);
                     args.Add(dstCnt);
                 }
             }
@@ -5528,10 +6086,15 @@ public sealed class ErbProjectCompiler
             ExprNode defVal = new IntLiteralExpr(0, lineSpan);
             while (ts.Match(ErbTokenKind.Comma))
             {
+                if (ts.Current.Kind == ErbTokenKind.Comma || ts.IsAtEnd)
+                {
+                    continue;
+                }
+
                 if (ts.Current.Kind == ErbTokenKind.Identifier && ts.Current.Text is not null && ts.Current.Text.Equals("DEFAULT", StringComparison.OrdinalIgnoreCase))
                 {
                     ts.Advance();
-                    if (ts.Match(ErbTokenKind.Comma))
+                    if (ts.Match(ErbTokenKind.Comma) && ts.Current.Kind != ErbTokenKind.Comma && !ts.IsAtEnd)
                     {
                         defVal = _exprParser.ParseExpression(ts, _fn, _fn.FilePath, _diagnostics, stopAtComma: true);
                     }
@@ -6085,6 +6648,7 @@ public sealed class ErbProjectCompiler
             public ushort SubjectReg { get; } = subjectReg;
             public bool HasSeenAnyClause { get; set; }
             public bool HasSeenCaseElse { get; set; }
+            public int PreCaseDispatchJumpIndex { get; set; } = -1;
             public int PendingMissJumpIndex { get; set; } = -1;
             public List<int> EndJumps { get; } = [];
         }

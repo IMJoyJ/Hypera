@@ -133,8 +133,8 @@ public static class BuiltinInstructionCatalog
 
         var list = new List<BuiltinInstructionSpec>(306);
 
-        // Assignment
-        list.Add(new(BuiltinInstructionKind.SET, "SET", InstructionArgumentPattern.Assignment, Safe));
+        // Note: BuiltinInstructionKind.SET is an internal assignment bytecode marker, never a user keyword
+        // (matching upstream FunctionIdentifier.cs where setFunc is never registered in funcDic).
 
         // Programmatically register all 84 PRINT* / PRINTSINGLE* / PRINTC* / PRINTN* variants with exact flags!
         BuiltinInstructionKind[] printFamily =

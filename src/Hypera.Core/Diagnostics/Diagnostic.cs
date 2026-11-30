@@ -172,6 +172,37 @@ public sealed class DiagnosticBag
         }
     }
 
+    /// <summary>
+    /// Converts all <see cref="DiagnosticSeverity.Error"/> entries at index &gt;= <paramref name="startIndex"/>
+    /// into <see cref="DiagnosticSeverity.Warning"/> entries (used by <c>CompatiErrorLine</c> fail-soft compilation)
+    /// and returns the message of the first downgraded error, or <see langword="null"/> if none were errors.
+    /// </summary>
+    public string? DowngradeErrorsFrom(int startIndex)
+    {
+        lock (_sync)
+        {
+            if (startIndex < 0)
+            {
+                startIndex = 0;
+            }
+
+            string? firstMessage = null;
+            for (int i = startIndex; i < _items.Count; i++)
+            {
+                Diagnostic item = _items[i];
+                if (item.Severity == DiagnosticSeverity.Error)
+                {
+                    firstMessage ??= item.Message;
+                    _items[i] = item with { Severity = DiagnosticSeverity.Warning };
+                    _errorCount--;
+                    _warningCount++;
+                }
+            }
+
+            return firstMessage;
+        }
+    }
+
     public void ThrowIfErrors()
     {
         if (HasErrors)
