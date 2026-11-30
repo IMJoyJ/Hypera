@@ -128,9 +128,10 @@ public sealed class PackagerServiceTests : IDisposable
     {
         string gameDir = Path.Combine(_tempRoot, "BrokenGame");
         Directory.CreateDirectory(Path.Combine(gameDir, "ERB"));
+        File.WriteAllText(Path.Combine(gameDir, "emuera.config"), "ロード時に引数を解析する:YES\n");
         File.WriteAllText(
             Path.Combine(gameDir, "ERB", "Broken.erb"),
-            "@SYSTEM_TITLE\nA:0 = NON_EXISTENT_FUNC_XYZ()\n");
+            "@SYSTEM_TITLE\nA:0 = NON_EXISTENT_VAR_XYZ\n");
 
         string outHep = Path.Combine(_tempRoot, "BrokenGame.hep");
         PackResult result = PackagerService.ExecutePack(new PackRequest(gameDir, outHep));
@@ -144,7 +145,7 @@ public sealed class PackagerServiceTests : IDisposable
         foreach (string lang in new[] { "ja", "zh-CN", "en" })
         {
             string formatted = DiagnosticFormatter.FormatResult(result, lang);
-            Assert.Contains("NON_EXISTENT_FUNC_XYZ", formatted, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("NON_EXISTENT_VAR_XYZ", formatted, StringComparison.OrdinalIgnoreCase);
             Assert.Contains("Broken.erb", formatted, StringComparison.OrdinalIgnoreCase);
             Assert.Contains(result.Diagnostics[0].Code, formatted, StringComparison.Ordinal);
         }
@@ -158,7 +159,7 @@ public sealed class PackagerServiceTests : IDisposable
         File.WriteAllText(Path.Combine(gameDir, "emuera.config"), "解釈不可能な行があっても実行する:YES\n");
         File.WriteAllText(
             Path.Combine(gameDir, "ERB", "Title.erb"),
-            "@SYSTEM_TITLE\nIF 0\n    A:0 = NON_EXISTENT_EXPR_FUNC()\nENDIF\nQUIT\n");
+            "@SYSTEM_TITLE\nIF 0\n    UNKNOWN_INVALID_DIRECTIVE_XYZ 123\nENDIF\nQUIT\n");
 
         string outHep = Path.Combine(_tempRoot, "CompatiErrorGame.hep");
         PackResult result = PackagerService.ExecutePack(new PackRequest(gameDir, outHep));
@@ -190,7 +191,7 @@ public sealed class PackagerServiceTests : IDisposable
 
         string brokenDir = Path.Combine(_tempRoot, "CliBroken");
         Directory.CreateDirectory(Path.Combine(brokenDir, "ERB"));
-        File.WriteAllText(Path.Combine(brokenDir, "ERB", "Bad.erb"), "@SYSTEM_TITLE\nA:0 = MISSING_TARGET()\n");
+        File.WriteAllText(Path.Combine(brokenDir, "ERB", "Bad.erb"), "@SYSTEM_TITLE\nIF MISSING_TARGET\nENDIF\n");
         string badHep = Path.Combine(_tempRoot, "cli_bad.hep");
 
         using var outBad = new StringWriter();

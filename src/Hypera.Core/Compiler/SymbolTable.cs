@@ -207,6 +207,13 @@ public sealed partial class SymbolTable
         "__DEBUG__", "__SKIP__", "_",
     };
 
+    private static readonly HashSet<string> ScopedVarForbiddenKeywordsCaseInsensitive = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "IS", "TO", "REFFUNC", "STATIC", "DYNAMIC",
+        "GLOBAL", "PRIVATE", "SAVEDATA", "CHARADATA", "REF", "CONST",
+        "__DEBUG__", "__SKIP__", "_",
+    };
+
     private readonly CompilerOptions _options;
     private readonly CompilerExternalContext _external;
     private readonly StringComparer _idComparer;
@@ -315,6 +322,11 @@ public sealed partial class SymbolTable
         _options.IgnoreCase
             ? ReservedKeywordsCaseInsensitive.Contains(identifier)
             : ReservedKeywordsCaseInsensitive.Contains(identifier) && identifier.ToUpperInvariant() == identifier;
+
+    public bool IsScopedVarForbiddenKeyword(string identifier) =>
+        _options.IgnoreCase
+            ? ScopedVarForbiddenKeywordsCaseInsensitive.Contains(identifier)
+            : ScopedVarForbiddenKeywordsCaseInsensitive.Contains(identifier) && identifier.ToUpperInvariant() == identifier;
 
     public bool IsMacroDefined(string name) => _macros.ContainsKey(name);
 

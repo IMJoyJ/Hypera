@@ -64,6 +64,7 @@ public sealed class StatementCompilerCompatibilityTests
         {
             CompatiFuncArgOptional = false,
             IgnoreUncalledFunction = false,
+            ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
         };
 
         ExecutedRun run = CompilerTestHarness.CompileAndRun(erb, options: strictOpt);
@@ -345,12 +346,23 @@ public sealed class StatementCompilerCompatibilityTests
             Assert.Contains("MISSING_LIVE", ex.Message, StringComparison.OrdinalIgnoreCase);
         }
 
-        // 6. Expression-position unknown method calls remain hard compile error ERA1436
-        var exExpr = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb(
+        // 6. Expression-position unknown method calls now late-bind under FunctionNotFoundWarning,
+        //    report ERA1436 warning when DISPLAY is enabled, succeed when dead, and throw KeyNotFoundException if reached.
+        CompilationResult exprDisplayRes = CompilerTestHarness.CompileSingleErb(
+            "@MAIN\nIF 0\n    A:0 = UNKNOWN_EXPR_FN(1)\nENDIF\n",
+            options: CompilerOptions.Default with
+            {
+                FunctionNotFoundWarning = DisplayWarningFlag.DISPLAY,
+                ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
+            });
+        Assert.DoesNotContain(exprDisplayRes.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
+        Assert.Contains(exprDisplayRes.Diagnostics, d => d.Code == "ERA1436" && d.Severity == DiagnosticSeverity.Warning);
+
+        var exLiveExpr = Assert.Throws<KeyNotFoundException>(() =>
+            CompilerTestHarness.CompileAndRun(
                 "@MAIN\nA:0 = UNKNOWN_EXPR_FN(1)\n",
                 options: CompilerOptions.Default with { FunctionNotFoundWarning = DisplayWarningFlag.IGNORE }));
-        Assert.Contains(exExpr.Diagnostics, d => d.Code == "ERA1436");
+        Assert.Contains("UNKNOWN_EXPR_FN", exLiveExpr.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     [Fact]
@@ -488,13 +500,14 @@ public sealed class StatementCompilerCompatibilityTests
         CompilationResult awaitRes = CompilerTestHarness.CompileSingleErb("@MAIN\nAWAIT ;500\n");
         Assert.DoesNotContain(awaitRes.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
 
-        // Required args remain strict
+        // Required args remain strict (FOR is FORCE_SETARG even under NO; BAR/PRINTBUTTON under ReduceArgumentOnLoad=YES)
+        var strictOpts = CompilerOptions.Default with { ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES };
         Assert.Throws<EmueraCompileException>(() =>
             CompilerTestHarness.CompileSingleErb("@MAIN\nFOR LOCAL, 0, \nNEXT\n"));
         Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nBAR 1\n"));
+            CompilerTestHarness.CompileSingleErb("@MAIN\nBAR 1\n", options: strictOpts));
         Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nPRINTBUTTON \"btn\"\n"));
+            CompilerTestHarness.CompileSingleErb("@MAIN\nPRINTBUTTON \"btn\"\n", options: strictOpts));
     }
 
     [Fact]
@@ -602,7 +615,7 @@ public sealed class StatementCompilerCompatibilityTests
         Assert.Equal(55L, run.GetInt("A", 4));
         Assert.Equal(55L, run.GetInt("A", 5));
 
-        // Unknown constant keyword MUST emit ERA1434
+        // Unknown constant keyword MUST emit ERA1434 under ReduceArgumentOnLoad=YES
         var badVfs = new CompilerMemoryVfs()
             .AddFile("CSV/Cflag.csv", "10,FlagAlpha\n")
             .AddFile("ERB/MAIN.ERB", "@MAIN\nADDVOIDCHARA\nCVARSET CFLAG, \"NoSuchCflagKey\", 1\n");
@@ -610,7 +623,11 @@ public sealed class StatementCompilerCompatibilityTests
         var ex = Assert.Throws<EmueraCompileException>(() =>
             CompilerTestHarness.Compile(
                 badVfs,
-                options: CompilerOptions.Default with { IgnoreUncalledFunction = false },
+                options: CompilerOptions.Default with
+                {
+                    IgnoreUncalledFunction = false,
+                    ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
+                },
                 external: CompilerExternalContext.FromGameData(badData, ignoreCase: true)));
         Assert.Contains(ex.Diagnostics, d => d.Code == "ERA1434");
     }

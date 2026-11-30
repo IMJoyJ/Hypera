@@ -28,9 +28,10 @@ public sealed class StrFormParser
         UserFunctionSymbol? activeFunction,
         string? filePath,
         DiagnosticBag diagnostics,
-        Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
+        Action<UserFunctionSymbol>? onUserFunctionReferenced = null,
+        Action<string, string, SourceSpan, ImmutableArray<string>>? onMissingFunction = null)
     {
-        StrFormExpr form = CompileParts(parts, wholeSpan, activeFunction, filePath, diagnostics, onUserFunctionReferenced);
+        StrFormExpr form = CompileParts(parts, wholeSpan, activeFunction, filePath, diagnostics, onUserFunctionReferenced, onMissingFunction);
 
         if (form.Segments.Length == 0)
         {
@@ -60,7 +61,8 @@ public sealed class StrFormParser
         UserFunctionSymbol? activeFunction,
         string? filePath,
         DiagnosticBag diagnostics,
-        Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
+        Action<UserFunctionSymbol>? onUserFunctionReferenced = null,
+        Action<string, string, SourceSpan, ImmutableArray<string>>? onMissingFunction = null)
     {
         if (parts.IsDefaultOrEmpty)
         {
@@ -114,16 +116,16 @@ public sealed class StrFormParser
                         else
                         {
                             var ts = new TokenStream(part.ExprTokens, part.Span);
-                            cond = _expressionParser.ParseIntExpression(ts, activeFunction, filePath, diagnostics, onUserFunctionReferenced);
+                            cond = _expressionParser.ParseIntExpression(ts, activeFunction, filePath, diagnostics, onUserFunctionReferenced, onMissingFunction);
                             if (!ts.IsAtEnd)
                             {
                                 diagnostics.ReportError("ERA1301", "Unexpected tokens in '\\@' condition expression.", ts.Current.Span, filePath);
                             }
                         }
 
-                        StrFormExpr trueForm = CompileParts(part.TrueBranchParts, part.Span, activeFunction, filePath, diagnostics, onUserFunctionReferenced);
+                        StrFormExpr trueForm = CompileParts(part.TrueBranchParts, part.Span, activeFunction, filePath, diagnostics, onUserFunctionReferenced, onMissingFunction);
                         StrFormExpr? falseForm = part.HasFalseBranch
-                            ? CompileParts(part.FalseBranchParts, part.Span, activeFunction, filePath, diagnostics, onUserFunctionReferenced)
+                            ? CompileParts(part.FalseBranchParts, part.Span, activeFunction, filePath, diagnostics, onUserFunctionReferenced, onMissingFunction)
                             : null;
 
                         if (cond is IntLiteralExpr constCond)
@@ -173,7 +175,14 @@ public sealed class StrFormParser
                         var ts = new TokenStream(part.ExprTokens, part.Span);
                         int errorsBefore = diagnostics.ErrorCount;
                         ExprNode valExpr = _expressionParser.ParseExpression(
-                            ts, activeFunction, filePath, diagnostics, stopAtComma: true, onUserFunctionReferenced: onUserFunctionReferenced);
+                            ts,
+                            activeFunction,
+                            filePath,
+                            diagnostics,
+                            stopAtComma: true,
+                            onUserFunctionReferenced: onUserFunctionReferenced,
+                            expectedValueKind: expectInt ? VariableValueKind.Int : VariableValueKind.Str,
+                            onMissingFunction: onMissingFunction);
                         ExpressionParser.EnsureValueExpression(valExpr, filePath, diagnostics);
                         bool hadInnerError = diagnostics.ErrorCount > errorsBefore;
 
@@ -197,7 +206,14 @@ public sealed class StrFormParser
                         if (ts.Match(ErbTokenKind.Comma) && !ts.IsAtEnd)
                         {
                             widthExpr = _expressionParser.ParseExpression(
-                                ts, activeFunction, filePath, diagnostics, stopAtComma: true, onUserFunctionReferenced: onUserFunctionReferenced);
+                                ts,
+                                activeFunction,
+                                filePath,
+                                diagnostics,
+                                stopAtComma: true,
+                                onUserFunctionReferenced: onUserFunctionReferenced,
+                                expectedValueKind: VariableValueKind.Int,
+                                onMissingFunction: onMissingFunction);
                             ExpressionParser.EnsureValueExpression(widthExpr, filePath, diagnostics);
                             if (widthExpr.ValueKind != VariableValueKind.Int)
                             {

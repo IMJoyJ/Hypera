@@ -353,7 +353,8 @@ internal sealed class FunctionBytecodeEmitter
             deferred.FilePath,
             _diagnostics,
             stopAtComma: true,
-            onUserFunctionReferenced: _onUserFuncReferenced);
+            onUserFunctionReferenced: _onUserFuncReferenced,
+            expectedValueKind: priv.ValueKind);
 
         if (!ts.IsAtEnd)
         {
@@ -646,7 +647,21 @@ internal sealed class FunctionBytecodeEmitter
                 return;
 
             case UserMethodCallExpr um:
-                EmitUserCall(um.TargetFunctionId, um.Arguments, dstReg, expectsStr: false, isMethodCall: true, isTry: false, isJump: false);
+                if (um.TargetFunctionId < 0)
+                {
+                    EmitDynamicUserCall(
+                        new StrLiteralExpr(um.FunctionName, um.Span),
+                        um.Arguments,
+                        dstReg,
+                        expectsStr: false,
+                        isMethodCall: true,
+                        isTry: false,
+                        isJump: false);
+                }
+                else
+                {
+                    EmitUserCall(um.TargetFunctionId, um.Arguments, dstReg, expectsStr: false, isMethodCall: true, isTry: false, isJump: false);
+                }
                 return;
 
             default:
@@ -715,7 +730,21 @@ internal sealed class FunctionBytecodeEmitter
                 return;
 
             case UserMethodCallExpr um:
-                EmitUserCall(um.TargetFunctionId, um.Arguments, dstReg, expectsStr: true, isMethodCall: true, isTry: false, isJump: false);
+                if (um.TargetFunctionId < 0)
+                {
+                    EmitDynamicUserCall(
+                        new StrLiteralExpr(um.FunctionName, um.Span),
+                        um.Arguments,
+                        dstReg,
+                        expectsStr: true,
+                        isMethodCall: true,
+                        isTry: false,
+                        isJump: false);
+                }
+                else
+                {
+                    EmitUserCall(um.TargetFunctionId, um.Arguments, dstReg, expectsStr: true, isMethodCall: true, isTry: false, isJump: false);
+                }
                 return;
 
             default:

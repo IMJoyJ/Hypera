@@ -153,11 +153,15 @@ public sealed class ExpressionsAndStrFormTests
                 erb,
                 options: CompilerOptions.Default with { AllowFunctionOverloading = false }));
 
-        // When CompatiFuncArgAutoConvert == false, passing int 99 to string param MSG is a compile error!
+        // When CompatiFuncArgAutoConvert == false, passing int 99 to string param MSG is a compile error under strict load!
         Assert.Throws<EmueraCompileException>(() =>
             CompilerTestHarness.CompileSingleErb(
                 erb,
-                options: CompilerOptions.Default with { CompatiFuncArgAutoConvert = false }));
+                options: CompilerOptions.Default with
+                {
+                    CompatiFuncArgAutoConvert = false,
+                    ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
+                }));
     }
 
     [Fact]
@@ -275,7 +279,9 @@ public sealed class ExpressionsAndStrFormTests
             """;
 
         var ex = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb(erb));
+            CompilerTestHarness.CompileSingleErb(
+                erb,
+                options: CompilerOptions.Default with { ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES }));
 
         // Only the 4 genuine ERA1426 unknown-identifier diagnostics should fire — zero cascading ERA1418/1428/1430/1554/1561/1574/1741!
         var codes = ex.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Code).ToList();
@@ -330,8 +336,12 @@ public sealed class ExpressionsAndStrFormTests
         Assert.Equal(1L, run.GetInt("A", 5));
         Assert.Equal(0L, run.GetInt("A", 6));
 
-        // When SystemNoTarget is enabled, bare character variables in scalar positions MUST be rejected
-        var noTargetOpts = CompilerOptions.Default with { SystemNoTarget = true };
+        // When SystemNoTarget is enabled, bare character variables in scalar positions MUST be rejected under strict load
+        var noTargetOpts = CompilerOptions.Default with
+        {
+            SystemNoTarget = true,
+            ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
+        };
         var exEq = Assert.Throws<EmueraCompileException>(() =>
             CompilerTestHarness.CompileSingleErb("@MAIN\nIF NO == 99\nENDIF", options: noTargetOpts));
         Assert.Contains(exEq.Diagnostics, d => d.Code == "ERA1450");
@@ -393,13 +403,18 @@ public sealed class ExpressionsAndStrFormTests
         Assert.Equal(string.Empty, run.GetStr("STR", 2));
         Assert.Equal(string.Empty, run.GetStr("STR", 3));
 
-        // Upstream StrForm strictly rejects {strExpr} (ERA1303) and %intExpr% (ERA1304)
+        // Upstream StrForm strictly rejects {strExpr} (ERA1303) and %intExpr% (ERA1304) under strict load
+        var strictOpts = CompilerOptions.Default with
+        {
+            ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
+            FunctionNotFoundWarning = DisplayWarningFlag.DISPLAY,
+        };
         var exCurlyStr = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nPRINTFORML {\"123\"}"));
+            CompilerTestHarness.CompileSingleErb("@MAIN\nPRINTFORML {\"123\"}", options: strictOpts));
         Assert.Contains(exCurlyStr.Diagnostics, d => d.Code == "ERA1303");
 
         var exPercentInt = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nPRINTFORML %LOCAL:0%"));
+            CompilerTestHarness.CompileSingleErb("@MAIN\nPRINTFORML %LOCAL:0%", options: strictOpts));
         Assert.Contains(exPercentInt.Diagnostics, d => d.Code == "ERA1304");
 
         // Unknown function/variable inside %...% must NOT emit a redundant secondary ERA1304 cascade
@@ -408,9 +423,11 @@ public sealed class ExpressionsAndStrFormTests
                 @MAIN
                 PRINTFORML %UNKNOWN_METHOD()%
                 PRINTFORML %UNKNOWN_VAR:0%
-                """));
-        var cascadeCodes = exCascade.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Code).ToList();
-        Assert.Equal(["ERA1436", "ERA1426"], cascadeCodes);
+                """, options: strictOpts));
+        Assert.DoesNotContain(exCascade.Diagnostics, d => d.Code == "ERA1304");
+        Assert.Contains(exCascade.Diagnostics, d => d.Code == "ERA1436" && d.Severity == DiagnosticSeverity.Warning);
+        var cascadeErrCodes = exCascade.Diagnostics.Where(d => d.Severity == DiagnosticSeverity.Error).Select(d => d.Code).ToList();
+        Assert.Equal(["ERA1426"], cascadeErrCodes);
     }
 
     [Fact]
@@ -462,25 +479,37 @@ public sealed class ExpressionsAndStrFormTests
         Assert.Equal(14L, exactFuncMixedVarRun.GetInt("A", 1));
         Assert.Equal("42", exactFuncMixedVarRun.GetStr("STR", 0));
 
-        var exMixedBuiltin = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = LiMIT(15, 0, 10)", options: compatiFuncNoIgnore));
-        Assert.Contains(exMixedBuiltin.Diagnostics, d => d.Code == "ERA1436");
+        var compatiFuncNoIgnoreDisplay = compatiFuncNoIgnore with { FunctionNotFoundWarning = DisplayWarningFlag.DISPLAY };
+        CompilationResult mixedBuiltinRes = CompilerTestHarness.CompileSingleErb(
+            "@MAIN\nA:0 = LiMIT(15, 0, 10)",
+            options: compatiFuncNoIgnoreDisplay);
+        Assert.Contains(mixedBuiltinRes.Diagnostics, d => d.Code == "ERA1436" && d.Severity == DiagnosticSeverity.Warning);
+        Assert.Throws<KeyNotFoundException>(() =>
+            CompilerTestHarness.CompileAndRun("@MAIN\nA:0 = LiMIT(15, 0, 10)", options: compatiFuncNoIgnore));
 
-        var exMixedUser = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("""
-                @MY_HELPER(X)
-                #FUNCTION
-                RETURNF X * 2
-                @MAIN
-                A:0 = my_helper(7)
-                """, options: compatiFuncNoIgnore));
-        Assert.Contains(exMixedUser.Diagnostics, d => d.Code == "ERA1436");
+        string mixedUserErb = """
+            @MY_HELPER(X)
+            #FUNCTION
+            RETURNF X * 2
+            @MAIN
+            A:0 = my_helper(7)
+            """;
+        CompilationResult mixedUserRes = CompilerTestHarness.CompileSingleErb(mixedUserErb, options: compatiFuncNoIgnoreDisplay);
+        Assert.Contains(mixedUserRes.Diagnostics, d => d.Code == "ERA1436" && d.Severity == DiagnosticSeverity.Warning);
+        Assert.Throws<KeyNotFoundException>(() =>
+            CompilerTestHarness.CompileAndRun(mixedUserErb, options: compatiFuncNoIgnore));
 
-        // IgnoreCase = false: mixed-case built-in method MUST fail, exact uppercase succeeds
-        var caseSensitiveOpts = CompilerOptions.Default with { IgnoreCase = false, IgnoreUncalledFunction = false };
-        var exCaseSensitive = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = LiMIT(5, 0, 10)", options: caseSensitiveOpts));
-        Assert.Contains(exCaseSensitive.Diagnostics, d => d.Code == "ERA1436");
+        // IgnoreCase = false: mixed-case built-in method MUST NOT resolve (emits ERA1436 warning and faults at runtime), exact uppercase succeeds
+        var caseSensitiveOpts = CompilerOptions.Default with
+        {
+            IgnoreCase = false,
+            IgnoreUncalledFunction = false,
+            FunctionNotFoundWarning = DisplayWarningFlag.DISPLAY,
+        };
+        CompilationResult caseSensitiveRes = CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = LiMIT(5, 0, 10)", options: caseSensitiveOpts);
+        Assert.Contains(caseSensitiveRes.Diagnostics, d => d.Code == "ERA1436" && d.Severity == DiagnosticSeverity.Warning);
+        Assert.Throws<KeyNotFoundException>(() =>
+            CompilerTestHarness.CompileAndRun("@MAIN\nA:0 = LiMIT(5, 0, 10)", options: caseSensitiveOpts));
 
         ExecutedRun exactCaseRun = CompilerTestHarness.CompileAndRun("@MAIN\nA:0 = LIMIT(15, 0, 10)", options: caseSensitiveOpts);
         Assert.Equal(10L, exactCaseRun.GetInt("A", 0));
@@ -526,13 +555,14 @@ public sealed class ExpressionsAndStrFormTests
         Assert.Equal(5L, run.GetInt("A", 7));
         Assert.Equal(0L, run.GetInt("A", 8));
 
-        // 1 argument and 4 arguments MUST still fail ERA1444
+        // 1 argument and 4 arguments MUST still fail ERA1444 under ReduceArgumentOnLoad=YES
+        var strictOpts = CompilerOptions.Default with { ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES };
         var exTooFew = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = GSETPEN(1)"));
+            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = GSETPEN(1)", options: strictOpts));
         Assert.Contains(exTooFew.Diagnostics, d => d.Code == "ERA1444");
 
         var exTooMany = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = GSETPEN(1, 0, 1, 2)"));
+            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = GSETPEN(1, 0, 1, 2)", options: strictOpts));
         Assert.Contains(exTooMany.Diagnostics, d => d.Code == "ERA1444");
     }
 }

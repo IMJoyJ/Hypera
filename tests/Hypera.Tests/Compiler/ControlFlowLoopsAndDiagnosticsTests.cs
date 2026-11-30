@@ -1,6 +1,7 @@
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
+using Hypera.Data;
 using Hypera.Diagnostics;
 using Hypera.Runtime;
 using Xunit;
@@ -444,10 +445,12 @@ public sealed class ControlFlowLoopsAndDiagnosticsTests
     [Fact]
     public void StrictDiagnostics_RecordExactFileLineColumn_AndSourceMapResolvesPcToSourceLine()
     {
+        var strictOpts = CompilerOptions.Default with { ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES };
+
         // Unknown variable at exact File:Line:Col
         string unknownVarErb = "@MAIN\n    A:0 = NO_SUCH_VAR + 1";
         var exUnknown = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb(unknownVarErb));
+            CompilerTestHarness.CompileSingleErb(unknownVarErb, options: strictOpts));
         Diagnostic errUnknown = Assert.Single(exUnknown.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
         Assert.Equal("ERB/MAIN.ERB", errUnknown.FilePath);
         Assert.Equal(2, errUnknown.Span.StartLine);
@@ -456,7 +459,7 @@ public sealed class ControlFlowLoopsAndDiagnosticsTests
         // Type mismatch (assigning string literal with '=' to integer variable)
         string typeMismatchErb = "@MAIN\nA:0 = \"not_an_int\"";
         var exType = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb(typeMismatchErb));
+            CompilerTestHarness.CompileSingleErb(typeMismatchErb, options: strictOpts));
         Assert.Contains(exType.Diagnostics, d => d.Severity == DiagnosticSeverity.Error && d.Span.StartLine == 2);
 
         // SourceMap resolves emitted function instructions back to exact ERB source file & line

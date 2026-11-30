@@ -128,6 +128,10 @@ public sealed class CliAndBundlerTests
         try
         {
             File.WriteAllText(
+                Path.Combine(gameDir, "emuera.config"),
+                "ロード時に引数を解析する:YES\n");
+
+            File.WriteAllText(
                 Path.Combine(erbDir, "A_Errors.erb"),
                 """
                 @SYSTEM_TITLE

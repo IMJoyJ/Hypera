@@ -331,7 +331,10 @@ public sealed class EmueraCompatibilityFixesTests
 
         // Mutating array built-ins (allowConstRef: false) MUST still reject CONST variables with ERA1444!
         var sortEx = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = ARRAYMSORT(GLOBAL_SINGLE_INT)", erhSource: erh));
+            CompilerTestHarness.CompileSingleErb(
+                "@MAIN\nA:0 = ARRAYMSORT(GLOBAL_SINGLE_INT)",
+                erhSource: erh,
+                options: CompilerOptions.Default with { ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES }));
         Assert.Contains(sortEx.Diagnostics, d => d.Code == "ERA1444");
     }
 
@@ -433,7 +436,12 @@ public sealed class EmueraCompatibilityFixesTests
         Assert.Equal("[42|Hi|  42|7]", run.GetStr("STR", 1));
         Assert.Equal(["42/Hi/  42"], run.PrintedLines);
 
-        // Actual extra argument beyond param count STILL fails ERA1437
+        // Actual extra argument beyond param count STILL fails ERA1437 under strict ReduceArgumentOnLoad=YES
+        var strictOpts = CompilerOptions.Default with
+        {
+            IgnoreUncalledFunction = false,
+            ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES,
+        };
         var tooManyEx = Assert.Throws<EmueraCompileException>(() =>
             CompilerTestHarness.CompileSingleErb("""
                 @SUM2(X, Y)
@@ -445,26 +453,28 @@ public sealed class EmueraCompatibilityFixesTests
                 @MAIN
                 A:0 = SUM2(1, 2, 3)
                 """,
-                options: CompilerOptions.Default with { IgnoreUncalledFunction = false }));
+                options: strictOpts));
         Assert.Contains(tooManyEx.Diagnostics, d => d.Code == "ERA1437");
     }
 
     [Fact]
     public void StrictCompilerRedLines_RemainEnforced()
     {
+        var strictOpts = CompilerOptions.Default with { ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES };
+
         // Bare multi-dim character variable in value expression remains ERA1450
         var exChara2D = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = CDFLAG + 1"));
+            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = CDFLAG + 1", options: strictOpts));
         Assert.Contains(exChara2D.Diagnostics, d => d.Code == "ERA1450");
 
         // Bare 1D character variable with SystemNoTarget enabled also remains ERA1450
         var exCharaNoTarget = Assert.Throws<EmueraCompileException>(() =>
             CompilerTestHarness.CompileSingleErb(
                 "@MAIN\nA:0 = CFLAG + 1",
-                options: CompilerOptions.Default with { SystemNoTarget = true }));
+                options: strictOpts with { SystemNoTarget = true }));
         Assert.Contains(exCharaNoTarget.Diagnostics, d => d.Code == "ERA1450");
 
-        // CONTINUE outside loop remains ERA1759
+        // CONTINUE outside loop remains ERA1759 even under ReduceArgumentOnLoad=NO
         var exContinue = Assert.Throws<EmueraCompileException>(() =>
             CompilerTestHarness.CompileSingleErb("@MAIN\nCONTINUE"));
         Assert.Contains(exContinue.Diagnostics, d => d.Code == "ERA1759");

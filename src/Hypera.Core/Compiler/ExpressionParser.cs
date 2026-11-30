@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Globalization;
 using System.Text;
 using Hypera.Bytecode;
+using Hypera.Data;
 using Hypera.Diagnostics;
 using Hypera.Runtime;
 
@@ -26,14 +27,26 @@ public sealed class ExpressionParser
 
     public StrFormParser StrFormParser => _strFormParser;
 
+    internal Action<string, string, SourceSpan, ImmutableArray<string>>? MissingFunctionHandler { get; set; }
+
+    internal bool AllowDeferredMissingFunctions { get; set; }
+
     public ExprNode ParseIntExpression(
         TokenStream stream,
         UserFunctionSymbol? activeFunction,
         string? filePath,
         DiagnosticBag diagnostics,
-        Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
+        Action<UserFunctionSymbol>? onUserFunctionReferenced = null,
+        Action<string, string, SourceSpan, ImmutableArray<string>>? onMissingFunction = null)
     {
-        ExprNode expr = ParseExpression(stream, activeFunction, filePath, diagnostics, onUserFunctionReferenced: onUserFunctionReferenced);
+        ExprNode expr = ParseExpression(
+            stream,
+            activeFunction,
+            filePath,
+            diagnostics,
+            onUserFunctionReferenced: onUserFunctionReferenced,
+            expectedValueKind: VariableValueKind.Int,
+            onMissingFunction: onMissingFunction);
         EnsureValueExpression(expr, filePath, diagnostics);
         if (expr.ValueKind != VariableValueKind.Int)
         {
@@ -49,9 +62,17 @@ public sealed class ExpressionParser
         UserFunctionSymbol? activeFunction,
         string? filePath,
         DiagnosticBag diagnostics,
-        Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
+        Action<UserFunctionSymbol>? onUserFunctionReferenced = null,
+        Action<string, string, SourceSpan, ImmutableArray<string>>? onMissingFunction = null)
     {
-        ExprNode expr = ParseExpression(stream, activeFunction, filePath, diagnostics, onUserFunctionReferenced: onUserFunctionReferenced);
+        ExprNode expr = ParseExpression(
+            stream,
+            activeFunction,
+            filePath,
+            diagnostics,
+            onUserFunctionReferenced: onUserFunctionReferenced,
+            expectedValueKind: VariableValueKind.Str,
+            onMissingFunction: onMissingFunction);
         EnsureValueExpression(expr, filePath, diagnostics);
         if (expr.ValueKind != VariableValueKind.Str)
         {
@@ -71,7 +92,9 @@ public sealed class ExpressionParser
         bool stopAtAssign = false,
         bool allowToKeyword = false,
         bool stopAtPxSuffix = false,
-        Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
+        Action<UserFunctionSymbol>? onUserFunctionReferenced = null,
+        VariableValueKind? expectedValueKind = null,
+        Action<string, string, SourceSpan, ImmutableArray<string>>? onMissingFunction = null)
     {
         var ctx = new ParseContext(
             stream,
@@ -85,7 +108,9 @@ public sealed class ExpressionParser
             InSubscript: false,
             SubscriptVar: null,
             SubscriptDimension: 0,
-            onUserFunctionReferenced);
+            onUserFunctionReferenced,
+            expectedValueKind,
+            onMissingFunction ?? MissingFunctionHandler);
         return ParseTernary(ref ctx);
     }
 
@@ -95,7 +120,9 @@ public sealed class ExpressionParser
         UserFunctionSymbol? activeFunction,
         string? filePath,
         DiagnosticBag diagnostics,
-        Action<UserFunctionSymbol>? onUserFunctionReferenced = null)
+        Action<UserFunctionSymbol>? onUserFunctionReferenced = null,
+        VariableValueKind? expectedValueKind = null,
+        Action<string, string, SourceSpan, ImmutableArray<string>>? onMissingFunction = null)
     {
         var args = new List<ExprNode?>();
 
@@ -129,7 +156,9 @@ public sealed class ExpressionParser
                 filePath,
                 diagnostics,
                 stopAtComma: true,
-                onUserFunctionReferenced: onUserFunctionReferenced);
+                onUserFunctionReferenced: onUserFunctionReferenced,
+                expectedValueKind: expectedValueKind,
+                onMissingFunction: onMissingFunction);
             args.Add(arg);
 
             if (stream.Match(ErbTokenKind.Comma))
@@ -184,21 +213,21 @@ public sealed class ExpressionParser
 
                 OperatorKind relOp = stream.Advance().Operator;
                 ExprNode rhs = ParseExpression(
-                    stream, activeFunction, filePath, diagnostics, stopAtComma: true, onUserFunctionReferenced: onUserFunctionReferenced);
+                    stream, activeFunction, filePath, diagnostics, stopAtComma: true, onUserFunctionReferenced: onUserFunctionReferenced, expectedValueKind: selectorKind);
                 ValidateCaseOperandType(rhs, selectorKind, filePath, diagnostics);
                 list.Add(new CaseClauseCondition(CaseMatchKind.IsRelational, rhs, RelationalOperator: relOp));
             }
             else
             {
                 ExprNode first = ParseExpression(
-                    stream, activeFunction, filePath, diagnostics, stopAtComma: true, allowToKeyword: true, onUserFunctionReferenced: onUserFunctionReferenced);
+                    stream, activeFunction, filePath, diagnostics, stopAtComma: true, allowToKeyword: true, onUserFunctionReferenced: onUserFunctionReferenced, expectedValueKind: selectorKind);
                 ValidateCaseOperandType(first, selectorKind, filePath, diagnostics);
 
                 if (stream.Current.Kind == ErbTokenKind.Identifier && stream.Current.Text is not null && stream.Current.Text.Equals("TO", cmp))
                 {
                     stream.Advance();
                     ExprNode second = ParseExpression(
-                        stream, activeFunction, filePath, diagnostics, stopAtComma: true, allowToKeyword: true, onUserFunctionReferenced: onUserFunctionReferenced);
+                        stream, activeFunction, filePath, diagnostics, stopAtComma: true, allowToKeyword: true, onUserFunctionReferenced: onUserFunctionReferenced, expectedValueKind: selectorKind);
                     ValidateCaseOperandType(second, selectorKind, filePath, diagnostics);
 
                     if (stream.Current.Kind == ErbTokenKind.Identifier && stream.Current.Text is not null && stream.Current.Text.Equals("TO", cmp))
@@ -276,6 +305,11 @@ public sealed class ExpressionParser
         if (!ShouldStop(ref ctx) && ctx.Stream.MatchOperator(OperatorKind.TernaryQuestion))
         {
             EnsureValueExpression(cond, ref ctx);
+            if (cond is UserMethodCallExpr { TargetFunctionId: < 0, ValueKind: not VariableValueKind.Int } deferredCond)
+            {
+                cond = deferredCond with { ValueKind = VariableValueKind.Int };
+            }
+
             if (cond.ValueKind != VariableValueKind.Int)
             {
                 ctx.Diagnostics.ReportError("ERA1412", "Ternary '?' condition must be an integer expression.", cond.Span, ctx.FilePath);
@@ -288,9 +322,28 @@ public sealed class ExpressionParser
                 return trueBranch;
             }
 
-            ExprNode falseBranch = ParseTernary(ref ctx);
+            VariableValueKind? falseExpected = ctx.ExpectedValueKind
+                ?? (trueBranch is not UserMethodCallExpr { TargetFunctionId: < 0 } ? trueBranch.ValueKind : null);
+            ParseContext falseCtx = falseExpected == ctx.ExpectedValueKind
+                ? ctx
+                : ctx with { ExpectedValueKind = falseExpected };
+            ExprNode falseBranch = ParseTernary(ref falseCtx);
             EnsureValueExpression(trueBranch, ref ctx);
             EnsureValueExpression(falseBranch, ref ctx);
+
+            if (trueBranch.ValueKind != falseBranch.ValueKind)
+            {
+                if (trueBranch is UserMethodCallExpr { TargetFunctionId: < 0 } deferredTrue
+                    && falseBranch is not UserMethodCallExpr { TargetFunctionId: < 0 })
+                {
+                    trueBranch = deferredTrue with { ValueKind = falseBranch.ValueKind };
+                }
+                else if (falseBranch is UserMethodCallExpr { TargetFunctionId: < 0 } deferredFalse
+                    && trueBranch is not UserMethodCallExpr { TargetFunctionId: < 0 })
+                {
+                    falseBranch = deferredFalse with { ValueKind = trueBranch.ValueKind };
+                }
+            }
 
             if (trueBranch.ValueKind != falseBranch.ValueKind)
             {
@@ -322,7 +375,8 @@ public sealed class ExpressionParser
                    or OperatorKind.LogicalOr or OperatorKind.LogicalNor or OperatorKind.LogicalXor)
         {
             OperatorKind op = ctx.Stream.Advance().Operator;
-            ExprNode right = ParseBitwiseOr(ref ctx);
+            var rhsCtx = ctx with { ExpectedValueKind = VariableValueKind.Int };
+            ExprNode right = ParseBitwiseOr(ref rhsCtx);
             left = BuildBinary(op, left, right, ref ctx);
         }
 
@@ -334,7 +388,8 @@ public sealed class ExpressionParser
         ExprNode left = ParseBitwiseXor(ref ctx);
         while (!ShouldStop(ref ctx) && ctx.Stream.MatchOperator(OperatorKind.BitOr))
         {
-            ExprNode right = ParseBitwiseXor(ref ctx);
+            var rhsCtx = ctx with { ExpectedValueKind = VariableValueKind.Int };
+            ExprNode right = ParseBitwiseXor(ref rhsCtx);
             left = BuildBinary(OperatorKind.BitOr, left, right, ref ctx);
         }
 
@@ -346,7 +401,8 @@ public sealed class ExpressionParser
         ExprNode left = ParseBitwiseAnd(ref ctx);
         while (!ShouldStop(ref ctx) && ctx.Stream.MatchOperator(OperatorKind.BitXor))
         {
-            ExprNode right = ParseBitwiseAnd(ref ctx);
+            var rhsCtx = ctx with { ExpectedValueKind = VariableValueKind.Int };
+            ExprNode right = ParseBitwiseAnd(ref rhsCtx);
             left = BuildBinary(OperatorKind.BitXor, left, right, ref ctx);
         }
 
@@ -358,7 +414,8 @@ public sealed class ExpressionParser
         ExprNode left = ParseEquality(ref ctx);
         while (!ShouldStop(ref ctx) && ctx.Stream.MatchOperator(OperatorKind.BitAnd))
         {
-            ExprNode right = ParseEquality(ref ctx);
+            var rhsCtx = ctx with { ExpectedValueKind = VariableValueKind.Int };
+            ExprNode right = ParseEquality(ref rhsCtx);
             left = BuildBinary(OperatorKind.BitAnd, left, right, ref ctx);
         }
 
@@ -372,7 +429,8 @@ public sealed class ExpressionParser
                && ctx.Stream.Current.Operator is OperatorKind.Equal or OperatorKind.NotEqual)
         {
             OperatorKind op = ctx.Stream.Advance().Operator;
-            ExprNode right = ParseRelational(ref ctx);
+            var rhsCtx = ctx with { ExpectedValueKind = left.ValueKind };
+            ExprNode right = ParseRelational(ref rhsCtx);
             left = BuildBinary(op, left, right, ref ctx);
         }
 
@@ -386,7 +444,8 @@ public sealed class ExpressionParser
                && ctx.Stream.Current.Operator is OperatorKind.Less or OperatorKind.LessEqual or OperatorKind.Greater or OperatorKind.GreaterEqual)
         {
             OperatorKind op = ctx.Stream.Advance().Operator;
-            ExprNode right = ParseShift(ref ctx);
+            var rhsCtx = ctx with { ExpectedValueKind = left.ValueKind };
+            ExprNode right = ParseShift(ref rhsCtx);
             left = BuildBinary(op, left, right, ref ctx);
         }
 
@@ -400,7 +459,8 @@ public sealed class ExpressionParser
                && ctx.Stream.Current.Operator is OperatorKind.ShiftLeft or OperatorKind.ShiftRight)
         {
             OperatorKind op = ctx.Stream.Advance().Operator;
-            ExprNode right = ParseAdditive(ref ctx);
+            var rhsCtx = ctx with { ExpectedValueKind = VariableValueKind.Int };
+            ExprNode right = ParseAdditive(ref rhsCtx);
             left = BuildBinary(op, left, right, ref ctx);
         }
 
@@ -414,7 +474,8 @@ public sealed class ExpressionParser
                && ctx.Stream.Current.Operator is OperatorKind.Plus or OperatorKind.Minus)
         {
             OperatorKind op = ctx.Stream.Advance().Operator;
-            ExprNode right = ParseMultiplicative(ref ctx);
+            var rhsCtx = ctx with { ExpectedValueKind = op == OperatorKind.Plus ? left.ValueKind : VariableValueKind.Int };
+            ExprNode right = ParseMultiplicative(ref rhsCtx);
             left = BuildBinary(op, left, right, ref ctx);
         }
 
@@ -428,7 +489,8 @@ public sealed class ExpressionParser
                && ctx.Stream.Current.Operator is OperatorKind.Multiply or OperatorKind.Divide or OperatorKind.Modulo)
         {
             OperatorKind op = ctx.Stream.Advance().Operator;
-            ExprNode right = ParseUnary(ref ctx);
+            var rhsCtx = ctx with { ExpectedValueKind = VariableValueKind.Int };
+            ExprNode right = ParseUnary(ref rhsCtx);
             left = BuildBinary(op, left, right, ref ctx);
         }
 
@@ -444,14 +506,15 @@ public sealed class ExpressionParser
         {
             ErbToken opTok = ctx.Stream.Advance();
             OperatorKind op = opTok.Operator;
+            var intCtx = ctx with { ExpectedValueKind = VariableValueKind.Int };
 
             if (op is OperatorKind.Increment or OperatorKind.Decrement)
             {
-                ExprNode target = ParsePostfix(ref ctx, allowPostfixIncDec: false);
+                ExprNode target = ParsePostfix(ref intCtx, allowPostfixIncDec: false);
                 return BuildIncDec(op, target, isPostfix: false, opTok.Span, ref ctx);
             }
 
-            ExprNode operand = ParseUnary(ref ctx);
+            ExprNode operand = ParseUnary(ref intCtx);
             EnsureValueExpression(operand, ref ctx);
 
             if (operand.ValueKind != VariableValueKind.Int)
@@ -550,7 +613,8 @@ public sealed class ExpressionParser
                     ctx.ActiveFunction,
                     ctx.FilePath,
                     ctx.Diagnostics,
-                    ctx.OnUserFunctionReferenced);
+                    ctx.OnUserFunctionReferenced,
+                    ctx.OnMissingFunction);
 
             case ErbTokenKind.OpenParen:
                 {
@@ -646,7 +710,9 @@ public sealed class ExpressionParser
                 ctx.ActiveFunction,
                 ctx.FilePath,
                 ctx.Diagnostics,
-                ctx.OnUserFunctionReferenced);
+                ctx.OnUserFunctionReferenced,
+                expectedValueKind: null,
+                onMissingFunction: ctx.OnMissingFunction);
             SourceSpan callSpan = MergeSpan(idTok.Span, ctx.Stream.Position > 0 ? ctx.Stream.Peek(-1).Span : idTok.Span);
             return BindFunctionOrMethodCall(name, rawArgs, callSpan, ref ctx);
         }
@@ -725,6 +791,7 @@ public sealed class ExpressionParser
                 InSubscript = true,
                 SubscriptVar = null,
                 SubscriptDimension = 0,
+                ExpectedValueKind = VariableValueKind.Int,
             };
             ExprNode discardedSub = ParseUnary(ref subCtx);
             endSpan = discardedSub.Span;
@@ -764,6 +831,7 @@ public sealed class ExpressionParser
                     InSubscript = true,
                     SubscriptVar = variable,
                     SubscriptDimension = dim,
+                    ExpectedValueKind = VariableValueKind.Int,
                 };
                 ExprNode subExpr = ParseUnary(ref subCtx);
                 currentEndSpan = subExpr.Span;
@@ -1065,8 +1133,39 @@ public sealed class ExpressionParser
             return BindUserMethodCall(userFn, rawArgs, callSpan, ref ctx);
         }
 
-        ctx.Diagnostics.ReportError("ERA1436", $"Unknown expression function or method '{name}'.", callSpan, ctx.FilePath, null, [name]);
-        return new IntLiteralExpr(0, callSpan);
+        if (ctx.OnMissingFunction is null && !AllowDeferredMissingFunctions)
+        {
+            ctx.Diagnostics.ReportError("ERA1436", $"Unknown expression function or method '{name}'.", callSpan, ctx.FilePath, null, [name]);
+            return new IntLiteralExpr(0, callSpan);
+        }
+
+        // Deferred binding for unknown expression-position functions (respects FunctionNotFoundWarning;
+        // CompileTimeConstantFolder still rejects UserMethodCallExpr so #DIM CONST typos fail at compile time).
+        if (ctx.OnMissingFunction is not null)
+        {
+            ctx.OnMissingFunction(
+                "ERA1436",
+                $"Unknown expression function or method '{name}'.",
+                callSpan,
+                [name]);
+        }
+        else if (_symbols.Options.FunctionNotFoundWarning != DisplayWarningFlag.IGNORE)
+        {
+            ctx.Diagnostics.ReportWarning(
+                "ERA1436",
+                $"Unknown expression function or method '{name}'.",
+                callSpan,
+                ctx.FilePath,
+                null,
+                [name]);
+        }
+
+        return new UserMethodCallExpr(
+            name,
+            TargetFunctionId: -1,
+            ctx.ExpectedValueKind ?? VariableValueKind.Int,
+            rawArgs,
+            callSpan);
     }
 
     private ExprNode BindUserMethodCall(
@@ -1226,7 +1325,7 @@ public sealed class ExpressionParser
         DiagnosticBag diagnostics)
     {
         var dummyCtx = new ParseContext(
-            null!, null, filePath, diagnostics, false, false, false, false, false, null, 0, null);
+            null!, null, filePath, diagnostics, false, false, false, false, false, null, 0, null, null, null);
         return BindBuiltinMethodCall(spec, rawArgs, callSpan, ref dummyCtx);
     }
 
@@ -1541,6 +1640,24 @@ public sealed class ExpressionParser
         EnsureValueExpression(left, ref ctx);
         EnsureValueExpression(right, ref ctx);
         SourceSpan span = MergeSpan(left.Span, right.Span);
+
+        if (left is UserMethodCallExpr { TargetFunctionId: < 0 } deferredLeft)
+        {
+            if (op is OperatorKind.Equal or OperatorKind.NotEqual
+                    or OperatorKind.Less or OperatorKind.LessEqual
+                    or OperatorKind.Greater or OperatorKind.GreaterEqual
+                    or OperatorKind.Plus)
+            {
+                if (deferredLeft.ValueKind != right.ValueKind && right is not UserMethodCallExpr { TargetFunctionId: < 0 })
+                {
+                    left = deferredLeft with { ValueKind = right.ValueKind };
+                }
+            }
+            else if (op != OperatorKind.Multiply && deferredLeft.ValueKind != VariableValueKind.Int)
+            {
+                left = deferredLeft with { ValueKind = VariableValueKind.Int };
+            }
+        }
 
         // String concatenation: Str + Str -> Str
         if (op == OperatorKind.Plus && left.ValueKind == VariableValueKind.Str && right.ValueKind == VariableValueKind.Str)
@@ -1934,5 +2051,7 @@ public sealed class ExpressionParser
         bool InSubscript,
         ResolvedVariable? SubscriptVar,
         int SubscriptDimension,
-        Action<UserFunctionSymbol>? OnUserFunctionReferenced);
+        Action<UserFunctionSymbol>? OnUserFunctionReferenced,
+        VariableValueKind? ExpectedValueKind,
+        Action<string, string, SourceSpan, ImmutableArray<string>>? OnMissingFunction);
 }

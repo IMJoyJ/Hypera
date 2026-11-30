@@ -58,7 +58,7 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
         _options = module.CompilerOptions;
         _symbols = symbols ?? CreateSharedSymbolTable(module, externalContext);
         _lexer = new ErbLexer(_options, isDebugMode: true, _symbols.TryGetMacroTokens);
-        _exprParser = new ExpressionParser(_symbols);
+        _exprParser = new ExpressionParser(_symbols) { AllowDeferredMissingFunctions = true };
 
         if (symbols is not null && symbols.LazyFunctionHydrator is null)
         {
@@ -1235,6 +1235,11 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
 
     private long EvalUserMethodInt(UserMethodCallExpr um, EmueraEngine engine, CallFrame? activeFrame)
     {
+        if (um.TargetFunctionId < 0)
+        {
+            throw new KeyNotFoundException($"Target function '@{um.FunctionName}' was not found.");
+        }
+
         CallFrame caller = CreateUserCallHostFrame(um.TargetFunctionId, um.Arguments, expectsStr: false, engine, activeFrame, out Instruction callInsn);
         int depthBefore = engine.InternalCallStack.Count;
         engine.InternalCallStack.Add(caller);
@@ -1263,6 +1268,11 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
 
     private string EvalUserMethodStr(UserMethodCallExpr um, EmueraEngine engine, CallFrame? activeFrame)
     {
+        if (um.TargetFunctionId < 0)
+        {
+            throw new KeyNotFoundException($"Target function '@{um.FunctionName}' was not found.");
+        }
+
         CallFrame caller = CreateUserCallHostFrame(um.TargetFunctionId, um.Arguments, expectsStr: true, engine, activeFrame, out Instruction callInsn);
         int depthBefore = engine.InternalCallStack.Count;
         engine.InternalCallStack.Add(caller);

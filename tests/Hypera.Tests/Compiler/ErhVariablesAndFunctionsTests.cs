@@ -51,7 +51,10 @@ public sealed class ErhVariablesAndFunctionsTests
             #DEFINE LOOP_B LOOP_A + 1
             """;
         var circEx = Assert.Throws<EmueraCompileException>(() =>
-            CompilerTestHarness.CompileSingleErb("@MAIN\nA:0 = LOOP_A", erhSource: circularMacroErh));
+            CompilerTestHarness.CompileSingleErb(
+                "@MAIN\nA:0 = LOOP_A",
+                erhSource: circularMacroErh,
+                options: CompilerOptions.Default with { ReduceArgumentOnLoad = ReduceArgumentOnLoadFlag.YES }));
         Assert.Contains(circEx.Diagnostics, d => d.Severity == DiagnosticSeverity.Error);
     }
 

@@ -745,6 +745,7 @@ public sealed class StandaloneHostTests
 
             // 5. Broken raw ERB folder -> exits with code 1 and prints diagnostics!
             Directory.CreateDirectory(Path.Combine(brokenDir, "ERB"));
+            File.WriteAllText(Path.Combine(brokenDir, "emuera.config"), "ロード時に引数を解析する:YES\n");
             File.WriteAllText(Path.Combine(brokenDir, "ERB", "Bad.erb"), "@SYSTEM_TITLE\nA:0 = UNDEFINED_SYMBOL_XYZ\n");
             (int badExit, _, string badStderr) = RunProcessCapturingExit(
                 standaloneExeSrc,
