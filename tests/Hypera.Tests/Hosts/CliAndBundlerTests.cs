@@ -40,9 +40,9 @@ public sealed class CliAndBundlerTests
             string hebPath = Path.Combine(workDir, "game.heb");
             string hepPath = Path.Combine(workDir, "game.hep");
 
-            // 0. hypera --version prints dynamic assembly version (1.0.0+)
+            // 0. hypera --version prints dynamic assembly version (semver)
             string versionOut = RunProcess("dotnet", [hyperaDll, "--version"], workDir).Trim();
-            Assert.StartsWith("hypera 1.", versionOut, StringComparison.Ordinal);
+            Assert.Matches(@"^hypera \d+\.\d+\.\d+", versionOut);
 
             // 1. hypera compile <dir> -o <out.heb>
             RunProcess("dotnet", [hyperaDll, "compile", gameDir, "-o", hebPath], workDir);
