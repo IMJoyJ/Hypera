@@ -771,7 +771,7 @@
 | **P** | `Int` | `1D` | `None` | `1000` | - |
 | **PALAM** | `Int` | `1D` | `CHARADATA` | `1000` | 調教中パラメータ。PALAM.CSV |
 | **PALAMLV** | `Int` | `1D` | `None` | `1000` | 調教中パラメータのレベルわけの境界値。境界値を越えると珠の数が多くなる。 |
-| **PALAMNAME** | `Str` | `1D` | `CONST, UNCHANGEABLE` | `100` | 能力。PALAM.CSV |
+| **PALAMNAME** | `Str` | `1D` | `CONST, UNCHANGEABLE` | `200` | 能力。PALAM.CSV |
 | **PBAND** | `Int` | `1D` | `None` | `1000` | ペニスバンドのアイテム番号 |
 | **PLAYER** | `Int` | `1D` | `None` | `1000` | 調教している人間のキャラの登録番号。通常はMASTERかASSI |
 | **PREVCOM** | `Int` | `1D` | `None` | `1000` | 前回のコマンド。 |

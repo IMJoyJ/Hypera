@@ -1,5 +1,8 @@
+using System.Collections.Frozen;
 using System.Globalization;
+using Hypera.Compiler;
 using Hypera.Configuration;
+using Hypera.Diagnostics;
 using Hypera.VirtualFs;
 
 namespace Hypera.Data;
@@ -11,46 +14,162 @@ namespace Hypera.Data;
 /// </summary>
 public sealed class CsvGameDataLoader
 {
-    private static readonly (string FileName, string TableKey, string SizeVarName, int DefaultSize)[] NameCsvSpecs =
+    private static readonly (string FileName, string TableKey, int DefaultSize)[] NameCsvSpecs =
     [
-        ("Abl.csv", "ABLNAME", "ABL", 100),
-        ("Talent.csv", "TALENTNAME", "TALENT", 1000),
-        ("Item.csv", "ITEMNAME", "ITEM", 1000),
-        ("Train.csv", "TRAINNAME", "TRAINNAME", 1000),
-        ("Base.csv", "BASENAME", "BASE", 100),
-        ("Palam.csv", "PALAMNAME", "PALAM", 100),
-        ("Mark.csv", "MARKNAME", "MARK", 100),
-        ("Exp.csv", "EXPNAME", "EXP", 100),
-        ("Source.csv", "SOURCENAME", "SOURCE", 100),
-        ("Ex.csv", "EXNAME", "EX", 100),
-        ("Equip.csv", "EQUIPNAME", "EQUIP", 100),
-        ("Tequip.csv", "TEQUIPNAME", "TEQUIP", 100),
-        ("Cflag.csv", "CFLAGNAME", "CFLAG", 1000),
-        ("Flag.csv", "FLAGNAME", "FLAG", 10000),
-        ("Tflag.csv", "TFLAGNAME", "TFLAG", 1000),
-        ("Str.csv", "STR", "STR", 20000),
-        ("StrName.csv", "STRNAME", "STRNAME", 100),
-        ("Cstr.csv", "CSTRNAME", "CSTR", 100),
-        ("Tstr.csv", "TSTRNAME", "TSTR", 100),
-        ("SaveStr.csv", "SAVESTRNAME", "SAVESTR", 100),
-        ("Stain.csv", "STAINNAME", "STAIN", 100),
-        ("Tcvar.csv", "TCVARNAME", "TCVAR", 100),
-        ("Global.csv", "GLOBALNAME", "GLOBAL", 1000),
-        ("Globals.csv", "GLOBALSNAME", "GLOBALS", 100),
-        ("Day.csv", "DAYNAME", "DAY", 100),
-        ("Time.csv", "TIMENAME", "TIME", 100),
-        ("Money.csv", "MONEYNAME", "MONEY", 100),
-        ("Cdflag1.csv", "CDFLAGNAME1", "CDFLAG", 100),
-        ("Cdflag2.csv", "CDFLAGNAME2", "CDFLAG", 100),
+        ("Abl.csv", "ABLNAME", 100),
+        ("Talent.csv", "TALENTNAME", 1000),
+        ("Item.csv", "ITEMNAME", 1000),
+        ("Train.csv", "TRAINNAME", 1000),
+        ("Base.csv", "BASENAME", 100),
+        ("Palam.csv", "PALAMNAME", 200),
+        ("Mark.csv", "MARKNAME", 100),
+        ("Exp.csv", "EXPNAME", 100),
+        ("Source.csv", "SOURCENAME", 1000),
+        ("Ex.csv", "EXNAME", 100),
+        ("Equip.csv", "EQUIPNAME", 100),
+        ("Tequip.csv", "TEQUIPNAME", 100),
+        ("Cflag.csv", "CFLAGNAME", 1000),
+        ("Flag.csv", "FLAGNAME", 10000),
+        ("Tflag.csv", "TFLAGNAME", 1000),
+        ("Str.csv", "STR", 20000),
+        ("StrName.csv", "STRNAME", 20000),
+        ("Cstr.csv", "CSTRNAME", 100),
+        ("Tstr.csv", "TSTRNAME", 100),
+        ("SaveStr.csv", "SAVESTRNAME", 100),
+        ("Stain.csv", "STAINNAME", 1000),
+        ("Tcvar.csv", "TCVARNAME", 100),
+        ("Global.csv", "GLOBALNAME", 1000),
+        ("Globals.csv", "GLOBALSNAME", 100),
+        ("Day.csv", "DAYNAME", 1000),
+        ("Time.csv", "TIMENAME", 1000),
+        ("Money.csv", "MONEYNAME", 1000),
+        ("Cdflag1.csv", "CDFLAGNAME1", 1),
+        ("Cdflag2.csv", "CDFLAGNAME2", 1),
     ];
+
+    private static readonly (string MainVar, string NameVar)[] PairedVariableSizeSpecs =
+    [
+        ("ABL", "ABLNAME"),
+        ("TALENT", "TALENTNAME"),
+        ("EXP", "EXPNAME"),
+        ("MARK", "MARKNAME"),
+        ("BASE", "BASENAME"),
+        ("SOURCE", "SOURCENAME"),
+        ("EX", "EXNAME"),
+        ("EQUIP", "EQUIPNAME"),
+        ("TEQUIP", "TEQUIPNAME"),
+        ("FLAG", "FLAGNAME"),
+        ("TFLAG", "TFLAGNAME"),
+        ("CFLAG", "CFLAGNAME"),
+        ("TCVAR", "TCVARNAME"),
+        ("CSTR", "CSTRNAME"),
+        ("STAIN", "STAINNAME"),
+        ("STR", "STRNAME"),
+        ("TSTR", "TSTRNAME"),
+        ("SAVESTR", "SAVESTRNAME"),
+        ("GLOBAL", "GLOBALNAME"),
+        ("GLOBALS", "GLOBALSNAME"),
+        ("DAY", "DAYNAME"),
+        ("TIME", "TIMENAME"),
+        ("MONEY", "MONEYNAME"),
+    ];
+
+    private static readonly FrozenDictionary<string, string> AlsStemToTableKey =
+        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["ABL"] = "ABLNAME",
+            ["ABLNAME"] = "ABLNAME",
+            ["TALENT"] = "TALENTNAME",
+            ["TALENTNAME"] = "TALENTNAME",
+            ["ITEM"] = "ITEMNAME",
+            ["ITEMNAME"] = "ITEMNAME",
+            ["ITEMPRICE"] = "ITEMNAME",
+            ["ITEMSALES"] = "ITEMNAME",
+            ["PBAND"] = "ITEMNAME",
+            ["BOUGHT"] = "ITEMNAME",
+            ["TRAIN"] = "TRAINNAME",
+            ["TRAINNAME"] = "TRAINNAME",
+            ["SELECTCOM"] = "TRAINNAME",
+            ["PREVCOM"] = "TRAINNAME",
+            ["NEXTCOM"] = "TRAINNAME",
+            ["BASE"] = "BASENAME",
+            ["BASENAME"] = "BASENAME",
+            ["MAXBASE"] = "BASENAME",
+            ["DOWNBASE"] = "BASENAME",
+            ["LOSEBASE"] = "BASENAME",
+            ["PALAM"] = "PALAMNAME",
+            ["PALAMNAME"] = "PALAMNAME",
+            ["JUEL"] = "PALAMNAME",
+            ["GOTJUEL"] = "PALAMNAME",
+            ["UP"] = "PALAMNAME",
+            ["DOWN"] = "PALAMNAME",
+            ["CUP"] = "PALAMNAME",
+            ["CDOWN"] = "PALAMNAME",
+            ["PALAMLV"] = "PALAMNAME",
+            ["MARK"] = "MARKNAME",
+            ["MARKNAME"] = "MARKNAME",
+            ["EXP"] = "EXPNAME",
+            ["EXPNAME"] = "EXPNAME",
+            ["EXPLV"] = "EXPNAME",
+            ["SOURCE"] = "SOURCENAME",
+            ["SOURCENAME"] = "SOURCENAME",
+            ["EX"] = "EXNAME",
+            ["EXNAME"] = "EXNAME",
+            ["NOWEX"] = "EXNAME",
+            ["EQUIP"] = "EQUIPNAME",
+            ["EQUIPNAME"] = "EQUIPNAME",
+            ["TEQUIP"] = "TEQUIPNAME",
+            ["TEQUIPNAME"] = "TEQUIPNAME",
+            ["CFLAG"] = "CFLAGNAME",
+            ["CFLAGNAME"] = "CFLAGNAME",
+            ["FLAG"] = "FLAGNAME",
+            ["FLAGNAME"] = "FLAGNAME",
+            ["TFLAG"] = "TFLAGNAME",
+            ["TFLAGNAME"] = "TFLAGNAME",
+            ["STR"] = "STRNAME",
+            ["STRNAME"] = "STRNAME",
+            ["CSTR"] = "CSTRNAME",
+            ["CSTRNAME"] = "CSTRNAME",
+            ["TSTR"] = "TSTRNAME",
+            ["TSTRNAME"] = "TSTRNAME",
+            ["SAVESTR"] = "SAVESTRNAME",
+            ["SAVESTRNAME"] = "SAVESTRNAME",
+            ["STAIN"] = "STAINNAME",
+            ["STAINNAME"] = "STAINNAME",
+            ["TCVAR"] = "TCVARNAME",
+            ["TCVARNAME"] = "TCVARNAME",
+            ["GLOBAL"] = "GLOBALNAME",
+            ["GLOBALNAME"] = "GLOBALNAME",
+            ["GLOBALS"] = "GLOBALSNAME",
+            ["GLOBALSNAME"] = "GLOBALSNAME",
+            ["DAY"] = "DAYNAME",
+            ["DAYNAME"] = "DAYNAME",
+            ["TIME"] = "TIMENAME",
+            ["TIMENAME"] = "TIMENAME",
+            ["MONEY"] = "MONEYNAME",
+            ["MONEYNAME"] = "MONEYNAME",
+            ["CDFLAG1"] = "CDFLAGNAME1",
+            ["CDFLAGNAME1"] = "CDFLAGNAME1",
+            ["CDFLAG2"] = "CDFLAGNAME2",
+            ["CDFLAGNAME2"] = "CDFLAGNAME2",
+        }.ToFrozenDictionary(StringComparer.OrdinalIgnoreCase);
+
+    private static readonly FrozenSet<string> ReservedCsvStems =
+        NameCsvSpecs.Select(static s => Path.GetFileNameWithoutExtension(s.FileName))
+            .Concat(["GameBase", "VariableSize", "_Replace", "_Rename", "Juel", "CDFLAG"])
+            .ToFrozenSet(StringComparer.OrdinalIgnoreCase);
 
     public static CsvGameDataLoader Default { get; } = new();
 
-    public GameData Load(IVirtualFileSystem vfs, CompilerOptions? compilerOptions = null)
+    public GameData Load(IVirtualFileSystem vfs, CompilerOptions? compilerOptions = null) =>
+        Load(vfs, compilerOptions, diagnostics: null);
+
+    public GameData Load(IVirtualFileSystem vfs, CompilerOptions? compilerOptions, DiagnosticBag? diagnostics)
     {
         ArgumentNullException.ThrowIfNull(vfs);
         CompilerOptions options = compilerOptions ?? CompilerOptions.Default;
         StringComparer comparer = options.IgnoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        DiagnosticBag diagBag = diagnostics ?? new DiagnosticBag();
 
         GameBaseData gameBase = vfs.FileExists("csv/GameBase.csv")
             ? ParseGameBase(vfs.ReadAllText("csv/GameBase.csv"))
@@ -67,17 +186,16 @@ public sealed class CsvGameDataLoader
         Dictionary<string, int[]> variableSizes = CreateDefaultVariableSizes();
         if (vfs.FileExists("csv/VariableSize.csv"))
         {
-            ApplyVariableSizeCsv(vfs.ReadAllText("csv/VariableSize.csv"), variableSizes);
+            ApplyVariableSizeCsv(vfs.ReadAllText("csv/VariableSize.csv"), variableSizes, "csv/VariableSize.csv", diagBag);
         }
 
         // Load all *Name.csv tables & ITEMPRICE
         var nameTables = new Dictionary<string, CsvNameTable>(StringComparer.OrdinalIgnoreCase);
-        long[] itemPrices = new long[GetDimSize(variableSizes, "ITEM", 0, 1000)];
+        long[] itemPrices = new long[GetDimSize(variableSizes, "ITEMPRICE", 0, 1000)];
 
-        foreach ((string fileName, string tableKey, string sizeVarName, int defaultSize) in NameCsvSpecs)
+        foreach ((string fileName, string tableKey, int defaultSize) in NameCsvSpecs)
         {
-            int dimIndex = tableKey == "CDFLAGNAME2" ? 1 : 0;
-            int tableLength = GetDimSize(variableSizes, sizeVarName, dimIndex, defaultSize);
+            int tableLength = GetDimSize(variableSizes, tableKey, 0, defaultSize);
             if (tableKey == "ITEMNAME" && itemPrices.Length != tableLength)
             {
                 itemPrices = new long[tableLength];
@@ -90,7 +208,10 @@ public sealed class CsvGameDataLoader
                     vfs.ReadAllText(path),
                     tableLength,
                     tableKey == "ITEMNAME" ? itemPrices : null,
-                    options.IgnoreCase);
+                    options.IgnoreCase,
+                    tableKey,
+                    path,
+                    diagBag);
             }
             else
             {
@@ -98,7 +219,93 @@ public sealed class CsvGameDataLoader
             }
         }
 
-        // Load Chara*.csv templates
+        // Load *.erd named indices (and custom ERD csv/*.csv tables when UseERD is enabled)
+        var erdList = new List<ErdDefinition>();
+        var erdByKey = new Dictionary<(string Var, int Dim), ErdDefinition>();
+        if (options.UseERD)
+        {
+            foreach (string erdPath in EnumerateDistinctFiles(vfs, "*.erd", options.SortWithFilename))
+            {
+                ErdDefinition? erd = ParseErdFile(erdPath, vfs.ReadAllText(erdPath), options.IgnoreCase);
+                if (erd is not null)
+                {
+                    erdList.Add(erd);
+                    string normVar = options.IgnoreCase ? erd.VariableName.ToUpperInvariant() : erd.VariableName;
+                    int normDim = erd.DimensionIndex <= 0 ? 1 : erd.DimensionIndex;
+                    erdByKey[(normVar, normDim)] = erd;
+                }
+            }
+
+            if (vfs.DirectoryExists("csv"))
+            {
+                IEnumerable<string> customCsvFiles = vfs.EnumerateFiles("csv", "*.csv", recursive: false);
+                if (options.SortWithFilename)
+                {
+                    customCsvFiles = customCsvFiles.OrderBy(static p => p, VfsPathNormalizer.Comparer);
+                }
+
+                foreach (string csvPath in customCsvFiles)
+                {
+                    string stem = Path.GetFileNameWithoutExtension(VfsPathNormalizer.GetFileName(csvPath));
+                    if (string.IsNullOrWhiteSpace(stem)
+                        || ReservedCsvStems.Contains(stem)
+                        || stem.StartsWith("Chara", StringComparison.OrdinalIgnoreCase)
+                        || stem.StartsWith("VarExt", StringComparison.OrdinalIgnoreCase)
+                        || stem.StartsWith('_'))
+                    {
+                        continue;
+                    }
+
+                    (string varName, int dimIndex) = SplitErdStem(stem);
+                    if (BuiltinVariableCatalog.TryGet(varName, ignoreCase: true, out _))
+                    {
+                        continue;
+                    }
+
+                    string normVar = options.IgnoreCase ? varName.ToUpperInvariant() : varName;
+                    int normDim = dimIndex <= 0 ? 1 : dimIndex;
+                    if (erdByKey.ContainsKey((normVar, normDim)))
+                    {
+                        continue;
+                    }
+
+                    ErdDefinition? erd = ParseErdFile(csvPath, vfs.ReadAllText(csvPath), options.IgnoreCase);
+                    if (erd is { NameToIndex.Count: > 0 })
+                    {
+                        erdList.Add(erd);
+                        erdByKey[(normVar, normDim)] = erd;
+                    }
+                }
+            }
+        }
+
+        // Load *.als alias files into their bound CSV name tables (or matching ERD definitions) BEFORE Chara*.csv
+        foreach (string alsPath in EnumerateDistinctFiles(vfs, "*.als", options.SortWithFilename))
+        {
+            string stem = Path.GetFileNameWithoutExtension(VfsPathNormalizer.GetFileName(alsPath));
+            if (string.IsNullOrWhiteSpace(stem))
+            {
+                continue;
+            }
+
+            if (AlsStemToTableKey.TryGetValue(stem, out string? tableKey)
+                && nameTables.TryGetValue(tableKey, out CsvNameTable? targetTable))
+            {
+                ParseAlsIntoTable(vfs.ReadAllText(alsPath), targetTable, tableKey, alsPath, diagBag);
+            }
+            else if (options.UseERD)
+            {
+                (string erdVar, int erdDim) = SplitErdStem(stem);
+                string normVar = options.IgnoreCase ? erdVar.ToUpperInvariant() : erdVar;
+                int normDim = erdDim <= 0 ? 1 : erdDim;
+                if (erdByKey.TryGetValue((normVar, normDim), out ErdDefinition? targetErd))
+                {
+                    ParseAlsIntoErd(vfs.ReadAllText(alsPath), targetErd, alsPath, diagBag);
+                }
+            }
+        }
+
+        // Load Chara*.csv templates (can now resolve both CSV primary names and *.als aliases)
         var characters = new Dictionary<int, CharacterTemplate>();
         var spCharacters = new Dictionary<int, CharacterTemplate>();
         if (vfs.DirectoryExists("csv"))
@@ -131,27 +338,6 @@ public sealed class CsvGameDataLoader
             }
         }
 
-        // Load *.erd named indices
-        var erdList = new List<ErdDefinition>();
-        if (options.UseERD)
-        {
-            foreach (string erdPath in EnumerateDistinctFiles(vfs, "*.erd", options.SortWithFilename))
-            {
-                ErdDefinition? erd = ParseErdFile(erdPath, vfs.ReadAllText(erdPath), options.IgnoreCase);
-                if (erd is not null)
-                {
-                    erdList.Add(erd);
-                }
-            }
-        }
-
-        // Load *.als alias tables
-        var aliases = new Dictionary<string, string>(comparer);
-        foreach (string alsPath in EnumerateDistinctFiles(vfs, "*.als", options.SortWithFilename))
-        {
-            ParseAlsInto(vfs.ReadAllText(alsPath), aliases);
-        }
-
         // Load VarExt*.csv
         var varExtList = new List<VarExtDefinition>();
         if (vfs.DirectoryExists("csv"))
@@ -176,9 +362,9 @@ public sealed class CsvGameDataLoader
             Characters = characters,
             SpCharacters = spCharacters,
             ErdDefinitions = erdList,
-            Aliases = aliases,
             VarExtDefinitions = varExtList,
             Resources = resources,
+            Diagnostics = diagBag.ToImmutableArray(),
         };
     }
 
@@ -435,9 +621,20 @@ public sealed class CsvGameDataLoader
         return dict;
     }
 
-    public static void ApplyVariableSizeCsv(string csvText, Dictionary<string, int[]> sizes)
+    public static void ApplyVariableSizeCsv(string csvText, Dictionary<string, int[]> sizes) =>
+        ApplyVariableSizeCsv(csvText, sizes, filePath: null, diagnostics: null);
+
+    public static void ApplyVariableSizeCsv(
+        string csvText,
+        Dictionary<string, int[]> sizes,
+        string? filePath,
+        DiagnosticBag? diagnostics)
     {
-        foreach (string[] cols in ReadCsvRows(csvText))
+        var changedVars = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var lastLines = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        string diagFilePath = filePath ?? "csv/VariableSize.csv";
+
+        foreach ((int lineNo, _, string[] cols) in ReadCsvRowsWithLineNumbers(csvText))
         {
             if (cols.Length < 2)
             {
@@ -472,14 +669,211 @@ public sealed class CsvGameDataLoader
             if (dims.Count > 0)
             {
                 sizes[varName] = dims.ToArray();
+                changedVars.Add(varName);
+                lastLines[varName] = lineNo;
             }
+        }
+
+        DecideActualArraySize(sizes, changedVars, lastLines, diagFilePath, diagnostics);
+    }
+
+    private static void DecideActualArraySize(
+        Dictionary<string, int[]> sizes,
+        HashSet<string> changedVars,
+        Dictionary<string, int> lastLines,
+        string filePath,
+        DiagnosticBag? diagnostics)
+    {
+        int ResolveLine(params string[] names)
+        {
+            int maxLine = 1;
+            foreach (string name in names)
+            {
+                if (lastLines.TryGetValue(name, out int ln) && ln > maxLine)
+                {
+                    maxLine = ln;
+                }
+            }
+
+            return maxLine;
+        }
+
+        // 1. Standard paired (VAR, VARNAME) linkage — only couples when VariableSize.csv explicitly sets one or both
+        foreach ((string mainVar, string nameVar) in PairedVariableSizeSpecs)
+        {
+            bool mainChanged = changedVars.Contains(mainVar);
+            bool nameChanged = changedVars.Contains(nameVar);
+            if (mainChanged && nameChanged)
+            {
+                int mainLen = GetDimSize(sizes, mainVar, 0, 100);
+                int nameLen = GetDimSize(sizes, nameVar, 0, 100);
+                if (mainLen != nameLen)
+                {
+                    int target = Math.Max(mainLen, nameLen);
+                    sizes[mainVar] = [target];
+                    sizes[nameVar] = [target];
+                    int ln = ResolveLine(mainVar, nameVar);
+                    diagnostics?.ReportWarning(
+                        "ERA1802",
+                        $"VariableSize.csv specifies different sizes for '{mainVar}' ({mainLen}) and '{nameVar}' ({nameLen}); aligned both to {target}.",
+                        new SourceSpan(0, ln, 1, ln, 1),
+                        filePath);
+                }
+            }
+            else if (nameChanged)
+            {
+                sizes[mainVar] = [GetDimSize(sizes, nameVar, 0, 100)];
+            }
+            else if (mainChanged)
+            {
+                sizes[nameVar] = [GetDimSize(sizes, mainVar, 0, 100)];
+            }
+        }
+
+        // 2. ITEMNAME / ITEMPRICE linkage (upstream syncs ITEMNAME <-> ITEMPRICE; if neither is set but ITEM is, align to ITEM)
+        bool itemNameChanged = changedVars.Contains("ITEMNAME");
+        bool itemPriceChanged = changedVars.Contains("ITEMPRICE");
+        bool itemChanged = changedVars.Contains("ITEM");
+        if (itemNameChanged && itemPriceChanged)
+        {
+            int nameLen = GetDimSize(sizes, "ITEMNAME", 0, 1000);
+            int priceLen = GetDimSize(sizes, "ITEMPRICE", 0, 1000);
+            if (nameLen != priceLen)
+            {
+                int target = Math.Max(nameLen, priceLen);
+                sizes["ITEMNAME"] = [target];
+                sizes["ITEMPRICE"] = [target];
+                int ln = ResolveLine("ITEMNAME", "ITEMPRICE");
+                diagnostics?.ReportWarning(
+                    "ERA1802",
+                    $"VariableSize.csv specifies different sizes for 'ITEMNAME' ({nameLen}) and 'ITEMPRICE' ({priceLen}); aligned both to {target}.",
+                    new SourceSpan(0, ln, 1, ln, 1),
+                    filePath);
+            }
+        }
+        else if (itemNameChanged)
+        {
+            sizes["ITEMPRICE"] = [GetDimSize(sizes, "ITEMNAME", 0, 1000)];
+        }
+        else if (itemPriceChanged)
+        {
+            sizes["ITEMNAME"] = [GetDimSize(sizes, "ITEMPRICE", 0, 1000)];
+        }
+        else if (itemChanged)
+        {
+            int itemLen = GetDimSize(sizes, "ITEM", 0, 1000);
+            sizes["ITEMNAME"] = [itemLen];
+            sizes["ITEMPRICE"] = [itemLen];
+        }
+
+        // 3. PALAM / JUEL / PALAMNAME linkage (matches upstream ConstantData.decideActualArraySize)
+        //    Defaults: PALAM=100, JUEL=200, GOTJUEL=200, PALAMNAME=200 (decoupled unless explicitly overridden).
+        bool palamChanged = changedVars.Contains("PALAM");
+        bool juelChanged = changedVars.Contains("JUEL");
+        bool palamNameChanged = changedVars.Contains("PALAMNAME");
+        int palamLen = GetDimSize(sizes, "PALAM", 0, 100);
+        int juelLen = GetDimSize(sizes, "JUEL", 0, 200);
+        int palamNameLen = GetDimSize(sizes, "PALAMNAME", 0, 200);
+
+        if (palamChanged || juelChanged)
+        {
+            int palamJuelMax = Math.Max(palamLen, juelLen);
+            if (palamNameChanged)
+            {
+                if (palamNameLen != palamJuelMax)
+                {
+                    int target = Math.Max(palamNameLen, palamJuelMax);
+                    sizes["PALAMNAME"] = [target];
+                    if (palamLen == palamJuelMax)
+                    {
+                        sizes["PALAM"] = [target];
+                    }
+
+                    if (juelLen == palamJuelMax)
+                    {
+                        sizes["JUEL"] = [target];
+                    }
+
+                    int ln = ResolveLine("PALAM", "JUEL", "PALAMNAME");
+                    diagnostics?.ReportWarning(
+                        "ERA1802",
+                        $"VariableSize.csv specifies inconsistent sizes for PALAM ({palamLen}), JUEL ({juelLen}), and PALAMNAME ({palamNameLen}); aligned maximum to {target}.",
+                        new SourceSpan(0, ln, 1, ln, 1),
+                        filePath);
+                }
+            }
+            else
+            {
+                sizes["PALAMNAME"] = [palamJuelMax];
+            }
+        }
+        else if (palamNameChanged)
+        {
+            sizes["PALAM"] = [palamNameLen];
+            if (palamNameLen < juelLen)
+            {
+                int ln = ResolveLine("PALAMNAME");
+                diagnostics?.ReportWarning(
+                    "ERA1802",
+                    $"VariableSize.csv specifies PALAMNAME ({palamNameLen}) smaller than JUEL ({juelLen}); raised PALAMNAME to {juelLen}.",
+                    new SourceSpan(0, ln, 1, ln, 1),
+                    filePath);
+                sizes["PALAMNAME"] = [juelLen];
+            }
+        }
+
+        // 4. CDFLAG / CDFLAGNAME1 / CDFLAGNAME2 linkage
+        bool cdflagChanged = changedVars.Contains("CDFLAG");
+        bool cdName1Changed = changedVars.Contains("CDFLAGNAME1");
+        bool cdName2Changed = changedVars.Contains("CDFLAGNAME2");
+        bool cdNameChanged = cdName1Changed || cdName2Changed;
+        int cd0 = GetDimSize(sizes, "CDFLAG", 0, 1);
+        int cd1 = GetDimSize(sizes, "CDFLAG", 1, 1);
+        int cdn1 = GetDimSize(sizes, "CDFLAGNAME1", 0, 1);
+        int cdn2 = GetDimSize(sizes, "CDFLAGNAME2", 0, 1);
+
+        if (cdflagChanged && cdNameChanged)
+        {
+            if (cd0 != cdn1 || cd1 != cdn2)
+            {
+                int m0 = Math.Max(cd0, cdn1);
+                int m1 = Math.Max(cd1, cdn2);
+                sizes["CDFLAG"] = [m0, m1];
+                sizes["CDFLAGNAME1"] = [m0];
+                sizes["CDFLAGNAME2"] = [m1];
+                int ln = ResolveLine("CDFLAG", "CDFLAGNAME1", "CDFLAGNAME2");
+                diagnostics?.ReportWarning(
+                    "ERA1802",
+                    $"VariableSize.csv specifies mismatched CDFLAG ({cd0}x{cd1}) and CDFLAGNAME1/2 ({cdn1}x{cdn2}); aligned to {m0}x{m1}.",
+                    new SourceSpan(0, ln, 1, ln, 1),
+                    filePath);
+            }
+        }
+        else if (cdNameChanged)
+        {
+            sizes["CDFLAG"] = [cdn1, cdn2];
+        }
+        else if (cdflagChanged)
+        {
+            sizes["CDFLAGNAME1"] = [cd0];
+            sizes["CDFLAGNAME2"] = [cd1];
         }
     }
 
-    public static CsvNameTable ParseNameTable(string csvText, int length, long[]? itemPrices = null, bool ignoreCase = true)
+    public static CsvNameTable ParseNameTable(string csvText, int length, long[]? itemPrices = null, bool ignoreCase = true) =>
+        ParseNameTable(csvText, length, itemPrices, ignoreCase, tableKey: null, filePath: null, diagnostics: null);
+
+    public static CsvNameTable ParseNameTable(
+        string csvText,
+        int length,
+        long[]? itemPrices,
+        bool ignoreCase,
+        string? tableKey,
+        string? filePath,
+        DiagnosticBag? diagnostics)
     {
         var entries = new Dictionary<int, string>();
-        foreach (string[] cols in ReadCsvRows(csvText))
+        foreach ((int lineNo, string rawLine, string[] cols) in ReadCsvRowsWithLineNumbers(csvText))
         {
             if (cols.Length < 2)
             {
@@ -493,6 +887,13 @@ public sealed class CsvGameDataLoader
 
             if ((uint)index >= (uint)length)
             {
+                string label = tableKey ?? filePath ?? "CSV";
+                diagnostics?.ReportWarning(
+                    "ERA1801",
+                    $"Index {index} is out of bounds for '{label}' (length {length}); entry ignored.",
+                    new SourceSpan(0, lineNo, 1, lineNo, rawLine.Length + 1),
+                    filePath,
+                    rawLine);
                 continue;
             }
 
@@ -703,14 +1104,7 @@ public sealed class CsvGameDataLoader
             return null;
         }
 
-        string varName = fileName;
-        int dimIndex = 0;
-        int atIndex = fileName.LastIndexOf('@');
-        if (atIndex > 0 && int.TryParse(fileName[(atIndex + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedDim))
-        {
-            varName = fileName[..atIndex];
-            dimIndex = parsedDim;
-        }
+        (string varName, int dimIndex) = SplitErdStem(fileName);
 
         var nameToIndex = new Dictionary<string, int>(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
         var indexToName = new Dictionary<int, string>();
@@ -740,31 +1134,127 @@ public sealed class CsvGameDataLoader
         return new ErdDefinition(varName, dimIndex, nameToIndex, indexToName, ignoreCase);
     }
 
-    public static void ParseAlsInto(string content, Dictionary<string, string> aliases)
+    public static void ParseAlsIntoTable(
+        string content,
+        CsvNameTable targetTable,
+        string tableKey,
+        string? filePath = null,
+        DiagnosticBag? diagnostics = null)
     {
-        using var reader = new StringReader(content);
-        string? line;
-        while ((line = reader.ReadLine()) is not null)
+        ArgumentNullException.ThrowIfNull(targetTable);
+
+        foreach ((int lineNo, string rawLine, string[] cols) in ReadCsvRowsWithLineNumbers(content))
         {
-            string cleaned = StripInlineComment(line).Trim();
-            if (cleaned.Length == 0)
+            if (cols.Length < 2)
             {
                 continue;
             }
 
-            int sep = cleaned.IndexOfAny([',', ':', '：']);
-            if (sep <= 0)
+            if (!int.TryParse(cols[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
             {
                 continue;
             }
 
-            string alias = cleaned[..sep].Trim();
-            string target = cleaned[(sep + 1)..].Trim();
-            if (alias.Length > 0 && target.Length > 0)
+            if ((uint)index >= (uint)targetTable.Length)
             {
-                aliases[alias] = target;
+                diagnostics?.ReportWarning(
+                    "ERA1803",
+                    $"Alias index {index} is out of bounds for '{tableKey}' (length {targetTable.Length}); entry ignored.",
+                    new SourceSpan(0, lineNo, 1, lineNo, rawLine.Length + 1),
+                    filePath,
+                    rawLine);
+                continue;
+            }
+
+            bool isItemTable = string.Equals(tableKey, "ITEMNAME", StringComparison.OrdinalIgnoreCase);
+            for (int i = 1; i < cols.Length; i++)
+            {
+                string alias = cols[i].Trim();
+                if (alias.Length == 0)
+                {
+                    continue;
+                }
+
+                // Item.csv carries an optional numeric price in column 2 (id,name,price);
+                // skip pure-integer trailing columns in Item.als so copied Item.csv price columns
+                // are not misregistered as item keyword aliases while still allowing textual multi-aliases.
+                if (isItemTable && i >= 2 && TryParseLong(alias, out _))
+                {
+                    continue;
+                }
+
+                if (!targetTable.TryRegisterAlias(alias, index, out int existingIndex))
+                {
+                    diagnostics?.ReportWarning(
+                        "ERA1804",
+                        $"Alias '{alias}' (index {index}) conflicts with existing index {existingIndex} in '{tableKey}'; keeping existing mapping.",
+                        new SourceSpan(0, lineNo, 1, lineNo, rawLine.Length + 1),
+                        filePath,
+                        rawLine);
+                }
             }
         }
+    }
+
+    private static void ParseAlsIntoErd(
+        string content,
+        ErdDefinition targetErd,
+        string? filePath,
+        DiagnosticBag? diagnostics)
+    {
+        foreach ((int lineNo, string rawLine, string[] cols) in ReadCsvRowsWithLineNumbers(content))
+        {
+            if (cols.Length < 2)
+            {
+                continue;
+            }
+
+            if (!int.TryParse(cols[0].Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int index))
+            {
+                continue;
+            }
+
+            if (index < 0)
+            {
+                diagnostics?.ReportWarning(
+                    "ERA1803",
+                    $"Alias index {index} is negative for ERD '{targetErd.VariableName}'; entry ignored.",
+                    new SourceSpan(0, lineNo, 1, lineNo, rawLine.Length + 1),
+                    filePath,
+                    rawLine);
+                continue;
+            }
+
+            for (int i = 1; i < cols.Length; i++)
+            {
+                string alias = cols[i].Trim();
+                if (alias.Length == 0)
+                {
+                    continue;
+                }
+
+                if (!targetErd.TryRegisterAlias(alias, index, out int existingIndex))
+                {
+                    diagnostics?.ReportWarning(
+                        "ERA1804",
+                        $"Alias '{alias}' (index {index}) conflicts with existing index {existingIndex} in ERD '{targetErd.VariableName}'; keeping existing mapping.",
+                        new SourceSpan(0, lineNo, 1, lineNo, rawLine.Length + 1),
+                        filePath,
+                        rawLine);
+                }
+            }
+        }
+    }
+
+    private static (string VariableName, int DimensionIndex) SplitErdStem(string stem)
+    {
+        int atIndex = stem.LastIndexOf('@');
+        if (atIndex > 0 && int.TryParse(stem[(atIndex + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedDim))
+        {
+            return (stem[..atIndex], parsedDim);
+        }
+
+        return (stem, 0);
     }
 
     public static void ParseVarExtInto(string content, List<VarExtDefinition> definitions)
@@ -934,6 +1424,7 @@ public sealed class CsvGameDataLoader
     private static Dictionary<string, int[]> CreateDefaultVariableSizes() => new(StringComparer.OrdinalIgnoreCase)
     {
         ["DAY"] = [1000],
+        ["TIME"] = [1000],
         ["MONEY"] = [1000],
         ["ITEM"] = [1000],
         ["ITEMSALES"] = [1000],
@@ -962,8 +1453,8 @@ public sealed class CsvGameDataLoader
         ["EX"] = [100],
         ["NOWEX"] = [100],
         ["CFLAG"] = [1000],
-        ["JUEL"] = [100],
-        ["GOTJUEL"] = [100],
+        ["JUEL"] = [200],
+        ["GOTJUEL"] = [200],
         ["RELATION"] = [1000],
         ["EQUIP"] = [100],
         ["TEQUIP"] = [100],
@@ -981,7 +1472,35 @@ public sealed class CsvGameDataLoader
         ["DITEMTYPE"] = [100, 100],
         ["TA"] = [100, 100, 100],
         ["TB"] = [100, 100, 100],
+        // CSV *NAME constant arrays (independent upstream defaults, linked on explicit VariableSize.csv overrides)
+        ["ABLNAME"] = [100],
+        ["TALENTNAME"] = [1000],
+        ["ITEMNAME"] = [1000],
         ["TRAINNAME"] = [1000],
+        ["BASENAME"] = [100],
+        ["PALAMNAME"] = [200],
+        ["MARKNAME"] = [100],
+        ["EXPNAME"] = [100],
+        ["SOURCENAME"] = [1000],
+        ["EXNAME"] = [100],
+        ["EQUIPNAME"] = [100],
+        ["TEQUIPNAME"] = [100],
+        ["CFLAGNAME"] = [1000],
+        ["FLAGNAME"] = [10000],
+        ["TFLAGNAME"] = [1000],
+        ["STRNAME"] = [20000],
+        ["CSTRNAME"] = [100],
+        ["TSTRNAME"] = [100],
+        ["SAVESTRNAME"] = [100],
+        ["STAINNAME"] = [1000],
+        ["TCVARNAME"] = [100],
+        ["GLOBALNAME"] = [1000],
+        ["GLOBALSNAME"] = [100],
+        ["DAYNAME"] = [1000],
+        ["TIMENAME"] = [1000],
+        ["MONEYNAME"] = [1000],
+        ["CDFLAGNAME1"] = [1],
+        ["CDFLAGNAME2"] = [1],
     };
 
     private static int GetDimSize(Dictionary<string, int[]> sizes, string varName, int dimIndex, int fallback)
@@ -1007,6 +1526,24 @@ public sealed class CsvGameDataLoader
             }
 
             yield return cleaned.Split(',');
+        }
+    }
+
+    private static IEnumerable<(int LineNumber, string RawLine, string[] Columns)> ReadCsvRowsWithLineNumbers(string text)
+    {
+        using var reader = new StringReader(text);
+        string? line;
+        int lineNo = 0;
+        while ((line = reader.ReadLine()) is not null)
+        {
+            lineNo++;
+            string cleaned = StripInlineComment(line).Trim();
+            if (cleaned.Length == 0)
+            {
+                continue;
+            }
+
+            yield return (lineNo, line, cleaned.Split(','));
         }
     }
 

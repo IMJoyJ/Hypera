@@ -45,10 +45,14 @@ public static class BuiltinVariableCatalog
     private static ImmutableArray<BuiltinVariableSpec> CreateAll()
     {
         ImmutableArray<int> dim0 = [];
+        ImmutableArray<int> dim1 = [1];
+        ImmutableArray<int> int100 = [100];
+        ImmutableArray<int> int200 = [200];
         ImmutableArray<int> int1000 = [1000];
         ImmutableArray<int> int10000 = [10000];
         ImmutableArray<int> int625 = [625];
         ImmutableArray<int> str100 = [100];
+        ImmutableArray<int> str200 = [200];
         ImmutableArray<int> str20000 = [20000];
         ImmutableArray<int> int100x100 = [100, 100];
         ImmutableArray<int> int1x1 = [1, 1];
@@ -117,16 +121,16 @@ public static class BuiltinVariableCatalog
         list.Add(CharaInt1D("TALENT", int1000, "TALENT"));
         list.Add(CharaInt1D("EXP", int1000, "EXP"));
         list.Add(CharaInt1D("MARK", int1000, "MARK"));
-        list.Add(CharaInt1D("PALAM", int1000, "PALAM"));
+        list.Add(CharaInt1D("PALAM", int100, "PALAM"));
         list.Add(CharaInt1D("SOURCE", int1000, "SOURCE"));
         list.Add(CharaInt1D("EX", int1000, "EX"));
         list.Add(CharaInt1D("CFLAG", int1000, "CFLAG"));
-        list.Add(CharaInt1D("JUEL", int1000, "PALAM"));
+        list.Add(CharaInt1D("JUEL", int200, "PALAM"));
         list.Add(CharaInt1D("RELATION", int1000));
         list.Add(CharaInt1D("EQUIP", int1000, "EQUIP"));
         list.Add(CharaInt1D("TEQUIP", int1000, "TEQUIP"));
         list.Add(CharaInt1D("STAIN", int1000, "STAIN"));
-        list.Add(CharaInt1D("GOTJUEL", int1000, "PALAM"));
+        list.Add(CharaInt1D("GOTJUEL", int200, "PALAM"));
         list.Add(CharaInt1D("NOWEX", int1000, "EX"));
         list.Add(CharaInt1D("DOWNBASE", int1000, "BASE"));
         list.Add(CharaInt1D("CUP", int1000, "PALAM"));
@@ -162,7 +166,18 @@ public static class BuiltinVariableCatalog
             string baseTable = nv.EndsWith("NAME1", StringComparison.Ordinal) || nv.EndsWith("NAME2", StringComparison.Ordinal)
                 ? nv
                 : nv[..^4];
-            list.Add(new BuiltinVariableSpec(nv, VariableValueKind.Str, 1, str100, IsConst: true, IsReadOnly: true, AssociatedCsvNameTable: baseTable));
+            ImmutableArray<int> defaultDims = nv switch
+            {
+                "PALAMNAME" => str200,
+                "STRNAME" => str20000,
+                "FLAGNAME" => int10000,
+                "TALENTNAME" or "ITEMNAME" or "TRAINNAME" or "TFLAGNAME" or "CFLAGNAME"
+                    or "GLOBALNAME" or "SOURCENAME" or "STAINNAME"
+                    or "DAYNAME" or "TIMENAME" or "MONEYNAME" => int1000,
+                "CDFLAGNAME1" or "CDFLAGNAME2" => dim1,
+                _ => str100,
+            };
+            list.Add(new BuiltinVariableSpec(nv, VariableValueKind.Str, 1, defaultDims, IsConst: true, IsReadOnly: true, AssociatedCsvNameTable: baseTable));
         }
 
         // GAMEBASE Read-only 0D Scalars (7 Str + 5 Int = 12)

@@ -1615,24 +1615,45 @@ public sealed class VariableStore : IVariableStore
         string upperKey = baseTableName.ToUpperInvariant();
         _csvNameTables[upperKey] = table;
 
+        string[]? BuildCompactNames()
+        {
+            ReadOnlySpan<string> trimmed = table.TrimmedNames;
+            if (trimmed.IsEmpty)
+            {
+                return null;
+            }
+
+            string[] compact = new string[trimmed.Length];
+            for (int i = 0; i < trimmed.Length; i++)
+            {
+                compact[i] = trimmed[i] ?? string.Empty;
+            }
+
+            return compact;
+        }
+
+        // Str.csv initializes writable STR:0..N ONLY (never overwrites STRNAME from StrName.csv!).
+        if (string.Equals(upperKey, "STR", StringComparison.Ordinal))
+        {
+            if (StrSlotId >= 0)
+            {
+                VariableSlotStorage strSlot = GetSlotOrThrow(StrSlotId);
+                if (strSlot.TotalLength < table.Length)
+                {
+                    ResizeSlotStorage(strSlot, [table.Length]);
+                }
+
+                strSlot.ApplyInitialStrValues(BuildCompactNames());
+            }
+
+            return;
+        }
+
         string targetVarName = upperKey.EndsWith("NAME1", StringComparison.Ordinal) ||
                                upperKey.EndsWith("NAME2", StringComparison.Ordinal) ||
                                upperKey.EndsWith("NAME", StringComparison.Ordinal)
             ? upperKey
             : upperKey + "NAME";
-
-        string[]? compactNames = null;
-        string[] BuildCompactNames()
-        {
-            if (compactNames is not null) return compactNames;
-            compactNames = new string[table.Length];
-            for (int i = 0; i < table.Length; i++)
-            {
-                compactNames[i] = table[i] ?? string.Empty;
-            }
-
-            return compactNames;
-        }
 
         if (TryResolveSlot(targetVarName, out int nameSlotId))
         {
@@ -1643,18 +1664,6 @@ public sealed class VariableStore : IVariableStore
             }
 
             slot.ApplyInitialStrValues(BuildCompactNames());
-        }
-
-        // Str.csv also initializes writable STR:0..N!
-        if (string.Equals(upperKey, "STR", StringComparison.OrdinalIgnoreCase) && StrSlotId >= 0)
-        {
-            VariableSlotStorage strSlot = GetSlotOrThrow(StrSlotId);
-            if (strSlot.TotalLength < table.Length)
-            {
-                ResizeSlotStorage(strSlot, [table.Length]);
-            }
-
-            strSlot.ApplyInitialStrValues(BuildCompactNames());
         }
     }
 
@@ -1680,7 +1689,11 @@ public sealed class VariableStore : IVariableStore
         foreach ((string k, int idx) in erd.NameToIndex)
         {
             nameMap[k] = idx;
-            idxMap[idx] = k;
+        }
+
+        foreach ((int idx, string primaryName) in erd.IndexToName)
+        {
+            idxMap[idx] = primaryName;
         }
     }
 
@@ -2887,19 +2900,31 @@ public sealed class VariableStore : IVariableStore
             int lookupDim = slot.IsCharaData ? dim1Based - 1 : dim1Based;
             if (lookupDim <= 1 && !string.IsNullOrEmpty(slot.AssociatedCsvNameTable))
             {
-                if (_csvNameTables.TryGetValue(slot.AssociatedCsvNameTable, out CsvNameTable? table) &&
-                    table.TryGetIndex(keyword, out int csvIdx))
-                {
-                    index = csvIdx;
-                    return true;
-                }
-
-                // Fallback: search actual *NAME array slot directly (handles runtime/custom name tables)
                 string nameVar = slot.AssociatedCsvNameTable.EndsWith("NAME", StringComparison.OrdinalIgnoreCase) ||
                                  slot.AssociatedCsvNameTable.EndsWith("NAME1", StringComparison.OrdinalIgnoreCase) ||
                                  slot.AssociatedCsvNameTable.EndsWith("NAME2", StringComparison.OrdinalIgnoreCase)
                     ? slot.AssociatedCsvNameTable
                     : slot.AssociatedCsvNameTable + "NAME";
+
+                // O(1) lookup against the *NAME table (includes both *.csv primary names and *.als aliases).
+                if (_csvNameTables.TryGetValue(nameVar, out CsvNameTable? namedTable) &&
+                    namedTable.TryGetIndex(keyword, out int namedIdx))
+                {
+                    index = namedIdx;
+                    return true;
+                }
+
+                // Direct fallback for callers that registered via SetCsvNameTable("ABL", table) (never hit Str.csv values!).
+                if (!string.Equals(slot.AssociatedCsvNameTable, "STR", StringComparison.OrdinalIgnoreCase) &&
+                    !string.Equals(slot.AssociatedCsvNameTable, nameVar, StringComparison.OrdinalIgnoreCase) &&
+                    _csvNameTables.TryGetValue(slot.AssociatedCsvNameTable, out CsvNameTable? directTable) &&
+                    directTable.TryGetIndex(keyword, out int directIdx))
+                {
+                    index = directIdx;
+                    return true;
+                }
+
+                // Fallback: search actual *NAME array slot directly (handles runtime/custom name tables)
                 if (TryResolveSlot(nameVar, out int nameSlotId))
                 {
                     ReadOnlySpan<string> names = GetStrSpan(nameSlotId);
@@ -3278,7 +3303,7 @@ public sealed class VariableStore : IVariableStore
             return existing;
         }
 
-        BuiltinVariableCatalog.TryGet(desc.Name, ignoreCase: true, out BuiltinVariableSpec? builtinSpec);
+        BuiltinVariableCatalog.TryGet(desc.Name, _compilerOptions.IgnoreCase, out BuiltinVariableSpec? builtinSpec);
         BuiltinCalcKind calcKind = ResolveCalcKind(desc.Name);
 
         int rank = desc.Dimensions.Length;

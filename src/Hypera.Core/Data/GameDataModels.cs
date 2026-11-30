@@ -1,5 +1,7 @@
+using System.Collections;
 using System.Collections.Immutable;
 using Hypera.Configuration;
+using Hypera.Diagnostics;
 
 namespace Hypera.Data;
 
@@ -50,44 +52,121 @@ public sealed record CharacterTemplate
 }
 
 /// <summary>
-/// Indexed name table parsed from *Name.csv (e.g. Abl.csv, Talent.csv, Item.csv).
+/// Indexed name table parsed from *Name.csv (e.g. Abl.csv, Talent.csv, Item.csv) plus optional *.als aliases.
+/// Primary CSV names are stored trimmed up to the highest populated index to avoid allocating large empty arrays.
 /// </summary>
 public sealed class CsvNameTable
 {
-    private readonly string[] _names;
+    private readonly int _length;
+    private readonly string[] _trimmedNames;
     private readonly Dictionary<string, int> _nameToIndex;
+    private IReadOnlyList<string>? _namesView;
 
     public CsvNameTable(int length, IReadOnlyDictionary<int, string> entries, bool ignoreCase = true)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(length);
-        _names = new string[length];
-        Array.Fill(_names, string.Empty);
+        _length = length;
         _nameToIndex = new Dictionary<string, int>(ignoreCase ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal);
 
+        int maxIdx = -1;
         foreach ((int idx, string name) in entries)
         {
-            if ((uint)idx < (uint)_names.Length)
+            if ((uint)idx < (uint)length && !string.IsNullOrEmpty(name) && idx > maxIdx)
             {
-                _names[idx] = name;
-                if (!string.IsNullOrEmpty(name))
+                maxIdx = idx;
+            }
+        }
+
+        if (maxIdx >= 0)
+        {
+            _trimmedNames = new string[maxIdx + 1];
+            Array.Fill(_trimmedNames, string.Empty);
+
+            foreach ((int idx, string name) in entries)
+            {
+                if ((uint)idx < (uint)length)
                 {
-                    _nameToIndex.TryAdd(name, idx);
+                    if ((uint)idx < (uint)_trimmedNames.Length)
+                    {
+                        _trimmedNames[idx] = name;
+                    }
+
+                    if (!string.IsNullOrEmpty(name))
+                    {
+                        _nameToIndex.TryAdd(name, idx);
+                    }
                 }
             }
         }
+        else
+        {
+            _trimmedNames = [];
+        }
     }
 
-    public int Length => _names.Length;
+    public int Length => _length;
 
-    public string this[int index] => (uint)index < (uint)_names.Length ? _names[index] : string.Empty;
+    public string this[int index] => (uint)index < (uint)_trimmedNames.Length ? _trimmedNames[index] : string.Empty;
 
-    public IReadOnlyList<string> Names => _names;
+    public IReadOnlyList<string> Names => _namesView ??= new NameListView(this);
+
+    internal ReadOnlySpan<string> TrimmedNames => _trimmedNames;
 
     public bool TryGetIndex(string name, out int index) => _nameToIndex.TryGetValue(name, out index);
+
+    /// <summary>
+    /// Registers an additional keyword alias for <paramref name="index"/> without overwriting the primary CSV name.
+    /// Returns <see langword="false"/> if <paramref name="alias"/> is already bound to a different index.
+    /// </summary>
+    internal bool TryRegisterAlias(string alias, int index, out int existingIndex)
+    {
+        if (string.IsNullOrEmpty(alias) || (uint)index >= (uint)_length)
+        {
+            existingIndex = -1;
+            return false;
+        }
+
+        if (_nameToIndex.TryGetValue(alias, out existingIndex))
+        {
+            return existingIndex == index;
+        }
+
+        _nameToIndex[alias] = index;
+        existingIndex = index;
+        return true;
+    }
+
+    private sealed class NameListView(CsvNameTable owner) : IReadOnlyList<string>
+    {
+        public string this[int index]
+        {
+            get
+            {
+                if ((uint)index >= (uint)owner._length)
+                {
+                    throw new ArgumentOutOfRangeException(nameof(index));
+                }
+
+                return owner[index];
+            }
+        }
+
+        public int Count => owner._length;
+
+        public IEnumerator<string> GetEnumerator()
+        {
+            for (int i = 0; i < owner._length; i++)
+            {
+                yield return owner[i];
+            }
+        }
+
+        IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
+    }
 }
 
 /// <summary>
-/// Named dimension indices parsed from *.erd files.
+/// Named dimension indices parsed from *.erd files (and optional companion *.als aliases).
 /// </summary>
 public sealed class ErdDefinition
 {
@@ -114,6 +193,24 @@ public sealed class ErdDefinition
 
     public bool TryGetIndex(string name, out int index) => _nameToIndex.TryGetValue(name, out index);
     public bool TryGetName(int index, out string? name) => _indexToName.TryGetValue(index, out name);
+
+    internal bool TryRegisterAlias(string alias, int index, out int existingIndex)
+    {
+        if (string.IsNullOrEmpty(alias) || index < 0)
+        {
+            existingIndex = -1;
+            return false;
+        }
+
+        if (_nameToIndex.TryGetValue(alias, out existingIndex))
+        {
+            return existingIndex == index;
+        }
+
+        _nameToIndex[alias] = index;
+        existingIndex = index;
+        return true;
+    }
 }
 
 public enum VarExtKind : byte
@@ -203,9 +300,9 @@ public sealed class GameData
     public required IReadOnlyDictionary<int, CharacterTemplate> Characters { get; init; }
     public required IReadOnlyDictionary<int, CharacterTemplate> SpCharacters { get; init; }
     public required IReadOnlyList<ErdDefinition> ErdDefinitions { get; init; }
-    public required IReadOnlyDictionary<string, string> Aliases { get; init; }
     public required IReadOnlyList<VarExtDefinition> VarExtDefinitions { get; init; }
     public required ResourceCatalog Resources { get; init; }
+    public ImmutableArray<Diagnostic> Diagnostics { get; init; } = ImmutableArray<Diagnostic>.Empty;
 
     public int GetVariableSize(string variableName, int dimension = 0, int fallback = 1000)
     {

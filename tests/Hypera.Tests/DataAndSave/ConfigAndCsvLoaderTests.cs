@@ -159,9 +159,9 @@ public sealed class ConfigAndCsvLoaderTests
                     0,QUEST_STARTED
                     5,BOSS_DEFEATED
                     """)),
-                ("erb/Aliases.als", Utf8("""
-                    HP,BASE:0
-                    MP:BASE:1
+                ("csv/Abl.als", Utf8("""
+                    0,服従,オベディエンス
+                    1,欲望別名
                     """)),
                 ("csv/VarExtMap.csv", Utf8("""
                     SAVE_DICT,MAP,SAVEDATA
@@ -210,10 +210,16 @@ public sealed class ConfigAndCsvLoaderTests
         Assert.Equal("FLAG:100", data.RenameDictionary["[[HERO_GOLD]]"]);
         Assert.Equal("CFLAG:0", data.RenameDictionary["[[MOOD]]"]);
 
-        // VariableSize + NameTables + bounds clipping
+        // VariableSize + NameTables + bounds clipping + warning diagnostic
         Assert.Equal(50, data.NameTables["ABLNAME"].Length);
         Assert.Equal("従順", data.NameTables["ABLNAME"][0]);
         Assert.False(data.NameTables["ABLNAME"].TryGetIndex("OutOfBoundsIgnored", out _));
+        Assert.Contains(data.Diagnostics, d =>
+            d.Code == "ERA1801"
+            && d.Severity == Hypera.Diagnostics.DiagnosticSeverity.Warning
+            && string.Equals(d.FilePath, "csv/Abl.csv", StringComparison.OrdinalIgnoreCase)
+            && d.Span.StartLine == 3
+            && d.Message.Contains("99", StringComparison.Ordinal));
         Assert.Equal(500L, data.ItemPrices[0]);
         Assert.Equal(1500L, data.ItemPrices[1]);
         Assert.Equal(10, data.GetVariableSize("CDFLAG", 0));
@@ -242,9 +248,16 @@ public sealed class ConfigAndCsvLoaderTests
         Assert.True(erd.TryGetIndex("BOSS_DEFEATED", out int bossIdx));
         Assert.Equal(5, bossIdx);
 
-        // ALS
-        Assert.Equal("BASE:0", data.Aliases["HP"]);
-        Assert.Equal("BASE:1", data.Aliases["MP"]);
+        // ALS (bound by filename stem to ABLNAME; primary CSV name preserved while aliases resolve to same index)
+        Assert.True(data.NameTables["ABLNAME"].TryGetIndex("従順", out int primaryAblIdx));
+        Assert.Equal(0, primaryAblIdx);
+        Assert.True(data.NameTables["ABLNAME"].TryGetIndex("服従", out int aliasAblIdx1));
+        Assert.Equal(0, aliasAblIdx1);
+        Assert.True(data.NameTables["ABLNAME"].TryGetIndex("オベディエンス", out int aliasAblIdx2));
+        Assert.Equal(0, aliasAblIdx2);
+        Assert.True(data.NameTables["ABLNAME"].TryGetIndex("欲望別名", out int aliasAblIdx3));
+        Assert.Equal(1, aliasAblIdx3);
+        Assert.Equal("従順", data.NameTables["ABLNAME"][0]);
 
         // VarExt
         Assert.Equal(3, data.VarExtDefinitions.Count);

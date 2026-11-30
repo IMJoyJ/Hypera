@@ -24,6 +24,7 @@ public sealed record CompilerExternalContext
     public IReadOnlyDictionary<string, int[]>? VariableSizes { get; init; }
     public KeywordIndexResolver? KeywordResolver { get; init; }
     public IReadOnlySet<string>? ErdIdentifiers { get; init; }
+    public ImmutableArray<Diagnostic> DataDiagnostics { get; init; } = ImmutableArray<Diagnostic>.Empty;
     public bool IsDebugMode { get; init; }
 
     public static CompilerExternalContext FromGameData(GameData gameData, bool ignoreCase = true, bool isDebugMode = false)
@@ -37,7 +38,8 @@ public sealed record CompilerExternalContext
         foreach (ErdDefinition erd in gameData.ErdDefinitions)
         {
             int normalizedDim = erd.DimensionIndex <= 0 ? 1 : erd.DimensionIndex;
-            erdLookup[(erd.VariableName.ToUpperInvariant(), normalizedDim)] = erd;
+            string normVar = ignoreCase ? erd.VariableName.ToUpperInvariant() : erd.VariableName;
+            erdLookup[(normVar, normalizedDim)] = erd;
             foreach (string key in erd.NameToIndex.Keys)
             {
                 erdAllIdentifiers.Add(key);
@@ -46,13 +48,7 @@ public sealed record CompilerExternalContext
 
         bool ResolveKeyword(string varName, int dimIdx, string keyword, out long resolved)
         {
-            string effectiveKeyword = keyword;
-            if (gameData.Aliases.TryGetValue(keyword, out string? aliased))
-            {
-                effectiveKeyword = aliased;
-            }
-
-            bool hasBuiltin = BuiltinVariableCatalog.TryGet(varName, ignoreCase: true, out BuiltinVariableSpec? spec) && spec is not null;
+            bool hasBuiltin = BuiltinVariableCatalog.TryGet(varName, ignoreCase, out BuiltinVariableSpec? spec) && spec is not null;
             bool isBuiltinChara = hasBuiltin && spec!.IsCharaData;
 
             // Dimension 0 of a character variable is always the runtime CHARANUM slot index, never a CSV/ERD/Chara keyword.
@@ -63,30 +59,31 @@ public sealed record CompilerExternalContext
             }
 
             // 1. User ERD definitions (1-based DimensionIndex: non-chara dimIdx 0->1, chara dimIdx 1->1)
+            string lookupVar = ignoreCase ? varName.ToUpperInvariant() : varName;
             int preferredErdDim = isBuiltinChara ? dimIdx : dimIdx + 1;
-            if (erdLookup.TryGetValue((varName.ToUpperInvariant(), preferredErdDim), out ErdDefinition? erdPreferred)
-                && erdPreferred.TryGetIndex(effectiveKeyword, out int idxPreferred))
+            if (erdLookup.TryGetValue((lookupVar, preferredErdDim), out ErdDefinition? erdPreferred)
+                && erdPreferred.TryGetIndex(keyword, out int idxPreferred))
             {
                 resolved = idxPreferred;
                 return true;
             }
 
             if (!isBuiltinChara
-                && erdLookup.TryGetValue((varName.ToUpperInvariant(), dimIdx), out ErdDefinition? erdFallback)
-                && erdFallback.TryGetIndex(effectiveKeyword, out int idxFallback))
+                && erdLookup.TryGetValue((lookupVar, dimIdx), out ErdDefinition? erdFallback)
+                && erdFallback.TryGetIndex(keyword, out int idxFallback))
             {
                 resolved = idxFallback;
                 return true;
             }
 
-            // 2. Built-in CSV *Name tables & RELATION (Chara*.csv Name / CallName on dim 1 only)
+            // 2. Built-in CSV *Name tables (including bound *.als aliases) & RELATION (Chara*.csv Name / CallName on dim 1 only)
             if (hasBuiltin && spec is not null)
             {
                 if (spec.Name.Equals("RELATION", StringComparison.OrdinalIgnoreCase) && dimIdx == 1)
                 {
                     foreach ((int charaNo, CharacterTemplate tmpl) in gameData.Characters)
                     {
-                        if (cmp.Equals(tmpl.Name, effectiveKeyword) || cmp.Equals(tmpl.CallName, effectiveKeyword))
+                        if (cmp.Equals(tmpl.Name, keyword) || cmp.Equals(tmpl.CallName, keyword))
                         {
                             resolved = charaNo;
                             return true;
@@ -110,9 +107,15 @@ public sealed record CompilerExternalContext
 
                 if (!string.IsNullOrEmpty(tableKey))
                 {
-                    if ((gameData.NameTables.TryGetValue(tableKey, out CsvNameTable? table)
-                         || gameData.NameTables.TryGetValue(tableKey + "NAME", out table))
-                        && table.TryGetIndex(effectiveKeyword, out int csvIdx))
+                    // Always resolve against the *NAME table (e.g. STR -> STRNAME, never STR initial values).
+                    string resolvedTableKey =
+                        tableKey.EndsWith("NAME1", StringComparison.OrdinalIgnoreCase)
+                        || tableKey.EndsWith("NAME2", StringComparison.OrdinalIgnoreCase)
+                        || tableKey.EndsWith("NAME", StringComparison.OrdinalIgnoreCase)
+                            ? tableKey
+                            : tableKey + "NAME";
+                    if (gameData.NameTables.TryGetValue(resolvedTableKey, out CsvNameTable? table)
+                        && table.TryGetIndex(keyword, out int csvIdx))
                     {
                         resolved = csvIdx;
                         return true;
@@ -131,6 +134,7 @@ public sealed record CompilerExternalContext
             VariableSizes = gameData.VariableSizes,
             KeywordResolver = ResolveKeyword,
             ErdIdentifiers = erdAllIdentifiers,
+            DataDiagnostics = gameData.Diagnostics,
             IsDebugMode = isDebugMode,
         };
     }
@@ -216,6 +220,7 @@ public sealed partial class SymbolTable
     private int _defaultLocalsSize = 100;
     private int _defaultArgSize = 1000;
     private int _defaultArgsSize = 100;
+    private bool _dataDiagnosticsFlushed;
 
     public SymbolTable(CompilerOptions options, CompilerExternalContext? external = null)
     {
@@ -313,8 +318,23 @@ public sealed partial class SymbolTable
     public ImmutableArray<ErbToken>? TryGetMacroTokens(string name) =>
         _macros.TryGetValue(name, out DefineMacroSymbol? sym) ? sym.ReplacementTokens : null;
 
+    private void FlushDataDiagnostics(DiagnosticBag diagnostics)
+    {
+        if (_dataDiagnosticsFlushed || _external.DataDiagnostics.IsDefaultOrEmpty)
+        {
+            return;
+        }
+
+        _dataDiagnosticsFlushed = true;
+        foreach (Diagnostic d in _external.DataDiagnostics)
+        {
+            diagnostics.Add(d);
+        }
+    }
+
     public bool TryAddMacro(DefineMacroSymbol macro, string? filePath, DiagnosticBag diagnostics)
     {
+        FlushDataDiagnostics(diagnostics);
         if (IsReservedKeyword(macro.Name))
         {
             diagnostics.ReportError("ERA1201", $"Cannot #DEFINE reserved keyword '{macro.Name}'.", macro.DeclarationSpan, filePath, null, [macro.Name]);
@@ -345,6 +365,7 @@ public sealed partial class SymbolTable
 
     public bool TryAddFunctionReference(FunctionReferenceSymbol funcRef, string? filePath, DiagnosticBag diagnostics)
     {
+        FlushDataDiagnostics(diagnostics);
         if (_funcRefs.ContainsKey(funcRef.Name) || _globalVariables.ContainsKey(funcRef.Name) || _macros.ContainsKey(funcRef.Name))
         {
             diagnostics.ReportError("ERA1205", $"Identifier '{funcRef.Name}' is already declared.", funcRef.DeclarationSpan, filePath, null, [funcRef.Name]);
@@ -357,6 +378,7 @@ public sealed partial class SymbolTable
 
     public bool TryAddGlobalUserVariable(ResolvedVariable variable, SourceSpan span, string? filePath, DiagnosticBag diagnostics)
     {
+        FlushDataDiagnostics(diagnostics);
         if (IsReservedKeyword(variable.Name))
         {
             diagnostics.ReportError("ERA1206", $"Variable name '{variable.Name}' is a reserved keyword.", span, filePath, null, [variable.Name]);
@@ -397,6 +419,7 @@ public sealed partial class SymbolTable
         DiagnosticBag diagnostics,
         int? explicitFunctionId = null)
     {
+        FlushDataDiagnostics(diagnostics);
         bool ignoreFuncCase = _options.IgnoreCase && !_options.CompatiFunctionNoIgnoreCase;
         bool isEvent = IsEventFunctionName(name, ignoreFuncCase);
         bool isSystem = IsSystemFunctionName(name, ignoreFuncCase);
