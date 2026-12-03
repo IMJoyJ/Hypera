@@ -1,0 +1,444 @@
+using System.Diagnostics;
+using System.Globalization;
+using Hypera.Diagnostics;
+using Hypera.Rendering;
+using Hypera.Runtime;
+
+namespace Hypera.Platform.Services;
+
+public sealed partial class RuntimeSessionManager
+{
+    public async Task<RuntimeSessionSnapshot> SubmitInputAsync(
+        Guid sessionId,
+        Guid userId,
+        InputResponse input,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(input);
+
+        ManagedSession session = RequireActiveSession(sessionId, userId);
+        int maxInstructions = await GetMaxStepInstructionsAsync(cancellationToken).ConfigureAwait(false);
+
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(session.IsDisposed, session);
+            session.Touch();
+            session.MaxStepInstructionsPerTurn = maxInstructions;
+
+            if (session.EffectiveStatus == EngineStepStatus.Faulted)
+            {
+                return session.BuildSnapshot();
+            }
+
+            if (session.Host.Engine.Status == EngineStepStatus.WaitingInput && session.Host.Engine.PendingInputRequest is not null)
+            {
+                session.ClearFaultNotice();
+                session.Host.Engine.SubmitInput(input);
+                if (session.Host.Engine.Status == EngineStepStatus.Running)
+                {
+                    ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
+                    session.BumpPumpEpochAndEnsurePump();
+                }
+            }
+            else if (session.Host.Engine.Status is EngineStepStatus.Running or EngineStepStatus.Yielded)
+            {
+                session.ClearFaultNotice();
+                ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
+                session.BumpPumpEpochAndEnsurePump();
+            }
+
+            return session.BuildSnapshot();
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+    }
+
+    public async Task<RuntimeSessionSnapshot> UndoSessionAsync(
+        Guid sessionId,
+        Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ManagedSession session = RequireActiveSession(sessionId, userId);
+
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(session.IsDisposed, session);
+            session.Touch();
+
+            if (session.Host.Engine.TryUndo())
+            {
+                session.ClearFaultNotice();
+                session.BumpPumpEpochAndEnsurePump();
+            }
+
+            return session.BuildSnapshot();
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+    }
+
+    public async Task<RuntimeSessionSnapshot> StepYieldedSessionAsync(
+        Guid sessionId,
+        Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ManagedSession session = RequireActiveSession(sessionId, userId);
+        int maxInstructions = await GetMaxStepInstructionsAsync(cancellationToken).ConfigureAwait(false);
+
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(session.IsDisposed, session);
+            session.Touch();
+            session.MaxStepInstructionsPerTurn = maxInstructions;
+
+            if (session.EffectiveStatus != EngineStepStatus.Faulted &&
+                session.Host.Engine.Status is EngineStepStatus.Yielded or EngineStepStatus.Running)
+            {
+                session.ClearFaultNotice();
+                ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
+                session.BumpPumpEpochAndEnsurePump();
+            }
+
+            return session.BuildSnapshot();
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+    }
+
+    public async Task<RuntimeSessionSnapshot> ScrollSessionAsync(
+        Guid sessionId,
+        Guid userId,
+        int deltaLines,
+        bool scrollToBottom = false,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ManagedSession session = RequireActiveSession(sessionId, userId);
+
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(session.IsDisposed, session);
+            session.Touch();
+
+            VirtualConsoleBuffer buffer = session.Host.Engine.ConsoleBuffer;
+            int prevOffset = buffer.ScrollOffsetLines;
+            buffer.ScrollOffsetLines = scrollToBottom ? 0 : buffer.ScrollOffsetLines + deltaLines;
+            if (buffer.ScrollOffsetLines != prevOffset)
+            {
+                session.PublishSyntheticFrameLocked(DisplayFrameReason.Manual);
+            }
+
+            return session.BuildSnapshot();
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+    }
+
+    public async Task<SessionHitTestActionResult> HitTestAndClickAsync(
+        Guid sessionId,
+        Guid userId,
+        float logicalX,
+        float logicalY,
+        int mouseButton = 0,
+        bool submitIfInteractive = true,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ManagedSession session = RequireActiveSession(sessionId, userId);
+        int maxInstructions = await GetMaxStepInstructionsAsync(cancellationToken).ConfigureAwait(false);
+
+            await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(session.IsDisposed, session);
+            session.Touch();
+            session.MaxStepInstructionsPerTurn = maxInstructions;
+
+            EmueraEngine engine = session.Host.Engine;
+            ConsoleScene scene = engine.ConsoleBuffer.CaptureScene();
+            ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(
+                scene,
+                logicalX,
+                logicalY,
+                engine.Graphics,
+                engine.Sprites);
+            InputHitTestSlots hitSlots = hit.ToInputHitTestSlots(mouseButton);
+
+            bool submitted = false;
+            if (submitIfInteractive &&
+                session.EffectiveStatus != EngineStepStatus.Faulted &&
+                engine.Status == EngineStepStatus.WaitingInput &&
+                engine.PendingInputRequest is { } pending)
+            {
+                InputResponse? candidateResponse = BuildClickInputResponse(pending, hit, hitSlots);
+                if (candidateResponse is not null)
+                {
+                    session.ClearFaultNotice();
+                    engine.SubmitInput(candidateResponse);
+                    submitted = engine.Status == EngineStepStatus.Running;
+                    if (submitted)
+                    {
+                        ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
+                        session.BumpPumpEpochAndEnsurePump();
+                    }
+                }
+            }
+
+            return new SessionHitTestActionResult(
+                HitTest: hit,
+                HitTestSlots: hitSlots,
+                InputSubmitted: submitted,
+                Snapshot: session.BuildSnapshot());
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+    }
+
+    private static void ExecuteTurnWithBudgetLocked(
+        ManagedSession session,
+        int maxInstructions,
+        TimeSpan wallClockTimeout,
+        bool autoRollbackOnError)
+    {
+        EmueraEngine engine = session.Host.Engine;
+        int remaining = Math.Max(1, maxInstructions);
+        TimeSpan effectiveTimeout = wallClockTimeout > TimeSpan.Zero ? wallClockTimeout : TimeSpan.FromSeconds(5);
+        var sw = Stopwatch.StartNew();
+        long seqBefore = session.CurrentPublishedFrameSequence;
+
+        session.SetSuppressSignalPush(true);
+        try
+        {
+            while (remaining > 0)
+            {
+                int slice = Math.Min(StepSliceInstructions, remaining);
+                session.YieldDetector.ResetTurnFlags();
+
+                EngineStepStatus status = engine.Step(slice);
+                int executed = Math.Max(1, engine.LastStepInstructionCount);
+                if (status is EngineStepStatus.WaitingInput or EngineStepStatus.Completed)
+                {
+                    break;
+                }
+
+                if (status == EngineStepStatus.Faulted)
+                {
+                    string faultMessage = FormatEngineFaultMessage(engine);
+                    HandleFaultOrTimeoutLocked(session, faultMessage, autoRollbackOnError, engineAlreadyEmittedFault: true);
+                    break;
+                }
+
+                if (status == EngineStepStatus.Yielded && session.YieldDetector.ExplicitYieldEmitted)
+                {
+                    // Explicit script AWAIT / YieldFrame suspension.
+                    break;
+                }
+
+                remaining -= executed;
+                if (remaining <= 0 || sw.Elapsed >= effectiveTimeout)
+                {
+                    string timeoutMessage = $"Execution aborted: turn exceeded step instruction limit ({maxInstructions}) or timeout ({effectiveTimeout.TotalMilliseconds:F0} ms) — possible infinite loop.";
+                    HandleFaultOrTimeoutLocked(session, timeoutMessage, autoRollbackOnError, engineAlreadyEmittedFault: false);
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            session.SetSuppressSignalPush(false);
+        }
+
+        if (session.CurrentPublishedFrameSequence > seqBefore)
+        {
+            session.BroadcastLatestSignal();
+        }
+    }
+
+    private static void ExecuteLowRedrawAwaitBatchLocked(
+        ManagedSession session,
+        int maxInstructions,
+        TimeSpan wallClockTimeout,
+        bool autoRollbackOnError)
+    {
+        EmueraEngine engine = session.Host.Engine;
+        int remaining = Math.Max(1, maxInstructions);
+        TimeSpan effectiveTimeout = wallClockTimeout > TimeSpan.Zero ? wallClockTimeout : TimeSpan.FromSeconds(5);
+        var sw = Stopwatch.StartNew();
+        long seqBefore = session.CurrentPublishedFrameSequence;
+
+        session.SetSuppressSignalPush(true);
+        try
+        {
+            while (remaining > 0)
+            {
+                int slice = Math.Min(StepSliceInstructions, remaining);
+                session.YieldDetector.ResetTurnFlags();
+
+                EngineStepStatus status = engine.Step(slice);
+                int executed = Math.Max(1, engine.LastStepInstructionCount);
+                if (status is EngineStepStatus.WaitingInput or EngineStepStatus.Completed)
+                {
+                    break;
+                }
+
+                if (status == EngineStepStatus.Faulted)
+                {
+                    string faultMessage = FormatEngineFaultMessage(engine);
+                    HandleFaultOrTimeoutLocked(session, faultMessage, autoRollbackOnError, engineAlreadyEmittedFault: true);
+                    break;
+                }
+
+                if (status == EngineStepStatus.Yielded && session.YieldDetector.ExplicitYieldEmitted)
+                {
+                    remaining -= executed;
+                    if (remaining <= 0 || sw.Elapsed >= effectiveTimeout)
+                    {
+                        string timeoutMessage = $"Execution aborted: turn exceeded step instruction limit ({maxInstructions}) or timeout ({effectiveTimeout.TotalMilliseconds:F0} ms) — possible infinite loop.";
+                        HandleFaultOrTimeoutLocked(session, timeoutMessage, autoRollbackOnError, engineAlreadyEmittedFault: false);
+                        break;
+                    }
+
+                    if (engine.CurrentRedrawMode != 0 ||
+                        engine.LastAwaitMilliseconds > 1 ||
+                        sw.ElapsedMilliseconds >= 16)
+                    {
+                        break;
+                    }
+
+                    continue;
+                }
+
+                remaining -= executed;
+                if (remaining <= 0 || sw.Elapsed >= effectiveTimeout)
+                {
+                    string timeoutMessage = $"Execution aborted: turn exceeded step instruction limit ({maxInstructions}) or timeout ({effectiveTimeout.TotalMilliseconds:F0} ms) — possible infinite loop.";
+                    HandleFaultOrTimeoutLocked(session, timeoutMessage, autoRollbackOnError, engineAlreadyEmittedFault: false);
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            session.SetSuppressSignalPush(false);
+        }
+
+        if (session.CurrentPublishedFrameSequence > seqBefore)
+        {
+            session.BroadcastLatestSignal();
+        }
+    }
+
+    private static void HandleFaultOrTimeoutLocked(
+        ManagedSession session,
+        string faultMessage,
+        bool autoRollbackOnError,
+        bool engineAlreadyEmittedFault)
+    {
+        EmueraEngine engine = session.Host.Engine;
+        if (autoRollbackOnError && engine.CanUndo && engine.TryUndo())
+        {
+            session.MarkAutoRolledBackFault(faultMessage);
+            return;
+        }
+
+        session.MarkFaulted(faultMessage);
+        if (!engineAlreadyEmittedFault)
+        {
+            session.PublishSyntheticFrameLocked(DisplayFrameReason.Faulted);
+        }
+    }
+
+    private static string FormatEngineFaultMessage(EmueraEngine engine)
+    {
+        string baseMsg = engine.FaultException?.Message ?? "Runtime execution faulted.";
+        if (engine.CallStack.Count > 0)
+        {
+            CallFrame top = engine.CallStack[^1];
+            int pc = Math.Max(0, top.ProgramCounter - 1);
+            if (engine.Module.SourceMap.TryLookup(pc, out SourceLocation loc))
+            {
+                return $"{baseMsg} (at {loc.DisplayName}:{loc.LineNo})";
+            }
+        }
+
+        return baseMsg;
+    }
+
+    private static InputResponse? BuildClickInputResponse(
+        InputRequest pending,
+        ConsoleHitTestResult hit,
+        InputHitTestSlots hitSlots)
+    {
+        if (hit.ActiveButton is { IsButton: true } btn)
+        {
+            return new InputResponse(
+                GenerationId: pending.GenerationId,
+                IsTimeout: false,
+                IntValue: btn.IsInteger ? btn.IntValue : null,
+                StringValue: btn.StringValue,
+                HitTest: hitSlots);
+        }
+
+        if (hit.ActiveCbgButton is { IsButton: true } cbgBtn)
+        {
+            return new InputResponse(
+                GenerationId: pending.GenerationId,
+                IsTimeout: false,
+                IntValue: cbgBtn.ButtonValue,
+                StringValue: cbgBtn.ButtonValue.ToString(CultureInfo.InvariantCulture),
+                HitTest: hitSlots);
+        }
+
+        if (pending.Kind is InputRequestKind.MouseClick or InputRequestKind.AnyKey or InputRequestKind.TimedWait)
+        {
+            InputHitTestSlots mouseSlots = hitSlots.MouseButton == 0
+                ? hitSlots with { MouseButton = 1 }
+                : hitSlots;
+            return new InputResponse(
+                GenerationId: pending.GenerationId,
+                IsTimeout: false,
+                IntValue: hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : 0L,
+                StringValue: string.Empty,
+                HitTest: mouseSlots);
+        }
+
+        if (hit.HasCbgButtonMapHit)
+        {
+            return new InputResponse(
+                GenerationId: pending.GenerationId,
+                IsTimeout: false,
+                IntValue: hit.CbgButtonMapColor,
+                StringValue: hit.CbgButtonMapColor.ToString(CultureInfo.InvariantCulture),
+                HitTest: hitSlots);
+        }
+
+        if (hit.HasSrcMapHit)
+        {
+            return new InputResponse(
+                GenerationId: pending.GenerationId,
+                IsTimeout: false,
+                IntValue: hit.SrcMapColor,
+                StringValue: hit.SrcMapColor.ToString(CultureInfo.InvariantCulture),
+                HitTest: hitSlots);
+        }
+
+        return null;
+    }
+}
