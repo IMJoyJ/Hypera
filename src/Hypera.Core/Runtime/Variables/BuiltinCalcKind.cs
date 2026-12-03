@@ -1,0 +1,33 @@
+namespace Hypera.Runtime;
+
+internal enum BuiltinCalcKind : byte
+{
+    None = 0,
+    Rand,
+    CharaNum,
+    LineCount,
+    IsTimeout,
+    IntMax,
+    IntMin,
+    Line,
+    File,
+    Function,
+    EmueraVersion,
+    WindowTitle,
+    MoneyLabel,
+    DrawLineStr,
+    LastLoadNo,
+    LastLoadVersion,
+    LastLoadText,
+    GameBaseAuthor,
+    GameBaseInfo,
+    GameBaseYear,
+    GameBaseTitle,
+    GameBaseUrl,
+    GameBaseVersionName,
+    GameBaseGameCode,
+    GameBaseVersion,
+    GameBaseAllowVersion,
+    GameBaseDefaultChara,
+    GameBaseNoItem,
+}
