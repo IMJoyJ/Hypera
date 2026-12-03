@@ -42,6 +42,7 @@ public sealed class MainForm : Form
 
     private StandaloneGameSession? _session;
     private DebugConsoleForm? _debugConsoleForm;
+    private readonly Icon? _defaultWindowIcon;
     private Icon? _customWindowIcon;
     private CancellationTokenSource? _loadCts;
     private int _loadGeneration;
@@ -80,6 +81,11 @@ public sealed class MainForm : Form
         _hasPersistedNormalBounds = _windowPref.HasNormalSize;
 
         Text = "Hypera Standalone";
+        _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
+        if (_defaultWindowIcon is not null)
+        {
+            Icon = _defaultWindowIcon;
+        }
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.CenterScreen;
         BackColor = Color.Black;
@@ -802,6 +808,16 @@ public sealed class MainForm : Form
             _customWindowIcon = nextIcon;
             Icon = nextIcon;
             old?.Dispose();
+        }
+        else if (_customWindowIcon is not null)
+        {
+            Icon? old = _customWindowIcon;
+            _customWindowIcon = null;
+            if (_defaultWindowIcon is not null)
+            {
+                Icon = _defaultWindowIcon;
+            }
+            old.Dispose();
         }
 
         bool useMenu = session.GetConfigBool(ConfigCode.UseMenu, true);
@@ -1684,6 +1700,7 @@ public sealed class MainForm : Form
         _session = null;
         _customWindowIcon?.Dispose();
         _customWindowIcon = null;
+        _defaultWindowIcon?.Dispose();
     }
 
     /// <summary>

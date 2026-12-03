@@ -8,9 +8,14 @@
     <StartupObject>Hypera.Packager.Program</StartupObject>
     <AssemblyName>Hypera.Packager</AssemblyName>
     <RootNamespace>Hypera.Packager</RootNamespace>
+    <ApplicationIcon>Resources\hypera.ico</ApplicationIcon>
     <Product>Hypera HEP Packager</Product>
     <Description>Standalone WPF desktop packager that compiles Emuera/ERB game projects into single-file .hep archives powered by Hypera.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <Resource Include="Resources\hypera.ico" />
+    <Resource Include="Resources\brand-mark.png" />
+  </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Hypera.Packager.Tests" />
     <ProjectReference Include="..\Hypera.Core\Hypera.Core.csproj" />

@@ -28,6 +28,16 @@ public sealed class ServerEndToEndIntegrationTests
         "/_content/MudBlazor/MudBlazor.min.js",
         "/_content/Hypera.Web.UI/hyperaUi.css",
         "/_content/Hypera.Web.UI/hyperaPlayer.js",
+        "/_content/Hypera.Web.UI/icons/favicon.ico",
+        "/_content/Hypera.Web.UI/icons/favicon-16x16.png",
+        "/_content/Hypera.Web.UI/icons/favicon-32x32.png",
+        "/_content/Hypera.Web.UI/icons/apple-touch-icon.png",
+        "/_content/Hypera.Web.UI/icons/icon-192.png",
+        "/_content/Hypera.Web.UI/icons/icon-512.png",
+        "/_content/Hypera.Web.UI/icons/icon-maskable-512.png",
+        "/_content/Hypera.Web.UI/icons/brand-mark.png",
+        "/favicon.ico",
+        "/site.webmanifest",
         "/_framework/blazor.web.js",
     ];
 
@@ -41,6 +51,26 @@ public sealed class ServerEndToEndIntegrationTests
         Assert.Equal(HttpStatusCode.OK, healthResp.StatusCode);
 
         await AssertStaticWebAssetsOkAsync(anonClient);
+
+        // Verify root favicon has valid ICO signature (00 00 01 00) and manifest JSON references reachable icons
+        byte[] icoBytes = await anonClient.GetByteArrayAsync("/favicon.ico");
+        Assert.True(icoBytes.Length >= 6 && icoBytes[0] == 0 && icoBytes[1] == 0 && icoBytes[2] == 1 && icoBytes[3] == 0,
+            "Expected /favicon.ico to start with a valid ICO header.");
+
+        using JsonDocument manifest = JsonDocument.Parse(await anonClient.GetStringAsync("/site.webmanifest"));
+        Assert.Equal("Hypera", manifest.RootElement.GetProperty("name").GetString());
+        JsonElement icons = manifest.RootElement.GetProperty("icons");
+        Assert.True(icons.GetArrayLength() >= 2);
+        foreach (JsonElement icon in icons.EnumerateArray())
+        {
+            string? src = icon.GetProperty("src").GetString();
+            Assert.False(string.IsNullOrWhiteSpace(src));
+            HttpResponseMessage iconResp = await anonClient.GetAsync(src);
+            Assert.Equal(HttpStatusCode.OK, iconResp.StatusCode);
+            byte[] pngBytes = await iconResp.Content.ReadAsByteArrayAsync();
+            Assert.True(pngBytes.Length >= 8 && pngBytes[0] == 0x89 && pngBytes[1] == 0x50 && pngBytes[2] == 0x4E && pngBytes[3] == 0x47,
+                $"Expected manifest icon '{src}' to be a valid PNG.");
+        }
     }
 
     [Fact]

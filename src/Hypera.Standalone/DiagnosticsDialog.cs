@@ -9,6 +9,8 @@ namespace Hypera.Standalone;
 /// </summary>
 public sealed class DiagnosticsDialog : Form
 {
+    private readonly Icon? _defaultWindowIcon;
+
     public DiagnosticsDialog(
         string title,
         string bodyText,
@@ -16,6 +18,11 @@ public sealed class DiagnosticsDialog : Form
         bool showUndoButton = false)
     {
         Text = title;
+        _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
+        if (_defaultWindowIcon is not null)
+        {
+            Icon = _defaultWindowIcon;
+        }
         StartPosition = FormStartPosition.CenterParent;
         Size = new Size(860, 560);
         MinimumSize = new Size(520, 320);
@@ -116,5 +123,15 @@ public sealed class DiagnosticsDialog : Form
         Controls.Add(textBox);
         Controls.Add(buttonPanel);
         CancelButton = closeBtn;
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            _defaultWindowIcon?.Dispose();
+        }
+
+        base.Dispose(disposing);
     }
 }

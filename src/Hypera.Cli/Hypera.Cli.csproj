@@ -2,6 +2,7 @@
   <PropertyGroup>
     <OutputType>Exe</OutputType>
     <AssemblyName>hypera</AssemblyName>
+    <ApplicationIcon>Resources/hypera.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\Hypera.Core\Hypera.Core.csproj" />

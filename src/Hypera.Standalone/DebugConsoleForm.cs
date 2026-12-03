@@ -22,11 +22,17 @@ public sealed class DebugConsoleForm : Form
     private readonly List<string> _evalHistory = [];
 
     private StandaloneGameSession? _session;
+    private readonly Icon? _defaultWindowIcon;
     private int _evalHistoryCursor = -1;
 
     public DebugConsoleForm()
     {
         Text = "Hypera Debug Console";
+        _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
+        if (_defaultWindowIcon is not null)
+        {
+            Icon = _defaultWindowIcon;
+        }
         StartPosition = FormStartPosition.Manual;
         Size = new Size(920, 560);
         MinimumSize = new Size(560, 340);
@@ -422,6 +428,7 @@ public sealed class DebugConsoleForm : Form
         {
             DetachAndCleanup();
             _refreshTimer.Dispose();
+            _defaultWindowIcon?.Dispose();
         }
 
         base.Dispose(disposing);

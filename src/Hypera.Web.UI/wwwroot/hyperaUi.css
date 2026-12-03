@@ -7,6 +7,15 @@ body {
     padding: 0;
 }
 
+.hypera-brand-icon {
+    width: 24px;
+    height: 24px;
+    border-radius: 5px;
+    display: block;
+    flex-shrink: 0;
+    object-fit: cover;
+}
+
 /* Lock outer scrolling while PlayStage is active so the viewport never exceeds 100dvh */
 .hypera-layout-play {
     height: 100dvh;

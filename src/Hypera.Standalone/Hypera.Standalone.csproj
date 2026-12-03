@@ -7,9 +7,13 @@
     <EnableWindowsTargeting>true</EnableWindowsTargeting>
     <AssemblyName>Hypera.Standalone</AssemblyName>
     <RootNamespace>Hypera.Standalone</RootNamespace>
+    <ApplicationIcon>Resources\hypera.ico</ApplicationIcon>
     <Product>Hypera Standalone</Product>
     <Description>Standalone Windows desktop Emuera-compatible binary runner powered by Hypera.</Description>
   </PropertyGroup>
+  <ItemGroup>
+    <EmbeddedResource Include="Resources\hypera.ico" LogicalName="Hypera.Standalone.hypera.ico" />
+  </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\Hypera.Audio\Hypera.Audio.csproj" />
