@@ -772,7 +772,7 @@ internal static class VmDispatcher
                         string evName = (uint)insn.Immediate < (uint)strConsts.Length
                             ? strConsts[insn.Immediate]
                             : strRegs[insn.A];
-                        engine.InvokeScriptCallEvent(evName);
+                        engine.InvokeScriptCallEvent(evName, isJump: (insn.Aux & 1) != 0);
                         goto ReloadFrame;
                     }
 

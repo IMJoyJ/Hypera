@@ -210,20 +210,32 @@ public sealed class BytecodeModule
             ? StringComparer.OrdinalIgnoreCase
             : StringComparer.Ordinal;
 
+        IReadOnlyDictionary<string, EventFunctionGroup> eventMap = GetEventGroupMap();
         var created = new Dictionary<string, int>(Functions.Length, funcCmp);
         for (int i = 0; i < Functions.Length; i++)
         {
             FunctionDescriptor fn = Functions[i];
+            if (eventMap.ContainsKey(fn.Name))
+            {
+                continue;
+            }
+
             if (fn.EventFlags == EventDirectiveFlags.None)
             {
                 created.TryAdd(fn.Name, i);
             }
         }
 
-        // Fallback: allow lookup of any function by name if not already mapped
+        // Fallback: allow lookup of any non-event function by name if not already mapped
         for (int i = 0; i < Functions.Length; i++)
         {
-            created.TryAdd(Functions[i].Name, i);
+            FunctionDescriptor fn = Functions[i];
+            if (eventMap.ContainsKey(fn.Name))
+            {
+                continue;
+            }
+
+            created.TryAdd(fn.Name, i);
         }
 
         Dictionary<string, int>? existing = Interlocked.CompareExchange(ref _engineFunctionNameMap, created, null);

@@ -627,10 +627,21 @@ public sealed partial class EmueraEngine : IDisposable
         return true;
     }
 
-    internal void InvokeScriptCallEvent(string eventName)
+    internal void InvokeScriptCallEvent(string eventName, bool isJump = false)
     {
-        if (_eventGroupsByName.TryGetValue(eventName, out EventFunctionGroup? grp))
+        if (_eventGroupsByName.ContainsKey(eventName))
         {
+            if (_callStack.Count > 0)
+            {
+                _callStack[^1].ActiveCatchTargetPc = null;
+                if (isJump)
+                {
+                    CallFrame popped = _callStack[^1];
+                    _callStack.RemoveAt(_callStack.Count - 1);
+                    ReturnFrameToPool(popped);
+                }
+            }
+
             TryPushEventGroup(eventName);
             return;
         }
@@ -761,17 +772,26 @@ public sealed partial class EmueraEngine : IDisposable
     {
         ByRef = 0,
         FrameLocalInt = 1,
-        FrameLocalStr = 2,
-        GlobalInt0D = 3,
-        GlobalInt1D = 4,
-        GlobalStr0D = 5,
-        GlobalStr1D = 6,
+        FrameLocalIntSub = 2,
+        FrameLocalStr = 3,
+        FrameLocalStrSub = 4,
+        GlobalInt0D = 5,
+        GlobalInt1D = 6,
+        GlobalInt2D = 7,
+        GlobalInt3D = 8,
+        GlobalStr0D = 9,
+        GlobalStr1D = 10,
+        GlobalStr2D = 11,
+        GlobalStr3D = 12,
     }
 
     private readonly record struct CompiledParamBinding(
         ParamBindKind Kind,
         int TargetIndex,
-        long FixedSubIndex,
+        long Sub0,
+        long Sub1,
+        long Sub2,
+        byte SubRank,
         bool HasDefaultValue,
         long DefaultIntValue,
         string DefaultStrValue);
@@ -885,6 +905,10 @@ public sealed partial class EmueraEngine : IDisposable
             }
         }
 
+        StringComparison varCmp = Module.CompilerOptions.IgnoreCase
+            ? StringComparison.OrdinalIgnoreCase
+            : StringComparison.Ordinal;
+
         CompiledParamBinding[] paramBindings = desc.Parameters.Length > 0
             ? new CompiledParamBinding[desc.Parameters.Length]
             : [];
@@ -893,48 +917,60 @@ public sealed partial class EmueraEngine : IDisposable
             FunctionParameterDescriptor p = desc.Parameters[i];
             if (p.IsByRef)
             {
-                paramBindings[i] = new CompiledParamBinding(ParamBindKind.ByRef, p.RegisterOrSlotIndex, 0L, false, 0L, string.Empty);
+                paramBindings[i] = new CompiledParamBinding(ParamBindKind.ByRef, p.RegisterOrSlotIndex, 0L, 0L, 0L, 0, false, 0L, string.Empty);
                 continue;
             }
 
             int colon = p.Name.IndexOf(':');
+            string baseName = colon > 0 ? p.Name[..colon] : p.Name;
+            byte subRank = 0;
+            long sub0 = 0L;
+            long sub1 = 0L;
+            long sub2 = 0L;
             if (colon > 0)
             {
-                long sub = long.Parse(p.Name.AsSpan(colon + 1), CultureInfo.InvariantCulture);
-                paramBindings[i] = new CompiledParamBinding(
-                    p.ValueKind != VariableValueKind.Str ? ParamBindKind.GlobalInt1D : ParamBindKind.GlobalStr1D,
-                    p.RegisterOrSlotIndex,
-                    sub,
-                    p.HasDefaultValue,
-                    p.DefaultIntValue,
-                    p.DefaultStrValue ?? string.Empty);
-                continue;
+                ParseParamSubscripts(p.Name.AsSpan(colon + 1), out subRank, out sub0, out sub1, out sub2);
             }
 
             bool isFrameLocal = false;
+            bool isFrameLocalRank1 = false;
             for (int k = 0; k < dynLocals.Length; k++)
             {
                 if (dynLocals[k].SlotId == p.RegisterOrSlotIndex &&
                     dynLocals[k].ValueKind == p.ValueKind &&
-                    string.Equals(dynLocals[k].Name, p.Name, StringComparison.OrdinalIgnoreCase))
+                    string.Equals(dynLocals[k].Name, baseName, varCmp))
                 {
                     isFrameLocal = true;
+                    isFrameLocalRank1 = dynLocals[k].Dimensions.Length <= 1;
                     break;
                 }
             }
 
-            ParamBindKind kind = (p.ValueKind != VariableValueKind.Str, isFrameLocal) switch
+            bool isNumeric = p.ValueKind != VariableValueKind.Str;
+            bool useZeroFlatFastPath = subRank == 0 || (subRank == 1 && sub0 == 0L && isFrameLocalRank1);
+            ParamBindKind kind = (isNumeric, isFrameLocal, subRank) switch
             {
-                (true, true) => ParamBindKind.FrameLocalInt,
-                (false, true) => ParamBindKind.FrameLocalStr,
-                (true, false) => ParamBindKind.GlobalInt0D,
-                (false, false) => ParamBindKind.GlobalStr0D,
+                (true, true, _) when useZeroFlatFastPath => ParamBindKind.FrameLocalInt,
+                (true, true, _) => ParamBindKind.FrameLocalIntSub,
+                (false, true, _) when useZeroFlatFastPath => ParamBindKind.FrameLocalStr,
+                (false, true, _) => ParamBindKind.FrameLocalStrSub,
+                (true, false, 0) => ParamBindKind.GlobalInt0D,
+                (true, false, 1) => ParamBindKind.GlobalInt1D,
+                (true, false, 2) => ParamBindKind.GlobalInt2D,
+                (true, false, _) => ParamBindKind.GlobalInt3D,
+                (false, false, 0) => ParamBindKind.GlobalStr0D,
+                (false, false, 1) => ParamBindKind.GlobalStr1D,
+                (false, false, 2) => ParamBindKind.GlobalStr2D,
+                (false, false, _) => ParamBindKind.GlobalStr3D,
             };
 
             paramBindings[i] = new CompiledParamBinding(
                 kind,
                 p.RegisterOrSlotIndex,
-                0L,
+                sub0,
+                sub1,
+                sub2,
+                subRank,
                 p.HasDefaultValue,
                 p.DefaultIntValue,
                 p.DefaultStrValue ?? string.Empty);
@@ -1103,6 +1139,16 @@ public sealed partial class EmueraEngine : IDisposable
                     break;
                 }
 
+                case ParamBindKind.FrameLocalIntSub:
+                {
+                    long val = tag == CallArgTag.Int
+                        ? caller.IntRegisters[intBase + i]
+                        : b.HasDefaultValue ? b.DefaultIntValue : 0L;
+                    FrameLocalStorage loc = callee.LocalSlots[b.TargetIndex];
+                    loc.IntArray![ComputeFrameLocalParamFlatIndex(loc, b)] = val;
+                    break;
+                }
+
                 case ParamBindKind.GlobalInt0D:
                 {
                     if (tag == CallArgTag.Omitted && !b.HasDefaultValue)
@@ -1127,7 +1173,35 @@ public sealed partial class EmueraEngine : IDisposable
                     long val = tag == CallArgTag.Int
                         ? caller.IntRegisters[intBase + i]
                         : b.HasDefaultValue ? b.DefaultIntValue : 0L;
-                    FastVariables?.SetInt1D(b.TargetIndex, b.FixedSubIndex, val);
+                    FastVariables?.SetInt1D(b.TargetIndex, b.Sub0, val);
+                    break;
+                }
+
+                case ParamBindKind.GlobalInt2D:
+                {
+                    if (tag == CallArgTag.Omitted && !b.HasDefaultValue)
+                    {
+                        break;
+                    }
+
+                    long val = tag == CallArgTag.Int
+                        ? caller.IntRegisters[intBase + i]
+                        : b.HasDefaultValue ? b.DefaultIntValue : 0L;
+                    FastVariables?.SetInt2D(b.TargetIndex, b.Sub0, b.Sub1, val);
+                    break;
+                }
+
+                case ParamBindKind.GlobalInt3D:
+                {
+                    if (tag == CallArgTag.Omitted && !b.HasDefaultValue)
+                    {
+                        break;
+                    }
+
+                    long val = tag == CallArgTag.Int
+                        ? caller.IntRegisters[intBase + i]
+                        : b.HasDefaultValue ? b.DefaultIntValue : 0L;
+                    FastVariables?.SetInt3D(b.TargetIndex, b.Sub0, b.Sub1, b.Sub2, val);
                     break;
                 }
 
@@ -1141,6 +1215,20 @@ public sealed partial class EmueraEngine : IDisposable
                         _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
                     };
                     callee.LocalSlots[b.TargetIndex].StrArray![0] = val;
+                    break;
+                }
+
+                case ParamBindKind.FrameLocalStrSub:
+                {
+                    string val = tag switch
+                    {
+                        CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
+                        CallArgTag.Int when Module.CompilerOptions.CompatiFuncArgAutoConvert =>
+                            caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
+                        _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
+                    };
+                    FrameLocalStorage loc = callee.LocalSlots[b.TargetIndex];
+                    loc.StrArray![ComputeFrameLocalParamFlatIndex(loc, b)] = val;
                     break;
                 }
 
@@ -1176,7 +1264,43 @@ public sealed partial class EmueraEngine : IDisposable
                             caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
                         _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
                     };
-                    FastVariables?.SetStr1D(b.TargetIndex, b.FixedSubIndex, val);
+                    FastVariables?.SetStr1D(b.TargetIndex, b.Sub0, val);
+                    break;
+                }
+
+                case ParamBindKind.GlobalStr2D:
+                {
+                    if (tag == CallArgTag.Omitted && !b.HasDefaultValue)
+                    {
+                        break;
+                    }
+
+                    string val = tag switch
+                    {
+                        CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
+                        CallArgTag.Int when Module.CompilerOptions.CompatiFuncArgAutoConvert =>
+                            caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
+                        _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
+                    };
+                    FastVariables?.SetStr2D(b.TargetIndex, b.Sub0, b.Sub1, val);
+                    break;
+                }
+
+                case ParamBindKind.GlobalStr3D:
+                {
+                    if (tag == CallArgTag.Omitted && !b.HasDefaultValue)
+                    {
+                        break;
+                    }
+
+                    string val = tag switch
+                    {
+                        CallArgTag.Str => caller.StrRegisters[strBase + i] ?? string.Empty,
+                        CallArgTag.Int when Module.CompilerOptions.CompatiFuncArgAutoConvert =>
+                            caller.IntRegisters[intBase + i].ToString(CultureInfo.InvariantCulture),
+                        _ => b.HasDefaultValue ? b.DefaultStrValue : string.Empty,
+                    };
+                    FastVariables?.SetStr3D(b.TargetIndex, b.Sub0, b.Sub1, b.Sub2, val);
                     break;
                 }
             }
@@ -1221,6 +1345,44 @@ public sealed partial class EmueraEngine : IDisposable
             }
         }
     }
+
+    private static void ParseParamSubscripts(ReadOnlySpan<char> subTail, out byte subRank, out long sub0, out long sub1, out long sub2)
+    {
+        sub0 = 0L;
+        sub1 = 0L;
+        sub2 = 0L;
+
+        int c1 = subTail.IndexOf(':');
+        if (c1 < 0)
+        {
+            subRank = 1;
+            sub0 = long.Parse(subTail, CultureInfo.InvariantCulture);
+            return;
+        }
+
+        sub0 = long.Parse(subTail[..c1], CultureInfo.InvariantCulture);
+        ReadOnlySpan<char> rest1 = subTail[(c1 + 1)..];
+        int c2 = rest1.IndexOf(':');
+        if (c2 < 0)
+        {
+            subRank = 2;
+            sub1 = long.Parse(rest1, CultureInfo.InvariantCulture);
+            return;
+        }
+
+        subRank = 3;
+        sub1 = long.Parse(rest1[..c2], CultureInfo.InvariantCulture);
+        sub2 = long.Parse(rest1[(c2 + 1)..], CultureInfo.InvariantCulture);
+    }
+
+    private static int ComputeFrameLocalParamFlatIndex(FrameLocalStorage loc, CompiledParamBinding b) =>
+        b.SubRank switch
+        {
+            1 => loc.ComputeFlatIndex1D(b.Sub0),
+            2 => loc.ComputeFlatIndex2D(b.Sub0, b.Sub1),
+            3 => loc.ComputeFlatIndex3D(b.Sub0, b.Sub1, b.Sub2),
+            _ => loc.ComputeFlatIndex0D(),
+        };
 
     private void ResetFunctionArgStatics(FunctionRuntimePlan plan)
     {
@@ -1334,6 +1496,7 @@ public sealed partial class EmueraEngine : IDisposable
     {
         FunctionDescriptor desc = Module.Functions[entry.FunctionId];
         FunctionRuntimePlan plan = GetOrCreateFunctionPlan(desc);
+        ResetFunctionArgStatics(plan);
         _callStack.Add(AcquireActivationFrame(plan, 0, expectsStrReturn: false, discardReturnReg: true));
     }
 

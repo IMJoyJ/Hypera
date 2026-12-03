@@ -1812,11 +1812,37 @@ public sealed class RuntimeDynamicCompiler : IDynamicEvaluator
 
         foreach (FunctionParameterDescriptor p in fd.Parameters)
         {
-            string baseName = p.Name.Contains(':', StringComparison.Ordinal) ? p.Name[..p.Name.IndexOf(':')] : p.Name;
+            int colon = p.Name.IndexOf(':');
+            string baseName = colon > 0 ? p.Name[..colon] : p.Name;
             if (st.TryResolveVariable(baseName, null, fn, out ResolvedVariable? pv) && pv is not null)
             {
+                ImmutableArray<ExprNode> subscripts = [];
+                if (colon > 0)
+                {
+                    var subBuilder = ImmutableArray.CreateBuilder<ExprNode>();
+                    ReadOnlySpan<char> tail = p.Name.AsSpan(colon + 1);
+                    while (!tail.IsEmpty)
+                    {
+                        int nextColon = tail.IndexOf(':');
+                        ReadOnlySpan<char> part = nextColon >= 0 ? tail[..nextColon] : tail;
+                        if (long.TryParse(part, CultureInfo.InvariantCulture, out long subVal))
+                        {
+                            subBuilder.Add(new IntLiteralExpr(subVal, default));
+                        }
+
+                        if (nextColon < 0)
+                        {
+                            break;
+                        }
+
+                        tail = tail[(nextColon + 1)..];
+                    }
+
+                    subscripts = subBuilder.ToImmutable();
+                }
+
                 fn.Parameters.Add(new ParsedFunctionParameter(
-                    new VariableAccessExpr(pv, [], IsBareArrayReference: p.IsByRef, default),
+                    new VariableAccessExpr(pv, subscripts, IsBareArrayReference: p.IsByRef, default),
                     p.HasDefaultValue,
                     p.DefaultIntValue,
                     p.DefaultStrValue ?? string.Empty,

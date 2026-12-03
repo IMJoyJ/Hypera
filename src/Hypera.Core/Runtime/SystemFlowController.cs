@@ -418,6 +418,7 @@ public sealed class SystemFlowController
         IsAwaitingSystemInput = false;
         _callTrainCommands.Clear();
         _isCallTrainActive = false;
+        _engine.IsSkipDisplay = false;
         _engine.UnwindAllFramesForBegin();
 
         CurrentPhase = SystemPhaseKind.Shop;
@@ -1259,6 +1260,7 @@ public sealed class SystemFlowController
             if (chars.GotJuelSlotId >= 0) chars.ClearCharacterSlot(c, chars.GotJuelSlotId);
             if (chars.TequipSlotId >= 0) chars.ClearCharacterSlot(c, chars.TequipSlotId);
             if (chars.ExSlotId >= 0) chars.ClearCharacterSlot(c, chars.ExSlotId);
+            if (chars.PalamSlotId >= 0) chars.ClearCharacterSlot(c, chars.PalamSlotId);
             if (chars.SourceSlotId >= 0) chars.ClearCharacterSlot(c, chars.SourceSlotId);
             if (chars.TcvarSlotId >= 0) chars.ClearCharacterSlot(c, chars.TcvarSlotId);
             chars.ResetStain(c);

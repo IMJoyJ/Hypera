@@ -1249,14 +1249,26 @@ public sealed class ErbProjectCompiler
                     [v.Name, fn.Name]);
             }
 
-            // Fold any compile-time constant expression subscript on a formal parameter (e.g. ARG:MY_CONST).
-            if (!v.IsByRef && !wasBareArg && paramVar.Subscripts.Length == 1 && paramVar.Subscripts[0] is not IntLiteralExpr)
+            // Fold any compile-time constant expression subscripts on a formal parameter (e.g. ARG:MY_CONST, GRID:ROW:COL).
+            if (!v.IsByRef && !wasBareArg && paramVar.Subscripts.Length > 0)
             {
-                if (constantFolder.TryFoldInt(paramVar.Subscripts[0], out long foldedSub, out _, out _, fn, fn.FilePath, unit.HeaderLine.LineNo))
+                ImmutableArray<ExprNode>.Builder? foldedSubs = null;
+                for (int sIdx = 0; sIdx < paramVar.Subscripts.Length; sIdx++)
+                {
+                    ExprNode subExpr = paramVar.Subscripts[sIdx];
+                    if (subExpr is not IntLiteralExpr
+                        && constantFolder.TryFoldInt(subExpr, out long foldedSub, out _, out _, fn, fn.FilePath, unit.HeaderLine.LineNo))
+                    {
+                        foldedSubs ??= paramVar.Subscripts.ToBuilder();
+                        foldedSubs[sIdx] = new IntLiteralExpr(foldedSub, subExpr.Span);
+                    }
+                }
+
+                if (foldedSubs is not null)
                 {
                     paramVar = new VariableAccessExpr(
                         v,
-                        [new IntLiteralExpr(foldedSub, paramVar.Subscripts[0].Span)],
+                        foldedSubs.MoveToImmutable(),
                         paramVar.IsBareArrayReference,
                         paramVar.Span);
                 }
@@ -1319,15 +1331,22 @@ public sealed class ErbProjectCompiler
                         [v.Name, fn.Name]);
                 }
             }
-            else if (!v.IsByRef && paramVar.Subscripts.Length > 0 && paramVar.Subscripts[0] is not IntLiteralExpr)
+            else if (!v.IsByRef && paramVar.Subscripts.Length > 0)
             {
-                diagnostics.ReportError(
-                    "ERA1534",
-                    $"Formal parameter '{v.Name}' in '@{fn.Name}' must have a constant subscript.",
-                    paramVar.Span,
-                    fn.FilePath,
-                    null,
-                    [v.Name, fn.Name]);
+                for (int sIdx = 0; sIdx < paramVar.Subscripts.Length; sIdx++)
+                {
+                    if (paramVar.Subscripts[sIdx] is not IntLiteralExpr)
+                    {
+                        diagnostics.ReportError(
+                            "ERA1534",
+                            $"Formal parameter '{v.Name}' in '@{fn.Name}' must have a constant subscript.",
+                            paramVar.Subscripts[sIdx].Span,
+                            fn.FilePath,
+                            null,
+                            [v.Name, fn.Name]);
+                        break;
+                    }
+                }
             }
 
             bool hasDefault = false;
@@ -1420,7 +1439,7 @@ public sealed class ErbProjectCompiler
                 && fn.PrivateVariables.TryGetValue(v.Name, out ResolvedVariable? ownPriv)
                 && ReferenceEquals(ownPriv, v)
                 && v.Scope is VariableScopeKind.FunctionStatic or VariableScopeKind.FunctionDynamic;
-            bool canHaveImplicitDefault = !v.IsByRef && (isArg || isArgs || isOwnPrivateDim);
+            bool canHaveImplicitDefault = !v.IsByRef && (isArg || isArgs || isArgf || isOwnPrivateDim);
             if (!hasDefault && canHaveImplicitDefault)
             {
                 hasDefault = true;
@@ -5020,11 +5039,7 @@ public sealed class ErbProjectCompiler
                 }
 
                 int evStrIdx = _module.InternString(rawName);
-                _module.Emit(Instruction.Simple(OpCode.CallEventGroup, immediate: evStrIdx));
-                if (isJump)
-                {
-                    _module.Emit(Instruction.Simple(OpCode.ReturnVoid));
-                }
+                _module.Emit(Instruction.Simple(OpCode.CallEventGroup, immediate: evStrIdx, aux: isJump ? (ushort)1 : (ushort)0));
 
                 return;
             }

@@ -269,6 +269,11 @@ internal sealed class FunctionBytecodeEmitter
                         hasDeferredInits ? priv.DeferredRuntimeInits.Length : 0));
                 for (int i = 0; i < count; i++)
                 {
+                    if (IsDynamicElementBoundByFormalParam(priv, i))
+                    {
+                        continue;
+                    }
+
                     ExprNode? runtimeExpr = ResolveDynamicInitExpr(priv, i, hasRuntimeInits, hasDeferredInits);
                     if (runtimeExpr is not null)
                     {
@@ -304,6 +309,11 @@ internal sealed class FunctionBytecodeEmitter
                         hasDeferredInits ? priv.DeferredRuntimeInits.Length : 0));
                 for (int i = 0; i < count; i++)
                 {
+                    if (IsDynamicElementBoundByFormalParam(priv, i))
+                    {
+                        continue;
+                    }
+
                     ExprNode? runtimeExpr = ResolveDynamicInitExpr(priv, i, hasRuntimeInits, hasDeferredInits);
                     if (runtimeExpr is not null)
                     {
@@ -327,6 +337,32 @@ internal sealed class FunctionBytecodeEmitter
                 ReleaseTempRegs(mark);
             }
         }
+    }
+
+    private bool IsDynamicElementBoundByFormalParam(ResolvedVariable priv, int flatIndex)
+    {
+        for (int i = 0; i < _fn.Parameters.Count; i++)
+        {
+            ParsedFunctionParameter p = _fn.Parameters[i];
+            if (!ReferenceEquals(p.TargetVariable.Variable, priv) || p.TargetVariable.Variable.IsByRef)
+            {
+                continue;
+            }
+
+            long boundFlat = p.TargetVariable.Subscripts switch
+            {
+                [] => 0L,
+                [IntLiteralExpr s0] => s0.Value,
+                _ => -1L,
+            };
+
+            if (boundFlat == flatIndex)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private ExprNode? ResolveDynamicInitExpr(
@@ -518,9 +554,23 @@ internal sealed class FunctionBytecodeEmitter
         {
             ResolvedVariable v = p.TargetVariable.Variable;
             string paramName = v.Name;
-            if (!v.IsByRef && v.Scope != VariableScopeKind.FunctionDynamic && p.TargetVariable.Subscripts is [IntLiteralExpr sub0])
+            if (!v.IsByRef && p.TargetVariable.Subscripts.Length > 0)
             {
-                paramName = $"{v.Name}:{sub0.Value}";
+                bool isDynamicScalarZero = v.Scope == VariableScopeKind.FunctionDynamic
+                    && v.Dimensions.Length <= 1
+                    && (v.Dimensions.Length == 0 || v.Dimensions[0] <= 1)
+                    && p.TargetVariable.Subscripts is [IntLiteralExpr { Value: 0 }];
+
+                if (!isDynamicScalarZero)
+                {
+                    paramName = p.TargetVariable.Subscripts switch
+                    {
+                        [IntLiteralExpr s0] => $"{v.Name}:{s0.Value}",
+                        [IntLiteralExpr s0, IntLiteralExpr s1] => $"{v.Name}:{s0.Value}:{s1.Value}",
+                        [IntLiteralExpr s0, IntLiteralExpr s1, IntLiteralExpr s2] => $"{v.Name}:{s0.Value}:{s1.Value}:{s2.Value}",
+                        _ => v.Name,
+                    };
+                }
             }
 
             int slotOrReg = _localSlotMap.TryGetValue(v, out int localIdx)
