@@ -7,6 +7,7 @@ using System.Text;
 using Hypera.Audio;
 using Hypera.Bytecode;
 using Hypera.Data;
+using Hypera.Database.Sqlite;
 using Hypera.Diagnostics;
 using Hypera.Persistence;
 using Hypera.Rendering;
@@ -178,6 +179,7 @@ public sealed class StandaloneGameSession : IDisposable
             {
                 SaveDirectory = target.SaveDirectory,
                 AudioBackend = audioMixer,
+                DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
                 UsePrebuiltBytecode = true,
                 AutoStartSystemFlow = true,
                 IsDebugMode = isDebugMode,

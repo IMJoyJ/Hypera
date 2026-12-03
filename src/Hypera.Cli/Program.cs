@@ -5,6 +5,7 @@ using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Data;
+using Hypera.Database.Sqlite;
 using Hypera.Diagnostics;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
@@ -63,19 +64,32 @@ public static class Program
             BytecodeModule module = HebBinaryCodec.Read(payloadStream);
             string baseDir = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory;
             using var vfs = new PhysicalDirectoryVfs(baseDir);
-            using HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(vfs, ownsVfs: false, preloadedModule: module);
+            using HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
+                vfs,
+                ownsVfs: false,
+                options: CreateCliLoadOptions(),
+                preloadedModule: module);
             return host.RunHost(gameHost);
         }
 
         if (trailer.PayloadKind == BundlePayloadKind.Hep)
         {
-            using HyperaGameHost gameHost = HyperaGameHost.LoadFromHepStream(payloadStream, exePath, leaveOpen: true);
+            using HyperaGameHost gameHost = HyperaGameHost.LoadFromHepStream(
+                payloadStream,
+                exePath,
+                leaveOpen: true,
+                options: CreateCliLoadOptions());
             return host.RunHost(gameHost);
         }
 
         Console.Error.WriteLine("[hypera] Embedded HYPRBNDL payload is neither .heb nor .hep.");
         return 1;
     }
+
+    private static HyperaGameLoadOptions CreateCliLoadOptions() => new()
+    {
+        DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
+    };
 
     private static int HandleRun(string[] args)
     {
@@ -96,7 +110,7 @@ public static class Program
         using var host = new AnsiConsoleHost(headlessFramesDir: headlessFramesDir, scriptedInputs: inputs);
         try
         {
-            using HyperaGameHost gameHost = HyperaGameHost.Load(targetPath);
+            using HyperaGameHost gameHost = HyperaGameHost.Load(targetPath, CreateCliLoadOptions());
             return host.RunHost(gameHost);
         }
         catch (EmueraCompileException ex)
@@ -307,7 +321,14 @@ public static class Program
             };
         }
 
-        ArchivePackageHeader header = HepPackageCodec.PackDirectory(sourceDir, outputPath, compress, module, filter, includeDotDirs);
+        ArchivePackageHeader header = HepPackageCodec.PackDirectory(
+            sourceDir,
+            outputPath,
+            compress,
+            module,
+            filter,
+            includeDotDirs,
+            compiledOnly);
         long sizeBytes = new FileInfo(outputPath).Length;
         Console.WriteLine(
             $"[hypera] Packed '{sourceDir}' ({header.EntryCount} entries, {sizeBytes:N0} bytes, compiledOnly={compiledOnly}, {warningCount} warning(s)) -> '{outputPath}'.");

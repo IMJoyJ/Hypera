@@ -15,9 +15,10 @@
     <EmbeddedResource Include="Resources\hypera.ico" LogicalName="Hypera.Standalone.hypera.ico" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Hypera.Core\Hypera.Core.csproj" />
-    <ProjectReference Include="..\Hypera.Audio\Hypera.Audio.csproj" />
-    <ProjectReference Include="..\Hypera.LegacyPluginShim\Hypera.LegacyPluginShim.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Audio\Hypera.Audio.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Database.Sqlite\Hypera.Database.Sqlite.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.LegacyPluginShim\Hypera.LegacyPluginShim.csproj" />
     <ProjectReference Include="..\Hypera.Views.WinForms\Hypera.Views.WinForms.csproj" />
   </ItemGroup>
 </Project>

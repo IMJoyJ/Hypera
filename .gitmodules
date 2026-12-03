@@ -1,0 +1,4 @@
+[submodule "extern/Hypera.Core"]
+	path = extern/Hypera.Core
+	url = https://github.com/IMJoyJ/Hypera.Core.git
+	branch = master

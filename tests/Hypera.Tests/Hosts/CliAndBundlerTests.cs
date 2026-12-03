@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Diagnostics;
 using Hypera.Bytecode;
 using Hypera.Data;
 using Hypera.Persistence;
@@ -13,7 +12,7 @@ public sealed class CliAndBundlerTests
     [Fact]
     public void HyperaCli_CompilePackHeadlessRenderAndSingleFileBundleRoundtrip()
     {
-        string cliBinDir = LocateHyperaCliOutputDirectory();
+        string cliBinDir = SuiteTestProcessHelper.LocateHyperaCliOutputDirectory();
         string hyperaDll = Path.Combine(cliBinDir, "hypera.dll");
         string hyperaExe = Path.Combine(cliBinDir, OperatingSystem.IsWindows() ? "hypera.exe" : "hypera");
         Assert.True(File.Exists(hyperaDll), $"Expected hypera.dll at '{hyperaDll}'.");
@@ -43,27 +42,40 @@ public sealed class CliAndBundlerTests
             string hepPath = Path.Combine(workDir, "game.hep");
 
             // 0. hypera --version prints dynamic assembly version (semver)
-            string versionOut = RunProcess("dotnet", [hyperaDll, "--version"], workDir).Trim();
+            string versionOut = SuiteTestProcessHelper.RunProcess("dotnet", [hyperaDll, "--version"], workDir).Trim();
             Assert.Matches(@"^hypera \d+\.\d+\.\d+", versionOut);
 
             // 1. hypera compile <dir> -o <out.heb>
-            RunProcess("dotnet", [hyperaDll, "compile", gameDir, "-o", hebPath], workDir);
+            SuiteTestProcessHelper.RunProcess("dotnet", [hyperaDll, "compile", gameDir, "-o", hebPath], workDir);
             Assert.True(File.Exists(hebPath));
             byte[] hebHeader = File.ReadAllBytes(hebPath)[..BytecodeModuleHeader.SizeInBytes];
             Assert.True(BytecodeModuleHeader.TryRead(hebHeader, out BytecodeModuleHeader parsedHeb));
             Assert.Equal(BytecodeModuleHeader.ExpectedMagic, parsedHeb.Magic);
             Assert.True(parsedHeb.FunctionCount >= 1);
 
-            // 2. hypera pack <dir> -o <out.hep>
-            RunProcess("dotnet", [hyperaDll, "pack", gameDir, "-o", hepPath], workDir);
+            // 2. hypera pack <dir> -o <out.hep> (emits .hep v2 with Zstd + manifest + SHA-512 trailer)
+            SuiteTestProcessHelper.RunProcess("dotnet", [hyperaDll, "pack", gameDir, "-o", hepPath], workDir);
             Assert.True(File.Exists(hepPath));
-            byte[] hepHeader = File.ReadAllBytes(hepPath)[..ArchivePackageHeader.SizeInBytes];
-            Assert.True(ArchivePackageHeader.TryRead(hepHeader, out ArchivePackageHeader parsedHep));
-            Assert.Equal(ArchivePackageHeader.ExpectedMagic, parsedHep.Magic);
-            Assert.True(parsedHep.Flags.HasFlag(ArchivePackageFlags.IncludesPrebuiltBytecode));
+            byte[] hepHeader = File.ReadAllBytes(hepPath)[..HepHeaderV2.SizeInBytes];
+            Assert.True(HepHeaderV2.TryRead(hepHeader, out HepHeaderV2 parsedHep));
+            Assert.Equal(HepHeaderV2.ExpectedMagic, parsedHep.Magic);
+            Assert.Equal(HepHeaderV2.CurrentVersion, parsedHep.Version);
+            Assert.True(parsedHep.Flags.HasFlag(HepV2Flags.IncludesPrebuiltBytecode));
+            Assert.True(parsedHep.Flags.HasFlag(HepV2Flags.HasManifest));
+
+            using (var vfsCheck = new HepArchiveVfs(hepPath))
+            {
+                Assert.Equal(HepHeaderV2.CurrentVersion, vfsCheck.FormatVersion);
+                Assert.True(vfsCheck.HasPrebuiltBytecode);
+                Assert.True(vfsCheck.VerifyIntegrityDigest());
+                Assert.NotNull(vfsCheck.Manifest);
+            }
 
             // 3. hypera run <out.hep> --headless-frames <framesDir>
-            string ansiStdout = RunProcess("dotnet", [hyperaDll, "run", hepPath, "--headless-frames", framesDir, "--input", "1"], workDir);
+            string ansiStdout = SuiteTestProcessHelper.RunProcess(
+                "dotnet",
+                [hyperaDll, "run", hepPath, "--headless-frames", framesDir, "--input", "1"],
+                workDir);
             Assert.Contains("\x1b[", ansiStdout); // TrueColor ANSI escapes emitted
             Assert.Contains("Hello Hypera World", ansiStdout);
             string[] dumpedPngs = Directory.GetFiles(framesDir, "frame_*.png");
@@ -73,11 +85,11 @@ public sealed class CliAndBundlerTests
 
             // 4. hypera bundle <out.hep> --host <hypera.exe> -o <Game.exe>
             string bundleDir = Path.Combine(workDir, "Dist");
-            CopyDirectoryRecursive(cliBinDir, bundleDir);
+            SuiteTestProcessHelper.CopyDirectoryRecursive(cliBinDir, bundleDir);
 
             string bundledExeName = OperatingSystem.IsWindows() ? "Game.exe" : "Game";
             string bundledExePath = Path.Combine(bundleDir, bundledExeName);
-            RunProcess("dotnet", [hyperaDll, "bundle", hepPath, "--host", hyperaExe, "-o", bundledExePath], workDir);
+            SuiteTestProcessHelper.RunProcess("dotnet", [hyperaDll, "bundle", hepPath, "--host", hyperaExe, "-o", bundledExePath], workDir);
             Assert.True(File.Exists(bundledExePath));
 
             // Verify exact 24-byte YU-RIS style HYPRBNDL trailer
@@ -94,31 +106,34 @@ public sealed class CliAndBundlerTests
             Assert.Equal("HYPRBNDL"u8.ToArray(), trailer[16..24].ToArray());
 
             // 5. Execute renamed Game.exe directly and verify Program.Main auto-detects HYPRBNDL .hep trailer!
-            string stdout = RunProcess(bundledExePath, ["--headless-frames", bundleFramesDir, "--input", "1"], bundleDir);
+            string stdout = SuiteTestProcessHelper.RunProcess(
+                bundledExePath,
+                ["--headless-frames", bundleFramesDir, "--input", "1"],
+                bundleDir);
             Assert.Contains("Hello Hypera World", stdout);
             Assert.Contains("[Start Game]", stdout);
             Assert.NotEmpty(Directory.GetFiles(bundleFramesDir, "frame_*.png"));
 
             // 6. Also verify HYPRBNDL roundtrip with direct .heb payload!
             string bundledHebExePath = Path.Combine(bundleDir, OperatingSystem.IsWindows() ? "GameHeb.exe" : "GameHeb");
-            RunProcess("dotnet", [hyperaDll, "bundle", hebPath, "--host", hyperaExe, "-o", bundledHebExePath], workDir);
-            string hebStdout = RunProcess(bundledHebExePath, ["--headless-frames", hebBundleFramesDir, "--input", "1"], bundleDir);
+            SuiteTestProcessHelper.RunProcess("dotnet", [hyperaDll, "bundle", hebPath, "--host", hyperaExe, "-o", bundledHebExePath], workDir);
+            string hebStdout = SuiteTestProcessHelper.RunProcess(
+                bundledHebExePath,
+                ["--headless-frames", hebBundleFramesDir, "--input", "1"],
+                bundleDir);
             Assert.Contains("Hello Hypera World", hebStdout);
             Assert.NotEmpty(Directory.GetFiles(hebBundleFramesDir, "frame_*.png"));
         }
         finally
         {
-            if (Directory.Exists(workDir))
-            {
-                Directory.Delete(workDir, recursive: true);
-            }
+            SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
         }
     }
 
     [Fact]
     public void HyperaCli_CompilePackAndRun_PrintAllDiagnosticsSortedWithSummaryAndExitCodeOne()
     {
-        string cliBinDir = LocateHyperaCliOutputDirectory();
+        string cliBinDir = SuiteTestProcessHelper.LocateHyperaCliOutputDirectory();
         string hyperaDll = Path.Combine(cliBinDir, "hypera.dll");
         Assert.True(File.Exists(hyperaDll), $"Expected hypera.dll at '{hyperaDll}'.");
 
@@ -154,17 +169,16 @@ public sealed class CliAndBundlerTests
             string hepOut = Path.Combine(workDir, "should_not_exist.hep");
 
             // 1. hypera compile prints ALL diagnostics + summary to stderr and exits with code 1
-            (int compileExit, _, string compileStderr) = RunProcessCapturingExit(
+            (int compileExit, _, string compileStderr) = SuiteTestProcessHelper.RunProcessCapturingExit(
                 "dotnet",
                 [hyperaDll, "compile", gameDir, "-o", hebOut],
                 workDir);
             Assert.Equal(1, compileExit);
             Assert.False(File.Exists(hebOut));
-
             AssertContainsAllOrderedDiagnostics(compileStderr);
 
             // 2. hypera pack also catches EmueraCompileException and prints batch diagnostics
-            (int packExit, _, string packStderr) = RunProcessCapturingExit(
+            (int packExit, _, string packStderr) = SuiteTestProcessHelper.RunProcessCapturingExit(
                 "dotnet",
                 [hyperaDll, "pack", gameDir, "-o", hepOut],
                 workDir);
@@ -173,7 +187,7 @@ public sealed class CliAndBundlerTests
             AssertContainsAllOrderedDiagnostics(packStderr);
 
             // 3. hypera run also catches EmueraCompileException and prints batch diagnostics
-            (int runExit, _, string runStderr) = RunProcessCapturingExit(
+            (int runExit, _, string runStderr) = SuiteTestProcessHelper.RunProcessCapturingExit(
                 "dotnet",
                 [hyperaDll, "run", gameDir],
                 workDir);
@@ -182,17 +196,14 @@ public sealed class CliAndBundlerTests
         }
         finally
         {
-            if (Directory.Exists(workDir))
-            {
-                Directory.Delete(workDir, recursive: true);
-            }
+            SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
         }
     }
 
     [Fact]
     public void HyperaCli_CompileAndPack_HonorFunctionNotFoundSkiaRealReduceArgAndJsonOverrides()
     {
-        string cliBinDir = LocateHyperaCliOutputDirectory();
+        string cliBinDir = SuiteTestProcessHelper.LocateHyperaCliOutputDirectory();
         string hyperaDll = Path.Combine(cliBinDir, "hypera.dll");
         Assert.True(File.Exists(hyperaDll), $"Expected hypera.dll at '{hyperaDll}'.");
 
@@ -224,7 +235,7 @@ public sealed class CliAndBundlerTests
             string hebPath = Path.Combine(workDir, "opts.heb");
             string hepPath = Path.Combine(workDir, "opts.hep");
 
-            string compileStdout = RunProcess(
+            string compileStdout = SuiteTestProcessHelper.RunProcess(
                 "dotnet",
                 [
                     hyperaDll, "compile", gameDir,
@@ -245,7 +256,7 @@ public sealed class CliAndBundlerTests
             Assert.True(hebMod.CompilerOptions.CompatiErrorLine);
             Assert.True(hebMod.CompilerOptions.CompatiCallEvent);
 
-            RunProcess(
+            SuiteTestProcessHelper.RunProcess(
                 "dotnet",
                 [
                     hyperaDll, "pack", gameDir,
@@ -258,21 +269,64 @@ public sealed class CliAndBundlerTests
                 workDir);
 
             using var hep = new HepArchiveVfs(hepPath);
+            Assert.Equal(HepHeaderV2.CurrentVersion, hep.FormatVersion);
+            Assert.True(hep.HeaderV2!.Value.Flags.HasFlag(HepV2Flags.CompiledOnly));
+            Assert.True(hep.Manifest?.CompiledOnly);
+            Assert.True(hep.VerifyIntegrityDigest());
+
             BytecodeModule hepMod = BytecodeSerializer.Deserialize(hep.ReadAllBytes("game.heb"));
             Assert.True(hepMod.CompilerOptions.SkiaRealNumericProfile);
             Assert.Equal(ReduceArgumentOnLoadFlag.ONCE, hepMod.CompilerOptions.ReduceArgumentOnLoad);
             Assert.Equal(DisplayWarningFlag.ONCE, hepMod.CompilerOptions.FunctionNotFoundWarning);
 
             // Verify runtime execution of folded GETCONFIG / GETCONFIGS values
-            string runStdout = RunProcess("dotnet", [hyperaDll, "run", hebPath], workDir);
+            string runStdout = SuiteTestProcessHelper.RunProcess("dotnet", [hyperaDll, "run", hebPath], workDir);
             Assert.Contains("REDUCE=0 FNW=DISPLAY", runStdout, StringComparison.Ordinal);
         }
         finally
         {
-            if (Directory.Exists(workDir))
-            {
-                Directory.Delete(workDir, recursive: true);
-            }
+            SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
+        }
+    }
+
+    [Fact]
+    public void HyperaCli_Run_ExecutesEeSqliteBuiltinsViaWiredSqliteDatabaseBackend()
+    {
+        string cliBinDir = SuiteTestProcessHelper.LocateHyperaCliOutputDirectory();
+        string hyperaDll = Path.Combine(cliBinDir, "hypera.dll");
+        Assert.True(File.Exists(hyperaDll), $"Expected hypera.dll at '{hyperaDll}'.");
+
+        string workDir = Path.Combine(Path.GetTempPath(), $"hypera_cli_sql_test_{Guid.NewGuid():N}");
+        string gameDir = Path.Combine(workDir, "SqlGame");
+        Directory.CreateDirectory(Path.Combine(gameDir, "ERB"));
+
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(gameDir, "ERB", "Title.erb"),
+                """
+                @SYSTEM_TITLE
+                SQL_CONNECTION_OPEN "cli_suite_db"
+                SQL_EXECUTE_NONQUERY "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v INTEGER)"
+                SQL_EXECUTE_NONQUERY "INSERT OR REPLACE INTO kv (k, v) VALUES ('answer', 42)"
+                A:0 = SQL_EXECUTE_SCALAR_LONG("SELECT v FROM kv WHERE k = 'answer'")
+                STR:0 '= SQL_EXECUTE_SCALAR_STRING("SELECT k FROM kv WHERE v = 42")
+                CALLF SQL_CLOSE()
+                PRINTFORML SQL_CLI_OK:%STR:0%=%TOSTR(A:0)%
+                QUIT
+                """);
+
+            string dirOut = SuiteTestProcessHelper.RunProcess("dotnet", [hyperaDll, "run", gameDir], workDir);
+            Assert.Contains("SQL_CLI_OK:answer=42", dirOut, StringComparison.Ordinal);
+
+            string hepPath = Path.Combine(workDir, "sql_game.hep");
+            SuiteTestProcessHelper.RunProcess("dotnet", [hyperaDll, "pack", gameDir, "-o", hepPath], workDir);
+            string hepOut = SuiteTestProcessHelper.RunProcess("dotnet", [hyperaDll, "run", hepPath], workDir);
+            Assert.Contains("SQL_CLI_OK:answer=42", hepOut, StringComparison.Ordinal);
+        }
+        finally
+        {
+            SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
         }
     }
 
@@ -293,116 +347,5 @@ public sealed class CliAndBundlerTests
 
         Assert.True(idxA >= 0 && idxB1 > idxA && idxB2 > idxB1 && idxWarn > idxB2,
             $"Unexpected diagnostic ordering in stderr:\n{stderr}");
-    }
-
-    private static string LocateHyperaCliOutputDirectory()
-    {
-        string testsBin = AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        string tfm = Path.GetFileName(testsBin);
-        string? configDir = Path.GetDirectoryName(testsBin);
-        string configName = configDir is not null ? Path.GetFileName(configDir) : "Release";
-
-        // 1. Standard repo layout: src/Hypera.Cli/bin/<Config>/<TFM>
-        string? repoRoot = FindRepoRoot(testsBin);
-        if (repoRoot is not null)
-        {
-            string matchedConfig = Path.Combine(repoRoot, "src", "Hypera.Cli", "bin", configName, tfm);
-            if (File.Exists(Path.Combine(matchedConfig, "hypera.dll")))
-            {
-                return matchedConfig;
-            }
-        }
-
-        // 2. Isolated ArtifactsPath layout: <ArtifactsPath>/bin/Hypera.Cli/<Config>
-        string? binRoot = configDir is not null ? Path.GetDirectoryName(configDir) : null;
-        if (!string.IsNullOrEmpty(binRoot) && !string.IsNullOrEmpty(tfm))
-        {
-            string candidate = Path.Combine(binRoot, "Hypera.Cli", tfm);
-            if (File.Exists(Path.Combine(candidate, "hypera.dll")))
-            {
-                return candidate;
-            }
-        }
-
-        if (repoRoot is not null)
-        {
-            foreach (string fallbackCfg in new[] { "Release", "Debug" })
-            {
-                string candidate = Path.Combine(repoRoot, "src", "Hypera.Cli", "bin", fallbackCfg, tfm);
-                if (File.Exists(Path.Combine(candidate, "hypera.dll")))
-                {
-                    return candidate;
-                }
-            }
-        }
-
-        throw new DirectoryNotFoundException($"Could not locate Hypera.Cli build output relative to '{AppContext.BaseDirectory}'.");
-    }
-
-    private static string? FindRepoRoot(string startDir)
-    {
-        DirectoryInfo? dir = new(startDir);
-        while (dir is not null)
-        {
-            if (File.Exists(Path.Combine(dir.FullName, "Hypera.slnx")))
-            {
-                return dir.FullName;
-            }
-
-            dir = dir.Parent;
-        }
-
-        return null;
-    }
-
-    private static void CopyDirectoryRecursive(string sourceDir, string destinationDir)
-    {
-        Directory.CreateDirectory(destinationDir);
-        foreach (string file in Directory.GetFiles(sourceDir, "*", SearchOption.AllDirectories))
-        {
-            string relative = Path.GetRelativePath(sourceDir, file);
-            string destPath = Path.Combine(destinationDir, relative);
-            string? destParent = Path.GetDirectoryName(destPath);
-            if (!string.IsNullOrEmpty(destParent))
-            {
-                Directory.CreateDirectory(destParent);
-            }
-
-            File.Copy(file, destPath, overwrite: true);
-        }
-    }
-
-    private static string RunProcess(string fileName, IEnumerable<string> arguments, string workingDirectory)
-    {
-        (int exitCode, string stdout, string stderr) = RunProcessCapturingExit(fileName, arguments, workingDirectory);
-        Assert.True(exitCode == 0, $"Command '{fileName} {string.Join(' ', arguments)}' exited with {exitCode}.\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}");
-        return stdout;
-    }
-
-    private static (int ExitCode, string Stdout, string Stderr) RunProcessCapturingExit(
-        string fileName,
-        IEnumerable<string> arguments,
-        string workingDirectory)
-    {
-        var psi = new ProcessStartInfo
-        {
-            FileName = fileName,
-            WorkingDirectory = workingDirectory,
-            RedirectStandardOutput = true,
-            RedirectStandardError = true,
-            UseShellExecute = false,
-            CreateNoWindow = true,
-        };
-
-        foreach (string arg in arguments)
-        {
-            psi.ArgumentList.Add(arg);
-        }
-
-        using Process proc = Process.Start(psi) ?? throw new InvalidOperationException($"Failed to start '{fileName}'.");
-        string stdout = proc.StandardOutput.ReadToEnd();
-        string stderr = proc.StandardError.ReadToEnd();
-        proc.WaitForExit(30_000);
-        return (proc.ExitCode, stdout, stderr);
     }
 }

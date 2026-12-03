@@ -9,7 +9,7 @@
     <PackageReference Include="MudBlazor" />
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Hypera.Core\Hypera.Core.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\Hypera.Platform\Hypera.Platform.csproj" />
   </ItemGroup>
 </Project>

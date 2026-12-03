@@ -442,4 +442,33 @@ public sealed class SaveAndRuntimeSessionTests
             Assert.Contains("SAFE_ROUTE_OK", string.Concat(safeSnap.Display.Operations.Select(o => o.Text ?? string.Empty)), StringComparison.Ordinal);
         }
     }
+
+    [Fact]
+    public async Task RuntimeSessionManager_WiresSqliteDatabaseBackend_AndExecutesEeSqlBuiltins()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+        AppUser admin = (await ws.Auth.RegisterAsync("admin", "AdminPass1!")).User!;
+        GameApp app = await ws.Catalog.CreateAppAsync(admin.Id, "PlatformSqlGame");
+
+        string sqlErb = """
+            @SYSTEM_TITLE
+            SQL_CONNECTION_OPEN "platform_game_db"
+            SQL_EXECUTE_NONQUERY "CREATE TABLE IF NOT EXISTS stats (k TEXT PRIMARY KEY, v INTEGER)"
+            SQL_EXECUTE_NONQUERY "INSERT OR REPLACE INTO stats (k, v) VALUES ('score', 777)"
+            A:0 = SQL_EXECUTE_SCALAR_LONG("SELECT v FROM stats WHERE k = 'score'")
+            CALLF SQL_CLOSE()
+            PRINTFORML PLATFORM_SQL_SCORE=%TOSTR(A:0)%
+            QUIT
+            """;
+        using MemoryStream zip = PlatformTestWorkspace.CreateZipStream(new Dictionary<string, string>
+        {
+            ["ERB/Title.erb"] = sqlErb,
+        });
+        await ws.UploadAndPublishAsync(admin.Id, admin.Id, app.Id, "v1.0", "ja", zip);
+
+        RuntimeSessionSnapshot snap = await ws.Sessions.StartSessionAsync(admin.Id, app.Id);
+        Assert.Equal(EngineStepStatus.Completed, snap.Summary.EngineStatus);
+        string output = string.Concat(snap.Display.Operations.Select(o => o.Text ?? string.Empty));
+        Assert.Contains("PLATFORM_SQL_SCORE=777", output, StringComparison.Ordinal);
+    }
 }

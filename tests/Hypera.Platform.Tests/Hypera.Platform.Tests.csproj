@@ -14,7 +14,7 @@
     </PackageReference>
   </ItemGroup>
   <ItemGroup>
-    <ProjectReference Include="..\..\src\Hypera.Core\Hypera.Core.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\..\src\Hypera.Platform\Hypera.Platform.csproj" />
     <ProjectReference Include="..\..\src\Hypera.Web.UI\Hypera.Web.UI.csproj" />
     <ProjectReference Include="..\..\src\Hypera.Server\Hypera.Server.csproj" />

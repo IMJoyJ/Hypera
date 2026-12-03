@@ -34,6 +34,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Resolve release metadata
         id: meta
@@ -85,6 +87,7 @@ jobs:
 
       - name: Run full Linux test suite
         run: |
+          dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
           dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
           dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
 
@@ -95,6 +98,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -103,6 +108,7 @@ jobs:
 
       - name: Run full Windows test suite
         run: |
+          dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
           dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
           dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
           dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
@@ -142,6 +148,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -214,6 +222,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -273,6 +283,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -381,6 +393,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -430,6 +444,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -476,6 +492,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4

@@ -68,6 +68,10 @@ public sealed class PackagerServiceTests : IDisposable
         Assert.True(result.FunctionCount >= 1);
 
         using var archive = new HepArchiveVfs(outHep);
+        Assert.Equal(HepHeaderV2.CurrentVersion, archive.FormatVersion);
+        Assert.True(archive.HeaderV2!.Value.Flags.HasFlag(HepV2Flags.CompiledOnly));
+        Assert.True(archive.Manifest?.CompiledOnly);
+        Assert.True(archive.VerifyIntegrityDigest());
         Assert.True(archive.FileExists("game.heb"));
         Assert.True(archive.FileExists("resources/readme.txt"));
         Assert.True(archive.FileExists("csv/gamebase.csv"));

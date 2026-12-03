@@ -5,7 +5,8 @@
     <ApplicationIcon>Resources/hypera.ico</ApplicationIcon>
   </PropertyGroup>
   <ItemGroup>
-    <ProjectReference Include="..\Hypera.Core\Hypera.Core.csproj" />
-    <ProjectReference Include="..\Hypera.LegacyPluginShim\Hypera.LegacyPluginShim.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Database.Sqlite\Hypera.Database.Sqlite.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.LegacyPluginShim\Hypera.LegacyPluginShim.csproj" />
   </ItemGroup>
 </Project>

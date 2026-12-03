@@ -191,6 +191,11 @@ public sealed partial class PackagePipelineService
             bool hasErb;
             using (var hepVfs = new HepArchiveVfs(fullFilePath))
             {
+                if (hepVfs.FormatVersion == HepHeaderV2.CurrentVersion && !hepVfs.VerifyIntegrityDigest())
+                {
+                    throw new InvalidDataException("Selected .hep v2 package failed integrity digest verification.");
+                }
+
                 hasPrebuilt = hepVfs.FileExists(HepPackageWriter.DefaultPrebuiltBytecodePath);
                 hasErb = hepVfs.EnumerateFiles(string.Empty, "*.erb", recursive: true).Any();
             }

@@ -24,7 +24,7 @@
   - 实例级 VFS `font/*.ttf` 加载，针对像素瓦片字体启用 `SKFontEdging.Alias`、整数像素对齐与 `LineHeight == FontSize` 零像素接缝渲染。
   - 原生 `SKCodec` 静态与多帧动画 **WebP** / PNG / BMP / GIF 解码；完整实现 `GCREATE` / `GDRAWG`（5×5 ColorMatrix）/ `GDRAWGWITHMASK` / `GROTATE` / `HTML_PRINT`（含任意 `<div depth>`、`HTML_PRINT_ISLAND`）/ `CBGSETBMAPG` 与 `<img srcm>` 拾色命中测试（`RESULT:3/4/6`）。
 - **只读虚拟文件系统与兼容存档持久化**：
-  - 统一通过 `IVirtualFileSystem` 挂载散装目录（`PhysicalDirectoryVfs`）、单文件索引资源包 `.hep`（`HepArchiveVfs` / `HepPackageWriter`，支持 Deflate 与 CRC32 校验）以及 `.zip`（`ZipArchiveVfs`），并支持运行期外部目录 Overlay 覆盖。
+  - 统一通过 `IVirtualFileSystem` 挂载散装目录（`PhysicalDirectoryVfs`）、单文件索引资源包 `.hep` v2（`HepArchiveVfs` / `HepPackageWriter`，默认 Zstd + 自动字典、Manifest JSON、CNSA 2.0 SHA-512 与可选 ML-DSA-87 签名，并向下兼容读取 `.hep` v1）以及 `.zip`（`ZipArchiveVfs`），并支持运行期外部目录 Overlay 覆盖。
   - 支持传统文本 `.sav`、二进制 `.sav`（Ebdb RLE 压缩）与 GZip 压缩二进制 `.sav`（完整持久化角色表、`#DIM SAVEDATA`/`CHARADATA` 以及 `DataTable` / `XML` / `MAP` VarExt 容器），写入隔离的可写用户存储目录。
 - **旧版 `CALLSHARP` 插件二进制兼容**：`Hypera.LegacyPluginShim`（输出 `Emuera.dll`）通过可回收 `AssemblyLoadContext` 与 `AsyncLocal` 引擎作用域，确保旧版 C# 插件在多实例并发下零串扰运行并支持卸载。
 
@@ -48,9 +48,10 @@
 
 | 项目 | 目标框架 / 输出 | 职责说明 |
 | --- | --- | --- |
-| [`src/Hypera.Core`](src/Hypera.Core) | `net10.0` (`Hypera.Core.dll`) | 编译器、多语言诊断与 `HyperaLocalizer`、16B 寄存器 VM、CSV/Config/Save 持久化、VFS（目录 / `.hep` / `.zip` / Overlay）、Skia 渲染与 `HyperaGameHost` |
-| [`src/Hypera.Audio`](src/Hypera.Audio) | `net10.0` (`Hypera.Audio.dll`) | 跨平台 10 路音效（SE `0..9`）+ 1 路循环 BGM 软件混音器 `CrossPlatformAudioMixer` |
-| [`src/Hypera.LegacyPluginShim`](src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | 兼容 `MinorShift.Emuera.Runtime.Utils.PluginSystem` 的 `CALLSHARP` 插件垫片（实现 `ISharpPluginHost`） |
+| [`extern/Hypera.Core/src/Hypera.Core`](extern/Hypera.Core/src/Hypera.Core) | `net10.0` (`Hypera.Core.dll`) | 独立核心子模块（[`IMJoyJ/Hypera.Core`](https://github.com/IMJoyJ/Hypera.Core)）：编译器、多语言诊断、16B 寄存器 VM、`.heb` 验证器、VFS（目录 / `.hep` v2 / `.zip` / Overlay）、`IDatabaseBackend` 抽象与 Skia 渲染 |
+| [`extern/Hypera.Core/src/Hypera.Database.Sqlite`](extern/Hypera.Core/src/Hypera.Database.Sqlite) | `net10.0` (`Hypera.Database.Sqlite.dll`) | 安全加固的实例隔离 SQLite 后端（为 EE `SQL_*` 提供 `SqliteDatabaseBackendFactory`、PRAGMA 白名单与路径隔离） |
+| [`extern/Hypera.Core/src/Hypera.Audio`](extern/Hypera.Core/src/Hypera.Audio) | `net10.0` (`Hypera.Audio.dll`) | 跨平台 10 路音效（SE `0..9`）+ 1 路循环 BGM 软件混音器 `CrossPlatformAudioMixer` |
+| [`extern/Hypera.Core/src/Hypera.LegacyPluginShim`](extern/Hypera.Core/src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | 兼容 `MinorShift.Emuera.Runtime.Utils.PluginSystem` 的 `CALLSHARP` 插件垫片（实现 `ISharpPluginHost`） |
 | [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | 命令行工具：交互式 24-bit TrueColor ANSI 终端运行、无头 PNG 帧导出、`.heb` 编译、`.hep` 打包与单文件 `HYPRBNDL` 封装 |
 | [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立桌面执行器：双击自动发现 `.hep`/`.heb`/目录、拖放加载、外部资源与配置 Overlay 覆盖、`config.json` 窗口状态持久化、实时 Debug 控制台 |
 | [`src/Hypera.Views.WinForms`](src/Hypera.Views.WinForms) | `net10.0-windows10.0.19041.0` | DPI 感知 WinForms `HyperaSkiaControl` 宿主控件 |
@@ -68,12 +69,22 @@
 
 ## 快速构建与测试
 
+本仓库通过 Git Submodule 引用独立内核 [`Hypera.Core`](https://github.com/IMJoyJ/Hypera.Core)（挂载于 `extern/Hypera.Core`），克隆时请务必带上 `--recursive`：
+
+```powershell
+git clone --recursive https://github.com/IMJoyJ/Hypera.git
+# 若已克隆但尚未拉取子模块：
+git submodule update --init --recursive
+```
+
 需要安装 **.NET 10 SDK**（构建 `Hypera.Maui` 还需安装对应平台的 MAUI workload）：
 
 ```powershell
-# 编译并运行核心与平台全量测试（无需 MAUI workload）
+# 运行独立内核子模块测试 + 套件集成与平台全量测试（无需 MAUI workload）
+dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
 dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
 dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
+dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
 
 # 已安装 MAUI workload 时，编译整个解决方案
 dotnet build Hypera.slnx -c Release

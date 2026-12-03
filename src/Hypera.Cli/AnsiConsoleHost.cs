@@ -1,6 +1,7 @@
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Configuration;
+using Hypera.Database.Sqlite;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
@@ -60,7 +61,11 @@ public sealed class AnsiConsoleHost : IDisposable
         using HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
             vfs,
             ownsVfs: false,
-            new HyperaGameLoadOptions { RuntimeOptionsOverride = options },
+            new HyperaGameLoadOptions
+            {
+                RuntimeOptionsOverride = options,
+                DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
+            },
             preloadedModule: module);
         return RunEngine(gameHost.Engine);
     }

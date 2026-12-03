@@ -112,9 +112,16 @@ public sealed partial class PackagePipelineService
                     Directory.CreateDirectory(_hostOptions.GetPackagesDirectory());
 
                     using var hepStream = new FileStream(hepFullPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
-                    HepPackageWriter.PackVfs(
+                    HepPackageWriter.PackVfsV2(
                         effectiveVfs,
                         hepStream,
+                        options: new HepWriteOptions
+                        {
+                            Compress = true,
+                            CompiledOnly = false,
+                            CompiledBytecodeModule = compilation.Module,
+                            CompilerOptions = effectiveCompilerOptions,
+                        },
                         prebuiltBytecode: prebuiltHeb,
                         includeDotDirectories: effectiveCompilerOptions.IncludeDotDirectories);
                     hepByteSize = hepStream.Length;

@@ -134,12 +134,20 @@ public static class PackagerService
                 request.ExcludePaths,
                 effectiveIncludeDotDirs);
 
-            ArchivePackageHeader header = HepPackageWriter.PackDirectory(
+            HepWriteOptions writeOptions = new()
+            {
+                Compress = request.Compress,
+                CompiledOnly = request.CompiledOnly,
+                CompiledBytecodeModule = hasBytecode ? compileResult.Module : null,
+                CompilerOptions = compilerOptions,
+            };
+
+            HepHeaderV2 header = HepPackageWriter.PackDirectoryV2(
                 sourceDirectory: sourceDir,
                 outputHepPath: outputHepPath,
+                options: writeOptions,
                 prebuiltBytecode: prebuiltBytes,
                 prebuiltBytecodeVirtualPath: HepPackageWriter.DefaultPrebuiltBytecodePath,
-                compress: request.Compress,
                 includeFileFilter: filter,
                 includeDotDirectories: effectiveIncludeDotDirs);
 

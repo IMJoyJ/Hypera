@@ -18,7 +18,8 @@ public static class HepPackageCodec
         bool compress = true,
         BytecodeModule? prebuiltModule = null,
         Func<string, bool>? includeFileFilter = null,
-        bool includeDotDirectories = false)
+        bool includeDotDirectories = false,
+        bool compiledOnly = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(sourceDirectory);
         ArgumentException.ThrowIfNullOrWhiteSpace(outputHepPath);
@@ -27,14 +28,21 @@ public static class HepPackageCodec
             ? BytecodeSerializer.Serialize(prebuiltModule)
             : null;
 
-        return HepPackageWriter.PackDirectory(
+        HepWriteOptions writeOptions = new()
+        {
+            Compress = compress,
+            CompiledOnly = compiledOnly,
+            CompiledBytecodeModule = prebuiltModule,
+        };
+
+        return HepPackageWriter.PackDirectoryV2(
             sourceDirectory,
             outputHepPath,
+            options: writeOptions,
             prebuiltBytecode: prebuiltBytes,
             prebuiltBytecodeVirtualPath: EmbeddedModuleVirtualPath,
-            compress: compress,
             includeFileFilter: includeFileFilter,
-            includeDotDirectories: includeDotDirectories);
+            includeDotDirectories: includeDotDirectories).ToSummaryHeader();
     }
 
     public static void WriteArchive(

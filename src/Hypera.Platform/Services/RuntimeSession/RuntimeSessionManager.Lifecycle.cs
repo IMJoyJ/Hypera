@@ -1,3 +1,4 @@
+using Hypera.Database.Sqlite;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
 using Hypera.Runtime;
@@ -126,6 +127,7 @@ public sealed partial class RuntimeSessionManager
                     SaveDirectory = saveRootPath,
                     AudioBackend = audioTracker,
                     DisplaySink = yieldDetector,
+                    DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
                     UsePrebuiltBytecode = true,
                     AutoStartSystemFlow = true,
                     SharpPluginHost = allowSharpPlugins ? null : DisabledSharpPluginHost.Instance,

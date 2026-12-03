@@ -27,6 +27,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Verify neutral repository hygiene
         shell: bash
@@ -56,6 +58,9 @@ jobs:
           dotnet build src/Hypera.Standalone/Hypera.Standalone.csproj -c Release
           dotnet build src/Hypera.Packager/Hypera.Packager.csproj -c Release
 
+      - name: Test Hypera.Core submodule
+        run: dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release --verbosity normal
+
       - name: Test Hypera.Tests
         run: dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release --verbosity normal
 
@@ -80,6 +85,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4
@@ -102,6 +109,8 @@ jobs:
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          submodules: recursive
 
       - name: Setup .NET 10 SDK
         uses: actions/setup-dotnet@v4

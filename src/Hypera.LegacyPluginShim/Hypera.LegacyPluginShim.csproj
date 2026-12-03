@@ -1,9 +1,0 @@
-<Project Sdk="Microsoft.NET.Sdk">
-  <PropertyGroup>
-    <AssemblyName>Emuera</AssemblyName>
-    <RootNamespace>MinorShift.Emuera</RootNamespace>
-  </PropertyGroup>
-  <ItemGroup>
-    <ProjectReference Include="..\Hypera.Core\Hypera.Core.csproj" />
-  </ItemGroup>
-</Project>

@@ -24,7 +24,7 @@
   - インスタンス単位の VFS から `font/*.ttf` を読み込み、ドット絵タイルフォント向けに `SKFontEdging.Alias`、整数ピクセル整列、`LineHeight == FontSize` の隙間ゼロ描画を行います。
   - `SKCodec` による静止画・アニメーション **WebP** / PNG / BMP / GIF デコードに対応。`GCREATE` / `GDRAWG`（5×5 ColorMatrix）/ `GDRAWGWITHMASK` / `GROTATE` / `HTML_PRINT`（任意の `<div depth>`・`HTML_PRINT_ISLAND` 対応）/ `CBGSETBMAPG` および `<img srcm>` の色ピック当たり判定（`RESULT:3/4/6`）を完全実装しています。
 - **読み取り専用 VFS と互換セーブデータ永続化**：
-  - `IVirtualFileSystem` により、展開済みディレクトリ（`PhysicalDirectoryVfs`）、単一ファイル索引アーカイブ `.hep`（`HepArchiveVfs` / `HepPackageWriter`、Deflate 圧縮・CRC32 検証対応）、`.zip`（`ZipArchiveVfs`）を統一的にマウント可能。さらに外部ディレクトリによる実行時 Overlay 上書きに対応します。
+  - `IVirtualFileSystem` により、展開済みディレクトリ（`PhysicalDirectoryVfs`）、単一ファイル索引アーカイブ `.hep` v2（`HepArchiveVfs` / `HepPackageWriter`、Zstd＋自動学習辞書、Manifest JSON、CNSA 2.0 SHA-512／任意 ML-DSA-87 署名対応、v1 読み取り後方互換）、`.zip`（`ZipArchiveVfs`）を統一的にマウント可能。さらに外部ディレクトリによる実行時 Overlay 上書きに対応します。
   - 従来のテキスト `.sav`、バイナリ `.sav`（Ebdb RLE 圧縮）、GZip 圧縮バイナリ `.sav` に対応し、キャラクターデータ、`#DIM SAVEDATA`/`CHARADATA`、`DataTable` / `XML` / `MAP` の VarExt コンテナを分離された書き込み用ストレージに保存します。
 - **旧 `CALLSHARP` プラグインのバイナリ互換**：`Hypera.LegacyPluginShim`（出力 `Emuera.dll`）はアンロード可能な `AssemblyLoadContext` と `AsyncLocal` エンジンスコープを用い、既存 C# プラグインをマルチインスタンス環境下でも混線ゼロで動作させます。
 
@@ -48,9 +48,10 @@
 
 | プロジェクト | ターゲットフレームワーク / 出力 | 役割 |
 | --- | --- | --- |
-| [`src/Hypera.Core`](src/Hypera.Core) | `net10.0` (`Hypera.Core.dll`) | コンパイラ、多言語診断・`HyperaLocalizer`、16B レジスタ VM、CSV/Config/Save 永続化、VFS（ディレクトリ / `.hep` / `.zip` / Overlay）、Skia 描画、`HyperaGameHost` |
-| [`src/Hypera.Audio`](src/Hypera.Audio) | `net10.0` (`Hypera.Audio.dll`) | クロスプラットフォーム 10ch 効果音（SE `0..9`）＋ 1ch ループ BGM ソフトウェアミキサー `CrossPlatformAudioMixer` |
-| [`src/Hypera.LegacyPluginShim`](src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | `MinorShift.Emuera.Runtime.Utils.PluginSystem` 互換の `CALLSHARP` プラグインシム（`ISharpPluginHost` 実装） |
+| [`extern/Hypera.Core/src/Hypera.Core`](extern/Hypera.Core/src/Hypera.Core) | `net10.0` (`Hypera.Core.dll`) | 独立コアサブモジュール（[`IMJoyJ/Hypera.Core`](https://github.com/IMJoyJ/Hypera.Core)）：コンパイラ、多言語診断、16B レジスタ VM、`.heb` 検証器、VFS（ディレクトリ / `.hep` v2 / `.zip` / Overlay）、`IDatabaseBackend` 抽象、Skia 描画 |
+| [`extern/Hypera.Core/src/Hypera.Database.Sqlite`](extern/Hypera.Core/src/Hypera.Database.Sqlite) | `net10.0` (`Hypera.Database.Sqlite.dll`) | ハードニング済みインスタンス分離 SQLite プロバイダ（EE `SQL_*` 向け `SqliteDatabaseBackendFactory`・PRAGMA ホワイトリスト・パス隔離） |
+| [`extern/Hypera.Core/src/Hypera.Audio`](extern/Hypera.Core/src/Hypera.Audio) | `net10.0` (`Hypera.Audio.dll`) | クロスプラットフォーム 10ch 効果音（SE `0..9`）＋ 1ch ループ BGM ソフトウェアミキサー `CrossPlatformAudioMixer` |
+| [`extern/Hypera.Core/src/Hypera.LegacyPluginShim`](extern/Hypera.Core/src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | `MinorShift.Emuera.Runtime.Utils.PluginSystem` 互換の `CALLSHARP` プラグインシム（`ISharpPluginHost` 実装） |
 | [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | CLI ツール：24-bit TrueColor ANSI 対話実行、ヘッドレス PNG フレーム出力、`.heb` コンパイル、`.hep` パック、単一実行ファイル `HYPRBNDL` 生成 |
 | [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立デスクトップ実行クライアント：ダブルクリック自動検出、ドラッグ＆ドロップ起動、外部リソース／設定の Overlay 上書き、`config.json` ウィンドウ状態保存、リアルタイム Debug コンソール |
 | [`src/Hypera.Views.WinForms`](src/Hypera.Views.WinForms) | `net10.0-windows10.0.19041.0` | 高 DPI 対応 WinForms ホストコントロール `HyperaSkiaControl` |
@@ -68,12 +69,22 @@
 
 ## ビルドとテスト
 
+本リポジトリは独立コア [`Hypera.Core`](https://github.com/IMJoyJ/Hypera.Core) を Git Submodule（`extern/Hypera.Core`）として参照しています。クローン時は `--recursive` を付けてください：
+
+```powershell
+git clone --recursive https://github.com/IMJoyJ/Hypera.git
+# すでにクローン済みの環境でサブモジュールを初期化する場合：
+git submodule update --init --recursive
+```
+
 **.NET 10 SDK** が必要です（`Hypera.Maui` をビルドする場合は対象プラットフォームの MAUI ワークロードも必要です）：
 
 ```powershell
-# コアおよびプラットフォームのテストスイートをビルド＆実行（MAUI ワークロード不要）
+# コアサブモジュールおよびスイート／プラットフォームのテストを実行（MAUI ワークロード不要）
+dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
 dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
 dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
+dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
 
 # MAUI ワークロード導入済み環境でソリューション全体をビルド
 dotnet build Hypera.slnx -c Release
