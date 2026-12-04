@@ -82,7 +82,7 @@ public static class McpSessionDefaults
     public const int MaxIdleTimeoutSec = 3600;
     public const int DefaultMaxWaits = 200;
     public const int DefaultMaxAnimationFrames = 200;
-    public const int DefaultMaxStepIterations = 25_000_000;
+    public const int DefaultMaxStepIterations = 200_000_000;
     public const long DefaultMaxCowBytes = 64L * 1024 * 1024;
     public const int DefaultFooterButtonCap = 40;
     public const long ShortAnimationMouseTimeoutThresholdMs = 2000L;

@@ -693,7 +693,7 @@ public sealed class McpDisplayFormatter
         {
             sb.AppendLine(string.Create(
                 CultureInfo.InvariantCulture,
-                $"[STATUS] StepGuardExceeded after {counters.VmStepsExecuted} VM steps"));
+                $"[STATUS] StepGuardExceeded after {counters.VmStepsExecuted} VM steps (call input with empty value to continue)"));
         }
         else if (engine.Status == EngineStepStatus.Faulted)
         {

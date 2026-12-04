@@ -232,7 +232,54 @@ public sealed class DisplayAndAnimationTests
         Assert.True(guarded.StepGuardTriggered);
         Assert.Contains("ENTERING_INFINITE_LOOP", guarded.FormattedOutput);
         Assert.Contains("StepGuardExceeded", guarded.FormattedOutput);
+        Assert.Contains("call input with empty value to continue", guarded.FormattedOutput);
         Assert.Contains("loc=@SYSTEM_TITLE:", guarded.FormattedOutput);
+    }
+
+    [Fact]
+    public async Task Stepping_StepGuardExceeded_ContinuesCleanlyOnEmptyInput_AndDefaultLimitIs200M()
+    {
+        Assert.Equal(200_000_000, McpSessionDefaults.DefaultMaxStepIterations);
+
+        const string script = """
+            @SYSTEM_TITLE
+            PRINTL [1] Run Long Loop
+            BINPUT
+            LOCAL = 0
+            FOR LOCAL:1, 0, 4000
+                LOCAL += 1
+            NEXT
+            PRINTFORML LOOP_DONE_{LOCAL}
+            PRINTL [9] Exit
+            BINPUT
+            QUIT
+            """;
+
+        using var tmp = new TempTestDir();
+        string gameDir = SyntheticGameBuilder.CreateGameDirectory(tmp, "stepguard_continue", script);
+        await using var manager = new McpSessionManager();
+
+        McpTurnResult boot = await manager.LoadGameAsync(new McpLoadGameOptions
+        {
+            Path = gameDir,
+            MaxStepIterations = 3_000,
+        });
+
+        McpTurnResult turn = await manager.SendInputAsync(boot.SessionId, new McpInputOptions { Value = "1" });
+        Assert.True(turn.StepGuardTriggered);
+        Assert.Contains("StepGuardExceeded", turn.FormattedOutput);
+
+        int continuations = 0;
+        while (turn.StepGuardTriggered && continuations < 20)
+        {
+            continuations++;
+            turn = await manager.SendInputAsync(boot.SessionId, new McpInputOptions());
+        }
+
+        Assert.False(turn.StepGuardTriggered);
+        Assert.Equal(EngineStepStatus.WaitingInput, turn.Status);
+        Assert.Contains("LOOP_DONE_4000", turn.FormattedOutput);
+        Assert.Contains("[9]", turn.FormattedOutput);
     }
 
     [Fact]

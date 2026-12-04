@@ -164,6 +164,20 @@ public sealed class McpRealGameEndToEndTests
                 Assert.Contains("CFLAG:(GETCHARA(2654)):好感度 = 500", inspectAfterImport);
                 Assert.Contains("ITEM:79656 = 1", inspectAfterImport);
 
+                // 5b. Wake up ([100] 起床) across 1,571 characters in a single turn under 200M step limit
+                string wakeOut = await McpStdioTestHarness.CallToolTextAsync(
+                    client,
+                    "input",
+                    new Dictionary<string, object?>
+                    {
+                        ["session_id"] = sessionId,
+                        ["value"] = "100",
+                    },
+                    ct: cts.Token);
+                Assert.DoesNotContain("StepGuardExceeded", wakeOut);
+                Assert.Contains("[INPUT]", wakeOut);
+                Assert.Contains("[META]", wakeOut);
+
                 // 6. Export transcript JSONL
                 string transcriptOut = await McpStdioTestHarness.CallToolTextAsync(
                     client,
