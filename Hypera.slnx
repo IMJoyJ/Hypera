@@ -8,6 +8,7 @@
   <Folder Name="/src/">
     <Project Path="src/Hypera.Cli/Hypera.Cli.csproj" />
     <Project Path="src/Hypera.Maui/Hypera.Maui.csproj" />
+    <Project Path="src/Hypera.Mcp/Hypera.Mcp.csproj" />
     <Project Path="src/Hypera.Packager/Hypera.Packager.csproj" />
     <Project Path="src/Hypera.Platform/Hypera.Platform.csproj" />
     <Project Path="src/Hypera.Server/Hypera.Server.csproj" />
