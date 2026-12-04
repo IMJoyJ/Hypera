@@ -152,6 +152,7 @@ app.MapGet("/healthz", (PlatformHostOptions opts) => Results.Ok(new
 
 app.MapAuthEndpoints();
 app.MapDownloadEndpoints();
+app.MapSaveStateEndpoints();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()

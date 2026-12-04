@@ -1,4 +1,5 @@
 using System.Threading.Channels;
+using Hypera.Persistence;
 using Hypera.Rendering;
 using Hypera.Runtime;
 
@@ -76,6 +77,18 @@ public sealed record SessionHitTestActionResult(
     bool InputSubmitted,
     RuntimeSessionSnapshot Snapshot);
 
+public sealed record RuntimeSaveStateExport(
+    byte[] HssBytes,
+    SaveStateMetadata Metadata,
+    string GameKey);
+
+public sealed record RuntimeSaveStateImportResult(
+    bool Succeeded,
+    string? ErrorMessage,
+    SaveStateRestoreFailureReason FailureReason,
+    RuntimeSessionSnapshot? Snapshot,
+    SaveStateMetadata? Metadata = null);
+
 /// <summary>
 /// Hosts isolated in-memory <see cref="HyperaGameHost"/> / <see cref="EmueraEngine"/> sessions per user,
 /// enforcing step instruction budgets and idle session eviction.
@@ -149,6 +162,19 @@ public interface IRuntimeSessionManager
     Task<RuntimeSessionSnapshot> UndoSessionAsync(
         Guid sessionId,
         Guid userId,
+        CancellationToken cancellationToken = default);
+
+    Task<RuntimeSaveStateExport> ExportSaveStateAsync(
+        Guid sessionId,
+        Guid userId,
+        string? summary = null,
+        CancellationToken cancellationToken = default);
+
+    Task<RuntimeSaveStateImportResult> ImportSaveStateAsync(
+        Guid sessionId,
+        Guid userId,
+        ReadOnlyMemory<byte> hssBytes,
+        bool pushUndo = true,
         CancellationToken cancellationToken = default);
 
     Task<RuntimeSessionSnapshot> StepYieldedSessionAsync(
