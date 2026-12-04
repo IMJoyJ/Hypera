@@ -251,7 +251,7 @@ public sealed partial class MainForm
         if (_inputTextBox.TextLength == 0 &&
             _session.Engine is { Status: EngineStepStatus.WaitingInput, PendingInputRequest.Kind: InputRequestKind.AnyKey or InputRequestKind.MouseClick } &&
             e.Modifiers == Keys.None &&
-            e.KeyCode is not (Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.F11 or Keys.F12))
+            e.KeyCode is not (Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.F2 or Keys.F4 or Keys.F6 or Keys.F7 or Keys.F11 or Keys.F12))
         {
             if (_skiaView.TrySubmitImmediateKey(e.KeyCode))
             {
@@ -280,6 +280,13 @@ public sealed partial class MainForm
 
     private void OnGlobalKeyDown(object? sender, KeyEventArgs e)
     {
+        if (IsSaveStateHotkey(e.KeyData))
+        {
+            e.Handled = true;
+            e.SuppressKeyPress = true;
+            return;
+        }
+
         if (e.Modifiers == Keys.Control &&
             e.KeyCode == Keys.Z &&
             !_isLoading &&
@@ -309,6 +316,11 @@ public sealed partial class MainForm
 
     private void OnGlobalKeyUp(object? sender, KeyEventArgs e)
     {
+        if (IsSaveStateHotkey(e.KeyData))
+        {
+            return;
+        }
+
         _session?.Engine.SetKeyState((int)e.KeyCode, false);
     }
 

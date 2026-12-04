@@ -177,7 +177,7 @@ public sealed partial class MainForm : Form
         var aboutItem = new ToolStripMenuItem("About Hypera Standalone", null, OnShowAboutClick);
         helpMenu.DropDownItems.Add(aboutItem);
 
-        _menuStrip.Items.AddRange([fileMenu, editMenu, viewMenu, debugMenu, helpMenu]);
+        _menuStrip.Items.AddRange([fileMenu, editMenu, BuildSaveStateMenu(), viewMenu, debugMenu, helpMenu]);
         _menuStrip.MenuActivate += (_, _) => _isMenuOpen = true;
         _menuStrip.MenuDeactivate += (_, _) =>
         {
@@ -295,6 +295,7 @@ public sealed partial class MainForm : Form
         _viewportHostPanel.Controls.Add(_skiaView);
         _viewportHostPanel.Controls.Add(_scrollBar);
         _viewportHostPanel.Controls.Add(_loadingOverlayPanel);
+        InitializeSaveStateUi();
         _loadingOverlayPanel.BringToFront();
 
         // 3. Bottom Emuera Input Bar
@@ -335,6 +336,7 @@ public sealed partial class MainForm : Form
         _inputTextBox.MouseWheel += OnInputTextBoxMouseWheel;
 
         _inputBarPanel.Controls.Add(_inputTextBox);
+        _inputBarPanel.Controls.Add(_saveSlotStatusLabel);
         _inputBarPanel.Controls.Add(_statusLabel);
         UpdateInputBarHeight();
 
@@ -447,6 +449,7 @@ public sealed partial class MainForm : Form
 
         _loadingAnimTimer.Stop();
         _loadingAnimTimer.Dispose();
+        DisposeSaveStateUi();
 
         _skiaView.StopLoop();
         _skiaView.Engine = null;

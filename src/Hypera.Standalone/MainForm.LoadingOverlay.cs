@@ -181,6 +181,7 @@ public sealed partial class MainForm
 
         StandaloneGameSession? previous = _session;
         _session = null;
+        DetachSaveStateSession();
         previous?.Dispose();
 
         _inputTextBox.Enabled = false;
@@ -219,6 +220,7 @@ public sealed partial class MainForm
 
             HideLoadingOverlay();
             _isLoading = false;
+            AttachSaveStateSession(session);
             _inputTextBox.Enabled = true;
 
             _skiaView.Engine = session.Engine;

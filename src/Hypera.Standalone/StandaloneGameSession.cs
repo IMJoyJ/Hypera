@@ -42,11 +42,14 @@ public sealed class StandaloneGameSession : IDisposable
         AudioDriver = audioDriver;
         PluginManager = pluginManager;
         LoadElapsedMs = loadElapsedMs;
+        SaveStates = new StandaloneSaveStateController(host.Engine, target.SaveDirectory);
     }
 
     public StandaloneLaunchTarget Target { get; }
+    public string SaveRoot => Target.SaveDirectory;
     public HyperaGameHost Host { get; }
     public EmueraEngine Engine => Host.Engine;
+    public StandaloneSaveStateController SaveStates { get; }
     public CrossPlatformAudioMixer AudioMixer { get; }
     public WinMmAudioDriver? AudioDriver { get; }
     public PluginManager? PluginManager { get; }
@@ -334,6 +337,8 @@ public sealed class StandaloneGameSession : IDisposable
         sb.AppendLine($"Target Path:        {Target.Path}");
         sb.AppendLine($"Overlay Directory:  {Target.OverlayDirectory ?? "(disabled)"}");
         sb.AppendLine($"Save Directory:     {Target.SaveDirectory}");
+        sb.AppendLine($"Save State GameKey: {SaveStates.GameKey}");
+        sb.AppendLine($"Save States Dir:    {SaveStates.GameSaveStateDirectory}");
         sb.AppendLine($"Load Mode:          {(Host.LoadedFromPrebuiltBytecode ? "Precompiled .heb bytecode" : "Compiled from ERB source")}");
         sb.AppendLine($"Load Time:          {LoadElapsedMs} ms");
         sb.AppendLine($"Functions:          {Host.Module.Functions.Length:N0}");

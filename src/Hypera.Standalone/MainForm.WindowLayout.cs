@@ -117,6 +117,7 @@ public sealed partial class MainForm
         base.OnDpiChanged(e);
         UpdateInputBarHeight();
         UpdateLoadingOverlayLayout();
+        UpdateSaveStateToastLayout();
         EnsureClientInsideWorkingArea();
     }
 
@@ -258,6 +259,8 @@ public sealed partial class MainForm
         {
             _statusLabel.Width = statusW;
         }
+
+        UpdateSaveSlotStatusWidth(dpiScale);
 
         int padX = Math.Max(4, (int)MathF.Round(4f * dpiScale));
         int padY = Math.Max(3, (int)MathF.Round(3f * dpiScale));
