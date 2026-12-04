@@ -16,6 +16,7 @@ public static class WebUiServiceCollectionExtensions
         services.TryAddSingleton(HyperaLocalizer.Default);
         services.AddScoped<UiSessionState>();
         services.TryAddScoped<IHostWindowService, BrowserHostWindowService>();
+        services.TryAddScoped<IPlayStageSaveStateClient, WebIndexedDbSaveStateClient>();
         services.TryAddSingleton<ILocalFilePickerService, NoOpLocalFilePickerService>();
         services.AddMudServices(config =>
         {

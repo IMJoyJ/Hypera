@@ -177,6 +177,8 @@ public partial class PlayStage
             await TryJsVoidAsync("hyperaPlayer.registerPlayKeyAndFullscreenHooks", _selfRef);
         }
 
+        await EnsureSaveStatesInitializedAfterRenderAsync();
+
         if (_renderState is not null)
         {
             LogicalViewport vp = _renderState.Scene.Viewport;
@@ -282,6 +284,7 @@ public partial class PlayStage
         Ui.SetFullscreen(false);
         Ui.SetPlayStageActive(false);
 
+        await DisposeSaveStatesAsync();
         await TryJsVoidAsync("hyperaPlayer.unregisterPlayKeyAndFullscreenHooks");
         await TryJsVoidAsync("hyperaPlayer.detachStageScaler", _wrapperRef);
         await TryJsVoidAsync("hyperaPlayer.stopAllAudio");

@@ -5,6 +5,7 @@
 @inject IAppCatalogService CatalogService
 @inject IRuntimeSessionManager SessionManager
 @inject IHostWindowService HostWindow
+@inject IPlayStageSaveStateClient SaveStateClient
 @inject ISnackbar Snackbar
 @inject IJSRuntime Js
 @inject NavigationManager Navigation
@@ -77,6 +78,87 @@
             }
 
             <MudSpacer />
+
+            @if (HasActiveSaveStateSession)
+            {
+                <div class="d-flex align-center"
+                     style="gap: 1px; padding: 0 3px; border-radius: 6px; border: 1px solid var(--mud-palette-divider); background-color: rgba(148, 163, 184, 0.08);">
+                    <MudTooltip Text="@PrevSlotTooltip">
+                        <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft"
+                                       Size="Size.Small"
+                                       Disabled="@_busy"
+                                       Style="padding: 4px;"
+                                       OnClick="@PreviousSaveSlotAsync" />
+                    </MudTooltip>
+
+                    <MudMenu Dense="true"
+                             AnchorOrigin="Origin.BottomCenter"
+                             TransformOrigin="Origin.TopCenter"
+                             Open="@_saveSlotMenuOpen"
+                             OpenChanged="@OnSaveSlotMenuOpenChangedAsync">
+                        <ActivatorContent>
+                            <MudTooltip Text="@SlotSelectorTooltip">
+                                <MudButton Variant="Variant.Text"
+                                           Size="Size.Small"
+                                           EndIcon="@Icons.Material.Filled.ArrowDropDown"
+                                           Disabled="@_busy"
+                                           Class="text-none px-1"
+                                           Style="height: 28px; min-width: 0; font-size: 0.78rem; white-space: nowrap;">
+                                    @SlotButtonLabel
+                                </MudButton>
+                            </MudTooltip>
+                        </ActivatorContent>
+                        <ChildContent>
+                            @foreach (PlayStageSaveStateSlot slot in _saveStateSlots)
+                            {
+                                bool isSelected = slot.SlotIndex == _activeSaveSlot;
+                                <MudMenuItem OnClick="@(() => SelectSaveSlotAsync(slot.SlotIndex))">
+                                    <div class="d-flex align-center justify-space-between gap-3" style="min-width: 240px;">
+                                        <div class="d-flex flex-column" style="min-width: 0;">
+                                            <MudText Typo="Typo.body2" Style="@(isSelected ? "font-weight: 600;" : "")">
+                                                @FormatSlotHeader(slot)
+                                            </MudText>
+                                            <MudText Typo="Typo.caption" Color="@(slot.IsCorrupt ? Color.Error : Color.Secondary)">
+                                                @FormatSlotSubtitle(slot)
+                                            </MudText>
+                                        </div>
+                                        @if (isSelected)
+                                        {
+                                            <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" />
+                                        }
+                                    </div>
+                                </MudMenuItem>
+                            }
+                        </ChildContent>
+                    </MudMenu>
+
+                    <MudTooltip Text="@NextSlotTooltip">
+                        <MudIconButton Icon="@Icons.Material.Filled.ChevronRight"
+                                       Size="Size.Small"
+                                       Disabled="@_busy"
+                                       Style="padding: 4px;"
+                                       OnClick="@NextSaveSlotAsync" />
+                    </MudTooltip>
+
+                    <MudTooltip Text="@SaveStateTooltip">
+                        <MudIconButton Icon="@Icons.Material.Filled.BookmarkAdd"
+                                       Size="Size.Small"
+                                       Color="Color.Primary"
+                                       Disabled="@_busy"
+                                       Style="padding: 4px;"
+                                       OnClick="@SaveCurrentStateSlotAsync" />
+                    </MudTooltip>
+
+                    <MudTooltip Text="@LoadStateTooltip">
+                        <MudIconButton Icon="@Icons.Material.Filled.Restore"
+                                       Size="Size.Small"
+                                       Color="@(CanLoadCurrentSaveSlot ? Color.Secondary : Color.Default)"
+                                       Disabled="@(!CanLoadCurrentSaveSlot)"
+                                       Style="padding: 4px;"
+                                       OnClick="@LoadCurrentStateSlotAsync" />
+                    </MudTooltip>
+                </div>
+            }
 
             @if (_renderState is { Summary.MaxUndoSteps: > 0 })
             {
@@ -188,6 +270,25 @@
         @if (Ui.IsFullscreen)
         {
             <div class="hypera-fs-overlay" @onclick:stopPropagation="true">
+                @if (HasActiveSaveStateSession)
+                {
+                    <MudIconButton Icon="@Icons.Material.Filled.BookmarkAdd"
+                                   Size="Size.Small"
+                                   Color="Color.Inherit"
+                                   Style="color: #E2E8F0;"
+                                   title="@SaveStateTooltip"
+                                   Disabled="@_busy"
+                                   OnClick="@SaveCurrentStateSlotAsync" />
+
+                    <MudIconButton Icon="@Icons.Material.Filled.Restore"
+                                   Size="Size.Small"
+                                   Color="Color.Inherit"
+                                   Style="color: #E2E8F0;"
+                                   title="@LoadStateTooltip"
+                                   Disabled="@(!CanLoadCurrentSaveSlot)"
+                                   OnClick="@LoadCurrentStateSlotAsync" />
+                }
+
                 @if (_renderState is { Summary.MaxUndoSteps: > 0 })
                 {
                     <MudIconButton Icon="@Icons.Material.Filled.Undo"

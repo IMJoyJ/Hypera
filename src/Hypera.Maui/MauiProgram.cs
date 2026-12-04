@@ -45,6 +45,7 @@ public static class MauiProgram
 
         builder.Services.AddSingleton<IHostWindowService, MauiHostWindowService>();
         builder.Services.AddSingleton<ILocalFilePickerService, MauiLocalFilePickerService>();
+        builder.Services.AddSingleton<IPlayStageSaveStateClient, MauiDiskSaveStateClient>();
 
         builder.Services.AddHyperaWebUi();
 

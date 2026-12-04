@@ -305,6 +305,11 @@ public partial class PlayStage
 
     private async Task OnStageKeyDownAsync(KeyboardEventArgs e)
     {
+        if (IsSaveStateShortcutKey(e))
+        {
+            return;
+        }
+
         if (!_busy &&
             _renderState is { Summary.CanUndo: true } &&
             ((e.CtrlKey && string.Equals(e.Key, "z", StringComparison.OrdinalIgnoreCase)) ||
@@ -321,7 +326,7 @@ public partial class PlayStage
 
         if (pending.Kind is InputRequestKind.AnyKey or InputRequestKind.TimedWait)
         {
-            if (e.Key is "F11" or "Escape")
+            if (e.Key is "F11" or "Escape" or "Alt" or "Shift" or "Control" or "Meta" or "AltGraph")
             {
                 return;
             }
