@@ -18,6 +18,7 @@
     <Project Path="src/Hypera.Web.UI/Hypera.Web.UI.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj" />
     <Project Path="tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj" />
     <Project Path="tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj" />
     <Project Path="tests/Hypera.Tests/Hypera.Tests.csproj" />
