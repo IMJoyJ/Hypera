@@ -294,7 +294,7 @@ public partial class PlayStage
         _selfRef = null;
     }
 
-    private enum StageItemKind
+    internal enum StageItemKind
     {
         Image,
         Shape,
@@ -303,7 +303,7 @@ public partial class PlayStage
         Button,
     }
 
-    private sealed record AssetCacheEntry(
+    internal sealed record AssetCacheEntry(
         string BlobUrl,
         int Width,
         int Height,
@@ -311,7 +311,7 @@ public partial class PlayStage
         bool IsDynamic,
         long ContentVersion);
 
-    private sealed record StageRenderItem(
+    internal sealed record StageRenderItem(
         string Key,
         StageItemKind Kind,
         int LayerGroup,
@@ -324,6 +324,7 @@ public partial class PlayStage
         bool IsBottomLeftCbg = false,
         string? Text = null,
         uint ColorRgba = 0xC0C0C0FFu,
+        uint? FocusColorRgba = null,
         string? FontFamily = null,
         int FontSize = 18,
         FontStyleFlags FontStyle = FontStyleFlags.Regular,
@@ -336,7 +337,8 @@ public partial class PlayStage
         bool IsInteractiveImage = false,
         HtmlButtonContext? Button = null,
         DivBoxStyle? DivStyle = null,
-        string? Tooltip = null);
+        string? Tooltip = null,
+        LogicalRect? ClipRect = null);
 
     private sealed record LogicalCoordsResult(int X, int Y, bool Inside, bool HasSelection);
 }

@@ -379,9 +379,23 @@
                             }
 
                             case StageItemKind.Shape:
-                                <div @key="item.Key"
-                                     class="hypera-op hypera-op-shape"
-                                     style="@BuildShapeStyle(item)"></div>
+                                if (item.Button is { IsButton: true })
+                                {
+                                    <div @key="item.Key"
+                                         class="@BuildShapeClass(item)"
+                                         style="@BuildShapeStyle(item)"
+                                         title="@item.Tooltip"
+                                         @onclick="@(e => OnButtonClickAsync(item, e))"
+                                         @onclick:stopPropagation="true"></div>
+                                }
+                                else
+                                {
+                                    <div @key="item.Key"
+                                         class="@BuildShapeClass(item)"
+                                         style="@BuildShapeStyle(item)"
+                                         title="@item.Tooltip"></div>
+                                }
+
                                 break;
 
                             case StageItemKind.DivBox:
@@ -393,7 +407,8 @@
                             case StageItemKind.Text:
                                 <span @key="item.Key"
                                       class="@BuildTextClass("hypera-op hypera-op-text", item)"
-                                      style="@BuildTextStyle(item)">@item.Text</span>
+                                      style="@BuildTextStyle(item)"
+                                      title="@item.Tooltip">@item.Text</span>
                                 break;
 
                             case StageItemKind.Button:

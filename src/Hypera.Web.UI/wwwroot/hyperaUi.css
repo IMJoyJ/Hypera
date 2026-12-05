@@ -223,6 +223,7 @@ body {
 }
 
 .hypera-op-button:hover {
+    color: var(--hypera-focus-color, currentColor) !important;
     background-color: rgba(42, 157, 143, 0.26);
 }
 
@@ -268,6 +269,19 @@ body {
 .hypera-op-div {
     pointer-events: none;
     box-sizing: border-box;
+}
+
+.hypera-op-shape-interactive {
+    pointer-events: auto;
+    cursor: pointer;
+}
+
+.hypera-op-shape-interactive:hover {
+    background-color: var(--hypera-focus-color, currentColor) !important;
+}
+
+.hypera-op-has-tooltip {
+    pointer-events: auto;
 }
 
 /* Shared page structure & typography */

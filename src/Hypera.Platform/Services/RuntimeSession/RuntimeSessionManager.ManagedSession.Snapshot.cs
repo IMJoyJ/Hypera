@@ -156,13 +156,51 @@ public sealed partial class RuntimeSessionManager
                             lineTopY,
                             scene.Viewport);
 
-                        if ((part.Div.BackgroundColorRgba.HasValue && (part.Div.BackgroundColorRgba.Value & 0xFFu) > 0) ||
-                            !part.Div.Border.IsZero)
+                        if (part.Div.BackgroundColorRgba.HasValue && (part.Div.BackgroundColorRgba.Value & 0xFFu) > 0)
                         {
                             ops.Add(new DisplayOperation(
                                 Kind: DisplayOperationKind.DrawShape,
                                 Bounds: outer,
-                                ColorRgba: part.Div.BackgroundColorRgba ?? 0u));
+                                ColorRgba: part.Div.BackgroundColorRgba.Value));
+                        }
+
+                        if (!part.Div.Border.IsZero && outer.Width > 0f && outer.Height > 0f)
+                        {
+                            BoxEdges b = part.Div.Border;
+                            BoxBorderColors bc = part.Div.ResolveBorderColors(scene.DefaultForeColorRgba);
+                            if (b.Top > 0f && (bc.TopRgba & 0xFFu) > 0)
+                            {
+                                ops.Add(new DisplayOperation(
+                                    Kind: DisplayOperationKind.DrawShape,
+                                    Bounds: new LogicalRect(outer.X, outer.Y, outer.Width, MathF.Min(b.Top, outer.Height)),
+                                    ColorRgba: bc.TopRgba));
+                            }
+
+                            if (b.Bottom > 0f && (bc.BottomRgba & 0xFFu) > 0)
+                            {
+                                float bh = MathF.Min(b.Bottom, outer.Height);
+                                ops.Add(new DisplayOperation(
+                                    Kind: DisplayOperationKind.DrawShape,
+                                    Bounds: new LogicalRect(outer.X, outer.Bottom - bh, outer.Width, bh),
+                                    ColorRgba: bc.BottomRgba));
+                            }
+
+                            if (b.Left > 0f && (bc.LeftRgba & 0xFFu) > 0)
+                            {
+                                ops.Add(new DisplayOperation(
+                                    Kind: DisplayOperationKind.DrawShape,
+                                    Bounds: new LogicalRect(outer.X, outer.Y, MathF.Min(b.Left, outer.Width), outer.Height),
+                                    ColorRgba: bc.LeftRgba));
+                            }
+
+                            if (b.Right > 0f && (bc.RightRgba & 0xFFu) > 0)
+                            {
+                                float bw = MathF.Min(b.Right, outer.Width);
+                                ops.Add(new DisplayOperation(
+                                    Kind: DisplayOperationKind.DrawShape,
+                                    Bounds: new LogicalRect(outer.Right - bw, outer.Y, bw, outer.Height),
+                                    ColorRgba: bc.RightRgba));
+                            }
                         }
 
                         LogicalRect content = ConsoleHitTester.ComputeDivContentRect(outer, part.Div);

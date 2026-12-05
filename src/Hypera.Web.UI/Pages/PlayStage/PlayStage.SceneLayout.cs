@@ -7,7 +7,13 @@ namespace Hypera.Web.UI.Pages;
 
 public partial class PlayStage
 {
-    private List<StageRenderItem> BuildRenderItems(ConsoleScene scene, IReadOnlyList<float> lineTops)
+    private List<StageRenderItem> BuildRenderItems(ConsoleScene scene, IReadOnlyList<float> lineTops) =>
+        BuildRenderItems(scene, lineTops, _customCrispFonts);
+
+    internal static List<StageRenderItem> BuildRenderItems(
+        ConsoleScene scene,
+        IReadOnlyList<float> lineTops,
+        IReadOnlySet<string>? customCrispFonts = null)
     {
         var items = new List<StageRenderItem>();
         int seq = 0;
@@ -65,7 +71,7 @@ public partial class PlayStage
         for (int i = 0; i < scene.VisibleLines.Count; i++)
         {
             float lineTop = i < lineTops.Count ? lineTops[i] : 0f;
-            EmitLineItems(items, scene, scene.VisibleLines[i], lineTop, originOffsetX: 0f, layerGroup: 1, ref seq);
+            EmitLineItems(items, scene, scene.VisibleLines[i], lineTop, originOffsetX: 0f, layerGroup: 1, ref seq, customCrispFonts: customCrispFonts);
         }
 
         foreach (HtmlIslandLayer island in scene.IslandLayers.OrderByDescending(static l => l.Depth))
@@ -73,7 +79,7 @@ public partial class PlayStage
             float y = 0f;
             foreach (ConsoleLine line in island.Lines)
             {
-                EmitLineItems(items, scene, line, y, originOffsetX: 0f, layerGroup: 2, ref seq, depthOverride: island.Depth);
+                EmitLineItems(items, scene, line, y, originOffsetX: 0f, layerGroup: 2, ref seq, depthOverride: island.Depth, customCrispFonts: customCrispFonts);
                 y += Math.Max(1, line.LineHeight);
             }
         }
@@ -93,7 +99,7 @@ public partial class PlayStage
         return items;
     }
 
-    private void EmitLineItems(
+    private static void EmitLineItems(
         List<StageRenderItem> items,
         ConsoleScene scene,
         ConsoleLine line,
@@ -101,15 +107,18 @@ public partial class PlayStage
         float originOffsetX,
         int layerGroup,
         ref int seq,
-        int? depthOverride = null)
+        int? depthOverride = null,
+        LogicalRect? clipRect = null,
+        IReadOnlySet<string>? customCrispFonts = null)
     {
         foreach (ConsoleRenderPart part in line.Parts)
         {
             int depth = depthOverride ?? part.Depth;
             PixelSamplingMode sampling = part.SamplingMode;
             if (sampling == PixelSamplingMode.Auto &&
+                customCrispFonts is not null &&
                 !string.IsNullOrWhiteSpace(part.FontFamily) &&
-                _customCrispFonts.Contains(part.FontFamily))
+                customCrispFonts.Contains(part.FontFamily))
             {
                 sampling = PixelSamplingMode.CrispNearestNeighbor;
             }
@@ -123,6 +132,13 @@ public partial class PlayStage
                         break;
                     }
 
+                    float x = originOffsetX + part.X;
+                    float y = lineTopY + part.YOffset;
+                    if (IsFullyClippedOut(x, y, part.Width, part.Height, clipRect))
+                    {
+                        break;
+                    }
+
                     bool isActiveButton = part.Button is { IsButton: true } btn && btn.GenerationId == scene.ActiveButtonGeneration;
                     items.Add(new StageRenderItem(
                         Key: $"txt_{seq++}",
@@ -130,18 +146,20 @@ public partial class PlayStage
                         LayerGroup: layerGroup,
                         Depth: depth,
                         Order: seq,
-                        X: originOffsetX + part.X,
-                        Y: lineTopY + part.YOffset,
+                        X: x,
+                        Y: y,
                         Width: part.Width,
                         Height: part.Height,
                         Text: part.Text,
                         ColorRgba: part.ColorRgba,
+                        FocusColorRgba: isActiveButton ? part.FocusColorRgba : null,
                         FontFamily: part.FontFamily,
                         FontSize: part.FontSize,
                         FontStyle: part.FontStyle,
                         SamplingMode: sampling,
                         Button: isActiveButton ? part.Button : null,
-                        Tooltip: part.Button?.Title));
+                        Tooltip: part.Button?.Title,
+                        ClipRect: clipRect));
                     break;
                 }
 
@@ -149,6 +167,13 @@ public partial class PlayStage
                 {
                     string? srcKey = NormalizeVisualAssetKey(part.ImageSrc);
                     if (string.IsNullOrEmpty(srcKey))
+                    {
+                        break;
+                    }
+
+                    float x = originOffsetX + part.X;
+                    float y = lineTopY + part.YOffset;
+                    if (IsFullyClippedOut(x, y, part.Width, part.Height, clipRect))
                     {
                         break;
                     }
@@ -163,8 +188,8 @@ public partial class PlayStage
                         LayerGroup: layerGroup,
                         Depth: depth,
                         Order: seq,
-                        X: originOffsetX + part.X,
-                        Y: lineTopY + part.YOffset,
+                        X: x,
+                        Y: y,
                         Width: part.Width,
                         Height: part.Height,
                         AssetKey: srcKey,
@@ -174,23 +199,43 @@ public partial class PlayStage
                         IsInteractiveImage: interactive,
                         SamplingMode: sampling,
                         Button: part.Button,
-                        Tooltip: part.Button?.Title));
+                        Tooltip: part.Button?.Title,
+                        ClipRect: clipRect));
                     break;
                 }
 
                 case ConsolePartKind.RectShape:
+                {
+                    if (part.Width <= 0f || part.Height <= 0f)
+                    {
+                        break;
+                    }
+
+                    float x = originOffsetX + part.X;
+                    float y = lineTopY + part.YOffset;
+                    if (IsFullyClippedOut(x, y, part.Width, part.Height, clipRect))
+                    {
+                        break;
+                    }
+
+                    bool isActiveButton = part.Button is { IsButton: true } btn && btn.GenerationId == scene.ActiveButtonGeneration;
                     items.Add(new StageRenderItem(
                         Key: $"shp_{seq++}",
                         Kind: StageItemKind.Shape,
                         LayerGroup: layerGroup,
                         Depth: depth,
                         Order: seq,
-                        X: originOffsetX + part.X,
-                        Y: lineTopY + part.YOffset,
+                        X: x,
+                        Y: y,
                         Width: part.Width,
                         Height: part.Height,
-                        ColorRgba: part.ColorRgba));
+                        ColorRgba: part.ColorRgba,
+                        FocusColorRgba: isActiveButton ? part.FocusColorRgba : null,
+                        Button: isActiveButton ? part.Button : null,
+                        Tooltip: part.Button?.Title,
+                        ClipRect: clipRect));
                     break;
+                }
 
                 case ConsolePartKind.Div:
                 {
@@ -204,6 +249,11 @@ public partial class PlayStage
                         part.Div,
                         lineTopY,
                         scene.Viewport);
+
+                    if (outer.Width <= 0f || outer.Height <= 0f || IsFullyClippedOut(outer.X, outer.Y, outer.Width, outer.Height, clipRect))
+                    {
+                        break;
+                    }
 
                     int divDepth = depthOverride ?? part.Div.Depth;
                     if ((part.Div.BackgroundColorRgba.HasValue && (part.Div.BackgroundColorRgba.Value & 0xFFu) > 0) ||
@@ -219,14 +269,32 @@ public partial class PlayStage
                             Y: outer.Y,
                             Width: outer.Width,
                             Height: outer.Height,
-                            DivStyle: part.Div));
+                            ColorRgba: scene.DefaultForeColorRgba,
+                            DivStyle: part.Div,
+                            ClipRect: clipRect));
                     }
 
                     LogicalRect content = ConsoleHitTester.ComputeDivContentRect(outer, part.Div);
+                    LogicalRect effectiveChildClip = IntersectRect(clipRect, content);
+                    if (effectiveChildClip.Width <= 0f || effectiveChildClip.Height <= 0f)
+                    {
+                        break;
+                    }
+
                     float childY = content.Y;
                     foreach (ConsoleLine childLine in part.Div.Children)
                     {
-                        EmitLineItems(items, scene, childLine, childY, content.X, layerGroup, ref seq, depthOverride: divDepth);
+                        EmitLineItems(
+                            items,
+                            scene,
+                            childLine,
+                            childY,
+                            content.X,
+                            layerGroup,
+                            ref seq,
+                            depthOverride: divDepth,
+                            clipRect: effectiveChildClip,
+                            customCrispFonts: customCrispFonts);
                         childY += Math.Max(1, childLine.LineHeight);
                     }
 
@@ -234,6 +302,54 @@ public partial class PlayStage
                 }
             }
         }
+    }
+
+    private static LogicalRect IntersectRect(LogicalRect? parentClip, LogicalRect rect)
+    {
+        if (parentClip is not { } p)
+        {
+            return rect;
+        }
+
+        float left = MathF.Max(p.X, rect.X);
+        float top = MathF.Max(p.Y, rect.Y);
+        float right = MathF.Min(p.Right, rect.Right);
+        float bottom = MathF.Min(p.Bottom, rect.Bottom);
+        return new LogicalRect(left, top, MathF.Max(0f, right - left), MathF.Max(0f, bottom - top));
+    }
+
+    private static bool IsFullyClippedOut(float x, float y, float w, float h, LogicalRect? clip)
+    {
+        if (clip is not { } c || w <= 0f || h <= 0f)
+        {
+            return false;
+        }
+
+        return x + w <= c.X || x >= c.Right || y + h <= c.Y || y >= c.Bottom;
+    }
+
+    private static void AppendClipPathStyle(StringBuilder sb, float x, float y, float w, float h, LogicalRect? clip)
+    {
+        if (clip is not { } c || w <= 0f || h <= 0f)
+        {
+            return;
+        }
+
+        float top = MathF.Max(0f, c.Y - y);
+        float right = MathF.Max(0f, (x + w) - c.Right);
+        float bottom = MathF.Max(0f, (y + h) - c.Bottom);
+        float left = MathF.Max(0f, c.X - x);
+
+        if (top <= 0.01f && right <= 0.01f && bottom <= 0.01f && left <= 0.01f)
+        {
+            return;
+        }
+
+        sb.Append("clip-path:inset(")
+          .Append(top.ToString("0.##", CultureInfo.InvariantCulture)).Append("px ")
+          .Append(right.ToString("0.##", CultureInfo.InvariantCulture)).Append("px ")
+          .Append(bottom.ToString("0.##", CultureInfo.InvariantCulture)).Append("px ")
+          .Append(left.ToString("0.##", CultureInfo.InvariantCulture)).Append("px);");
     }
 
     private static string? NormalizeVisualAssetKey(string? raw)
@@ -275,13 +391,17 @@ public partial class PlayStage
             ? $"{baseClass} hypera-font-crisp"
             : baseClass;
 
-    private static string BuildTextStyle(StageRenderItem item)
+    internal static string BuildTextStyle(StageRenderItem item)
     {
-        var sb = new StringBuilder(128);
+        var sb = new StringBuilder(160);
         sb.Append("left:").Append(item.X.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
         sb.Append("top:").Append(item.Y.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
         sb.Append("font-size:").Append(item.FontSize).Append("px;");
         sb.Append("color:").Append(FormatHelpers.FormatRgbaCss(item.ColorRgba)).Append(';');
+        if (item.FocusColorRgba.HasValue)
+        {
+            sb.Append("--hypera-focus-color:").Append(FormatHelpers.FormatRgbaCss(item.FocusColorRgba.Value)).Append(';');
+        }
 
         string font = string.IsNullOrWhiteSpace(item.FontFamily)
             ? "monospace"
@@ -321,6 +441,7 @@ public partial class PlayStage
             sb.Append(';');
         }
 
+        AppendClipPathStyle(sb, item.X, item.Y, item.Width, item.Height, item.ClipRect);
         return sb.ToString();
     }
 
@@ -334,13 +455,13 @@ public partial class PlayStage
             : $"hypera-op hypera-op-image {samplingClass}";
     }
 
-    private static string BuildImageStyle(StageRenderItem item, AssetCacheEntry asset, LogicalViewport vp)
+    internal static string BuildImageStyle(StageRenderItem item, AssetCacheEntry asset, LogicalViewport vp)
     {
         float w = item.Width > 0f ? item.Width : Math.Max(1, asset.Width);
         float h = item.Height > 0f ? item.Height : Math.Max(1, asset.Height);
         float top = item.IsBottomLeftCbg ? (item.Y + vp.LogicalHeight - h) : item.Y;
 
-        var sb = new StringBuilder(128);
+        var sb = new StringBuilder(160);
         sb.Append("left:").Append(item.X.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
         sb.Append("top:").Append(top.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
         sb.Append("width:").Append(w.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
@@ -360,23 +481,50 @@ public partial class PlayStage
               .Append(");");
         }
 
+        AppendClipPathStyle(sb, item.X, top, w, h, item.ClipRect);
         return sb.ToString();
     }
 
-    private static string BuildShapeStyle(StageRenderItem item) =>
-        $"left:{item.X.ToString("0.##", CultureInfo.InvariantCulture)}px;" +
-        $"top:{item.Y.ToString("0.##", CultureInfo.InvariantCulture)}px;" +
-        $"width:{Math.Max(0f, item.Width).ToString("0.##", CultureInfo.InvariantCulture)}px;" +
-        $"height:{Math.Max(0f, item.Height).ToString("0.##", CultureInfo.InvariantCulture)}px;" +
-        $"background-color:{FormatHelpers.FormatRgbaCss(item.ColorRgba)};";
-
-    private static string BuildDivStyle(StageRenderItem item)
+    internal static string BuildShapeClass(StageRenderItem item)
     {
-        var sb = new StringBuilder(192);
+        if (item.Button is { IsButton: true })
+        {
+            return "hypera-op hypera-op-shape hypera-op-shape-interactive";
+        }
+
+        return !string.IsNullOrEmpty(item.Tooltip)
+            ? "hypera-op hypera-op-shape hypera-op-has-tooltip"
+            : "hypera-op hypera-op-shape";
+    }
+
+    internal static string BuildShapeStyle(StageRenderItem item)
+    {
+        float w = Math.Max(0f, item.Width);
+        float h = Math.Max(0f, item.Height);
+        var sb = new StringBuilder(160);
         sb.Append("left:").Append(item.X.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
         sb.Append("top:").Append(item.Y.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
-        sb.Append("width:").Append(Math.Max(0f, item.Width).ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
-        sb.Append("height:").Append(Math.Max(0f, item.Height).ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
+        sb.Append("width:").Append(w.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
+        sb.Append("height:").Append(h.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
+        sb.Append("background-color:").Append(FormatHelpers.FormatRgbaCss(item.ColorRgba)).Append(';');
+        if (item.FocusColorRgba.HasValue)
+        {
+            sb.Append("--hypera-focus-color:").Append(FormatHelpers.FormatRgbaCss(item.FocusColorRgba.Value)).Append(';');
+        }
+
+        AppendClipPathStyle(sb, item.X, item.Y, w, h, item.ClipRect);
+        return sb.ToString();
+    }
+
+    internal static string BuildDivStyle(StageRenderItem item)
+    {
+        float w = Math.Max(0f, item.Width);
+        float h = Math.Max(0f, item.Height);
+        var sb = new StringBuilder(224);
+        sb.Append("left:").Append(item.X.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
+        sb.Append("top:").Append(item.Y.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
+        sb.Append("width:").Append(w.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
+        sb.Append("height:").Append(h.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
 
         if (item.DivStyle is { } div)
         {
@@ -394,13 +542,13 @@ public partial class PlayStage
                   .Append(div.Border.Bottom.ToString("0.##", CultureInfo.InvariantCulture)).Append("px ")
                   .Append(div.Border.Left.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
 
-                if (div.BorderColors is { } bc)
-                {
-                    sb.Append("border-top-color:").Append(FormatHelpers.FormatRgbaCss(bc.TopRgba)).Append(';');
-                    sb.Append("border-right-color:").Append(FormatHelpers.FormatRgbaCss(bc.RightRgba)).Append(';');
-                    sb.Append("border-bottom-color:").Append(FormatHelpers.FormatRgbaCss(bc.BottomRgba)).Append(';');
-                    sb.Append("border-left-color:").Append(FormatHelpers.FormatRgbaCss(bc.LeftRgba)).Append(';');
-                }
+                // Always emit explicit border colors (falling back to scene.DefaultForeColorRgba stored on item.ColorRgba)
+                // so CSS never leaks the host MudBlazor theme's currentColor into game layouts.
+                BoxBorderColors bc = div.ResolveBorderColors(item.ColorRgba);
+                sb.Append("border-top-color:").Append(FormatHelpers.FormatRgbaCss(bc.TopRgba)).Append(';');
+                sb.Append("border-right-color:").Append(FormatHelpers.FormatRgbaCss(bc.RightRgba)).Append(';');
+                sb.Append("border-bottom-color:").Append(FormatHelpers.FormatRgbaCss(bc.BottomRgba)).Append(';');
+                sb.Append("border-left-color:").Append(FormatHelpers.FormatRgbaCss(bc.LeftRgba)).Append(';');
             }
 
             if (!div.Radius.IsZero)
@@ -413,6 +561,7 @@ public partial class PlayStage
             }
         }
 
+        AppendClipPathStyle(sb, item.X, item.Y, w, h, item.ClipRect);
         return sb.ToString();
     }
 }

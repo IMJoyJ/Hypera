@@ -12,4 +12,7 @@
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\Hypera.Platform\Hypera.Platform.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hypera.Platform.Tests" />
+  </ItemGroup>
 </Project>
