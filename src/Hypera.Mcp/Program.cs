@@ -1,9 +1,14 @@
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using System.Text.Json.Serialization.Metadata;
 using Hypera.Mcp.Sessions;
+using Hypera.Mcp.Tools;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 
@@ -30,6 +35,8 @@ public static class Program
         builder.Services.AddSingleton(_ => new McpSessionManager(maxSessions: maxSessions));
         builder.Services.AddHostedService<McpSessionLifetimeService>();
 
+        JsonSerializerOptions toolJsonOptions = CreateToolJsonOptions();
+
         builder.Services
             .AddMcpServer(options =>
             {
@@ -44,7 +51,8 @@ public static class Program
                     "branch with snapshot/restore or .hss export_snapshot/import_snapshot, export logs via export_transcript, and dispose via end_session.";
             })
             .WithStdioServerTransport()
-            .WithToolsFromAssembly();
+            .WithTools<GameSessionTools>(toolJsonOptions)
+            .WithTools<StateAndExportTools>(toolJsonOptions);
 
         using IHost host = builder.Build();
         await host.RunAsync().ConfigureAwait(false);
@@ -107,7 +115,30 @@ public static class Program
 
         return assembly.GetName().Version?.ToString(3) ?? "1.0.0";
     }
+
+    private static JsonSerializerOptions CreateToolJsonOptions()
+    {
+        var options = new JsonSerializerOptions(McpJsonUtilities.DefaultOptions)
+        {
+            TypeInfoResolver = JsonTypeInfoResolver.Combine(
+                McpToolJsonContext.Default,
+                McpJsonUtilities.DefaultOptions.TypeInfoResolver),
+        };
+        options.MakeReadOnly();
+        return options;
+    }
 }
+
+[JsonSerializable(typeof(string))]
+[JsonSerializable(typeof(string[]))]
+[JsonSerializable(typeof(bool))]
+[JsonSerializable(typeof(bool?))]
+[JsonSerializable(typeof(int))]
+[JsonSerializable(typeof(int?))]
+[JsonSerializable(typeof(long))]
+[JsonSerializable(typeof(long?))]
+[JsonSerializable(typeof(CallToolResult))]
+internal sealed partial class McpToolJsonContext : JsonSerializerContext;
 
 internal sealed class McpSessionLifetimeService : IHostedService
 {

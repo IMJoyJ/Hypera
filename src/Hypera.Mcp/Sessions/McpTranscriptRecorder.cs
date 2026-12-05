@@ -12,12 +12,12 @@ namespace Hypera.Mcp.Sessions;
 /// </summary>
 public sealed class McpTranscriptRecorder
 {
-    private static readonly JsonSerializerOptions JsonOptions = new()
+    private static readonly McpTranscriptJsonContext JsonContext = new(new JsonSerializerOptions
     {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
         WriteIndented = false,
-    };
+    });
 
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -46,7 +46,7 @@ public sealed class McpTranscriptRecorder
         int? loadSaveSlot,
         DateTimeOffset timestampUtc)
     {
-        Append(new TranscriptRecord
+        Append(new McpTranscriptRecord
         {
             Type = "meta",
             Role = "meta",
@@ -69,7 +69,7 @@ public sealed class McpTranscriptRecorder
         bool screenRedrawn,
         DateTimeOffset timestampUtc)
     {
-        Append(new TranscriptRecord
+        Append(new McpTranscriptRecord
         {
             Type = "game",
             Role = "game",
@@ -87,7 +87,7 @@ public sealed class McpTranscriptRecorder
         DateTimeOffset timestampUtc)
     {
         string summary = BuildInputSummary(input);
-        Append(new TranscriptRecord
+        Append(new McpTranscriptRecord
         {
             Type = "assistant",
             Role = "assistant",
@@ -109,7 +109,7 @@ public sealed class McpTranscriptRecorder
         string? outputPath,
         DateTimeOffset timestampUtc)
     {
-        Append(new TranscriptRecord
+        Append(new McpTranscriptRecord
         {
             Type = "snapshot",
             Role = "event",
@@ -129,7 +129,7 @@ public sealed class McpTranscriptRecorder
         DateTimeOffset timestampUtc,
         string? restoredScreen = null)
     {
-        Append(new TranscriptRecord
+        Append(new McpTranscriptRecord
         {
             Type = "restore",
             Role = "event",
@@ -147,7 +147,7 @@ public sealed class McpTranscriptRecorder
         string errorMessage,
         DateTimeOffset timestampUtc)
     {
-        Append(new TranscriptRecord
+        Append(new McpTranscriptRecord
         {
             Type = "fault",
             Role = "event",
@@ -187,12 +187,12 @@ public sealed class McpTranscriptRecorder
         return (fullPath, snapshot.Count, bytes.LongLength);
     }
 
-    private void Append(TranscriptRecord record)
+    private void Append(McpTranscriptRecord record)
     {
         lock (_sync)
         {
             record.Seq = _nextSeq++;
-            _lines.Add(JsonSerializer.Serialize(record, JsonOptions));
+            _lines.Add(JsonSerializer.Serialize(record, JsonContext.McpTranscriptRecord));
         }
     }
 
@@ -215,91 +215,94 @@ public sealed class McpTranscriptRecorder
 
         return input.Value ?? string.Empty;
     }
-
-    private sealed class TranscriptRecord
-    {
-        [JsonPropertyName("seq")]
-        public int Seq { get; set; }
-
-        [JsonPropertyName("type")]
-        public required string Type { get; init; }
-
-        [JsonPropertyName("role")]
-        public required string Role { get; init; }
-
-        [JsonPropertyName("timestamp_utc")]
-        public required string TimestampUtc { get; init; }
-
-        [JsonPropertyName("session_id")]
-        public string? SessionId { get; init; }
-
-        [JsonPropertyName("game_path")]
-        public string? GamePath { get; init; }
-
-        [JsonPropertyName("game_title")]
-        public string? GameTitle { get; init; }
-
-        [JsonPropertyName("storage_mode")]
-        public string? StorageMode { get; init; }
-
-        [JsonPropertyName("save_dir")]
-        public string? SaveDir { get; init; }
-
-        [JsonPropertyName("seed")]
-        public long? Seed { get; init; }
-
-        [JsonPropertyName("load_save_slot")]
-        public int? LoadSaveSlot { get; init; }
-
-        [JsonPropertyName("status")]
-        public string? Status { get; init; }
-
-        [JsonPropertyName("loc")]
-        public string? Location { get; init; }
-
-        [JsonPropertyName("input_kind")]
-        public string? InputKind { get; init; }
-
-        [JsonPropertyName("screen_redrawn")]
-        public bool? ScreenRedrawn { get; init; }
-
-        [JsonPropertyName("content")]
-        public string? Content { get; init; }
-
-        [JsonPropertyName("value")]
-        public string? Value { get; init; }
-
-        [JsonPropertyName("inputs")]
-        public IReadOnlyList<string>? Inputs { get; init; }
-
-        [JsonPropertyName("timeout")]
-        public bool? Timeout { get; init; }
-
-        [JsonPropertyName("mouse_x")]
-        public int? MouseX { get; init; }
-
-        [JsonPropertyName("mouse_y")]
-        public int? MouseY { get; init; }
-
-        [JsonPropertyName("mouse_button")]
-        public int? MouseButton { get; init; }
-
-        [JsonPropertyName("name")]
-        public string? Name { get; init; }
-
-        [JsonPropertyName("summary")]
-        public string? Summary { get; init; }
-
-        [JsonPropertyName("source")]
-        public string? Source { get; init; }
-
-        [JsonPropertyName("path")]
-        public string? Path { get; init; }
-
-        [JsonPropertyName("succeeded")]
-        public bool? Succeeded { get; init; }
-
-        [JsonPropertyName("error")]
-        public string? Error { get; init; }
-    }
 }
+
+internal sealed class McpTranscriptRecord
+{
+    [JsonPropertyName("seq")]
+    public int Seq { get; set; }
+
+    [JsonPropertyName("type")]
+    public required string Type { get; init; }
+
+    [JsonPropertyName("role")]
+    public required string Role { get; init; }
+
+    [JsonPropertyName("timestamp_utc")]
+    public required string TimestampUtc { get; init; }
+
+    [JsonPropertyName("session_id")]
+    public string? SessionId { get; init; }
+
+    [JsonPropertyName("game_path")]
+    public string? GamePath { get; init; }
+
+    [JsonPropertyName("game_title")]
+    public string? GameTitle { get; init; }
+
+    [JsonPropertyName("storage_mode")]
+    public string? StorageMode { get; init; }
+
+    [JsonPropertyName("save_dir")]
+    public string? SaveDir { get; init; }
+
+    [JsonPropertyName("seed")]
+    public long? Seed { get; init; }
+
+    [JsonPropertyName("load_save_slot")]
+    public int? LoadSaveSlot { get; init; }
+
+    [JsonPropertyName("status")]
+    public string? Status { get; init; }
+
+    [JsonPropertyName("loc")]
+    public string? Location { get; init; }
+
+    [JsonPropertyName("input_kind")]
+    public string? InputKind { get; init; }
+
+    [JsonPropertyName("screen_redrawn")]
+    public bool? ScreenRedrawn { get; init; }
+
+    [JsonPropertyName("content")]
+    public string? Content { get; init; }
+
+    [JsonPropertyName("value")]
+    public string? Value { get; init; }
+
+    [JsonPropertyName("inputs")]
+    public IReadOnlyList<string>? Inputs { get; init; }
+
+    [JsonPropertyName("timeout")]
+    public bool? Timeout { get; init; }
+
+    [JsonPropertyName("mouse_x")]
+    public int? MouseX { get; init; }
+
+    [JsonPropertyName("mouse_y")]
+    public int? MouseY { get; init; }
+
+    [JsonPropertyName("mouse_button")]
+    public int? MouseButton { get; init; }
+
+    [JsonPropertyName("name")]
+    public string? Name { get; init; }
+
+    [JsonPropertyName("summary")]
+    public string? Summary { get; init; }
+
+    [JsonPropertyName("source")]
+    public string? Source { get; init; }
+
+    [JsonPropertyName("path")]
+    public string? Path { get; init; }
+
+    [JsonPropertyName("succeeded")]
+    public bool? Succeeded { get; init; }
+
+    [JsonPropertyName("error")]
+    public string? Error { get; init; }
+}
+
+[JsonSerializable(typeof(McpTranscriptRecord))]
+internal sealed partial class McpTranscriptJsonContext : JsonSerializerContext;

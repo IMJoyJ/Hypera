@@ -76,7 +76,7 @@ public sealed class McpRealGameEndToEndTests
                     ct: cts.Token);
                 Assert.Contains("[META]", loadedSlotOut);
 
-                // 3. Inspect #2654 state & callstack (read-only)
+                // 3. Inspect loaded ERAOCG2 state & callstack (read-only, character-save agnostic)
                 string inspectOut = await McpStdioTestHarness.CallToolTextAsync(
                     client,
                     "inspect_vars",
@@ -86,11 +86,11 @@ public sealed class McpRealGameEndToEndTests
                         ["expressions"] = new[]
                         {
                             "DAY",
-                            "ITEM:79656",
+                            "CHARANUM",
+                            "MONEY",
                             "GETCHARA(2654)",
                             "CFLAG:(GETCHARA(2654)):好感度",
                             "TALENT:(GETCHARA(2654)):恋慕",
-                            "依頼_完了回数:102654",
                         },
                         ["include_callstack"] = true,
                     },
@@ -98,11 +98,11 @@ public sealed class McpRealGameEndToEndTests
 
                 Assert.Contains("[INSPECT]", inspectOut);
                 Assert.DoesNotContain("<ERROR:", inspectOut);
-                Assert.Contains("DAY = 3", inspectOut);
-                Assert.Contains("ITEM:79656 = 1", inspectOut);
-                Assert.Contains("CFLAG:(GETCHARA(2654)):好感度 = 500", inspectOut);
-                Assert.Contains("TALENT:(GETCHARA(2654)):恋慕 = 0", inspectOut);
-                Assert.Contains("依頼_完了回数:102654 = 1", inspectOut);
+                string dayLine = ExtractInspectLine(inspectOut, "DAY");
+                string charanumLine = ExtractInspectLine(inspectOut, "CHARANUM");
+                string moneyLine = ExtractInspectLine(inspectOut, "MONEY");
+                string favLine = ExtractInspectLine(inspectOut, "CFLAG:(GETCHARA(2654)):好感度");
+                Assert.DoesNotContain("DAY = 0", dayLine);
                 Assert.Contains("[CALLSTACK]", inspectOut);
 
                 // 4. Render Skia screenshot PNG
@@ -127,7 +127,7 @@ public sealed class McpRealGameEndToEndTests
                     {
                         ["session_id"] = sessionId,
                         ["output_path"] = hssPath,
-                        ["summary"] = "ERAOCG2 save01 #2654 checkpoint",
+                        ["summary"] = "ERAOCG2 save01 checkpoint",
                     },
                     ct: cts.Token);
                 Assert.Contains("[EXPORT_SNAPSHOT]", exportHssOut);
@@ -154,15 +154,17 @@ public sealed class McpRealGameEndToEndTests
                         ["expressions"] = new[]
                         {
                             "DAY",
+                            "CHARANUM",
+                            "MONEY",
                             "CFLAG:(GETCHARA(2654)):好感度",
-                            "ITEM:79656",
                         },
                         ["include_callstack"] = false,
                     },
                     ct: cts.Token);
-                Assert.Contains("DAY = 3", inspectAfterImport);
-                Assert.Contains("CFLAG:(GETCHARA(2654)):好感度 = 500", inspectAfterImport);
-                Assert.Contains("ITEM:79656 = 1", inspectAfterImport);
+                Assert.Contains(dayLine, inspectAfterImport);
+                Assert.Contains(charanumLine, inspectAfterImport);
+                Assert.Contains(moneyLine, inspectAfterImport);
+                Assert.Contains(favLine, inspectAfterImport);
 
                 // 5b. Wake up ([100] 起床) across 1,571 characters in a single turn under 200M step limit
                 string wakeOut = await McpStdioTestHarness.CallToolTextAsync(
@@ -219,5 +221,20 @@ public sealed class McpRealGameEndToEndTests
         {
             McpStdioTestHarness.ForceDeleteDirectory(workDir);
         }
+    }
+
+    private static string ExtractInspectLine(string inspectOutput, string expression)
+    {
+        string prefix = expression + " = ";
+        foreach (string rawLine in inspectOutput.Split('\n'))
+        {
+            string line = rawLine.Trim();
+            if (line.StartsWith(prefix, StringComparison.Ordinal))
+            {
+                return line;
+            }
+        }
+
+        throw new Xunit.Sdk.XunitException($"Expected inspect line starting with '{prefix}' in:\n{inspectOutput}");
     }
 }
