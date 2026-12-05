@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <AssemblyName>hypera_libretro</AssemblyName>
+    <RootNamespace>Hypera.Libretro</RootNamespace>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <IsAotCompatible>true</IsAotCompatible>
+    <NativeLib>Shared</NativeLib>
+    <PublishAot Condition="'$(RuntimeIdentifier)' != ''">true</PublishAot>
+    <SelfContained Condition="'$(RuntimeIdentifier)' != ''">true</SelfContained>
+    <StripSymbols Condition="'$(Configuration)' == 'Release' And '$(RuntimeIdentifier)' != ''">true</StripSymbols>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Audio\Hypera.Audio.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Database.Sqlite\Hypera.Database.Sqlite.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <PackageReference Include="NLayer" />
+    <PackageReference Include="NVorbis" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <None Include="hypera_libretro.info" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hypera.Libretro.Tests" />
+  </ItemGroup>
+</Project>

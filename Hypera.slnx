@@ -7,6 +7,7 @@
   </Folder>
   <Folder Name="/src/">
     <Project Path="src/Hypera.Cli/Hypera.Cli.csproj" />
+    <Project Path="src/Hypera.Libretro/Hypera.Libretro.csproj" />
     <Project Path="src/Hypera.Maui/Hypera.Maui.csproj" />
     <Project Path="src/Hypera.Mcp/Hypera.Mcp.csproj" />
     <Project Path="src/Hypera.Packager/Hypera.Packager.csproj" />
@@ -18,6 +19,7 @@
     <Project Path="src/Hypera.Web.UI/Hypera.Web.UI.csproj" />
   </Folder>
   <Folder Name="/tests/">
+    <Project Path="tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj" />
     <Project Path="tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj" />
     <Project Path="tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj" />
     <Project Path="tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj" />
