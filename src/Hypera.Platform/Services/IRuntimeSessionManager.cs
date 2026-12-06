@@ -57,6 +57,21 @@ public interface ISessionFrameSubscription : IAsyncDisposable, IDisposable
     ChannelReader<SessionFrameSignal> Frames { get; }
 }
 
+public sealed record FocusableTargetDto(
+    string Key,
+    string DisplayValue,
+    float Left,
+    float Top,
+    float Width,
+    float Height,
+    float CenterX,
+    float CenterY,
+    float ActivationX,
+    float ActivationY,
+    bool IsCbg,
+    int? CbgValue = null,
+    string? TooltipText = null);
+
 public sealed record RuntimeSessionRenderState(
     RuntimeSessionSummary Summary,
     ConsoleScene Scene,
@@ -69,7 +84,12 @@ public sealed record RuntimeSessionRenderState(
     IReadOnlyDictionary<string, long>? DynamicAssetVersions = null,
     int ScrollOffsetLines = 0,
     int MaxScrollOffsetLines = 0,
-    long FrameSequence = 0);
+    long FrameSequence = 0,
+    IReadOnlyList<FocusableTargetDto>? FocusableTargets = null,
+    bool IsButtonOnlyInput = false)
+{
+    public IReadOnlyList<FocusableTargetDto> FocusableTargets { get; init; } = FocusableTargets ?? [];
+}
 
 public sealed record SessionHitTestActionResult(
     ConsoleHitTestResult HitTest,
@@ -187,6 +207,18 @@ public interface IRuntimeSessionManager
         Guid userId,
         int deltaLines,
         bool scrollToBottom = false,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Enables or disables fast-forward message skip (<see cref="EmueraEngine.IsMouseSkip"/>) for an active
+    /// session owned by <paramref name="userId"/>. Returns <see langword="false"/> if the session does not exist
+    /// or has already ended. Automatically force-cleared to <see langword="false"/> when the session stops,
+    /// is evicted, is disposed, loses its last frame subscriber, is reconnected, rolls back/faults, undoes, or restores state.
+    /// </summary>
+    Task<bool> SetSessionMessageSkipAsync(
+        Guid sessionId,
+        Guid userId,
+        bool enabled,
         CancellationToken cancellationToken = default);
 
     Task<byte[]> RenderFramePngAsync(

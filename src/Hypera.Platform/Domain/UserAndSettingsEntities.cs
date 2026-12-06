@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Hypera.Input.Models;
 
 namespace Hypera.Platform.Domain;
 
@@ -10,6 +11,7 @@ public sealed class AppUser
 {
     public const string DefaultLanguageCode = "ja";
     public const string DefaultKnownLanguagesJson = "[\"ja\"]";
+    public const int MaxInputPreferencesJsonLength = 32_768;
 
     public Guid Id { get; set; } = Guid.NewGuid();
 
@@ -29,6 +31,13 @@ public sealed class AppUser
     /// JSON array of ordered BCP-47 language codes representing proficiency order (e.g. <c>["zh-CN","ja"]</c>).
     /// </summary>
     public string KnownLanguagesJson { get; set; } = DefaultKnownLanguagesJson;
+
+    /// <summary>
+    /// Optional JSON-serialized <see cref="InputPreferences"/> storing diff-based keyboard/gamepad
+    /// binding overrides and virtual keyboard settings. <see langword="null"/> inherits defaults
+    /// (<see cref="KeyboardInputMode.Legacy"/>).
+    /// </summary>
+    public string? InputPreferencesJson { get; set; }
 
     public DateTime CreatedAtUtc { get; set; } = DateTime.UtcNow;
 
@@ -64,6 +73,29 @@ public sealed class AppUser
             .ToArray();
 
         KnownLanguagesJson = JsonSerializer.Serialize(normalized.Length > 0 ? normalized : [DefaultLanguageCode]);
+    }
+
+    public InputPreferences GetInputPreferences() =>
+        InputPreferencesSerializer.DeserializeOrDefault(InputPreferencesJson);
+
+    public void SetInputPreferences(InputPreferences? preferences)
+    {
+        if (preferences is null)
+        {
+            InputPreferencesJson = null;
+            return;
+        }
+
+        InputPreferences normalized = preferences.Clone().Normalize();
+        string json = InputPreferencesSerializer.Serialize(normalized);
+        if (json.Length > MaxInputPreferencesJsonLength)
+        {
+            throw new ArgumentException(
+                $"Serialized input preferences exceed the maximum allowed length of {MaxInputPreferencesJsonLength} characters.",
+                nameof(preferences));
+        }
+
+        InputPreferencesJson = json;
     }
 }
 

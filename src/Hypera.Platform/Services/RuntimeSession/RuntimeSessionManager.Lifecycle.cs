@@ -86,6 +86,8 @@ public sealed partial class RuntimeSessionManager
                     try
                     {
                         existingSession.Touch();
+                        existingSession.SetMessageSkipLocked(false);
+                        existingSession.RefreshYieldPump();
                         return existingSession.BuildSnapshot();
                     }
                     finally

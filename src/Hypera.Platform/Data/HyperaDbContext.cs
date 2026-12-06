@@ -49,6 +49,7 @@ public sealed class HyperaDbContext : DbContext
             b.Property(u => u.PasswordHash).IsRequired().HasMaxLength(512);
             b.Property(u => u.UiLanguage).IsRequired().HasMaxLength(32).HasDefaultValue(AppUser.DefaultLanguageCode);
             b.Property(u => u.KnownLanguagesJson).IsRequired().HasMaxLength(1024).HasDefaultValue(AppUser.DefaultKnownLanguagesJson);
+            b.Property(u => u.InputPreferencesJson).HasMaxLength(AppUser.MaxInputPreferencesJsonLength);
         });
 
         modelBuilder.Entity<PlatformSettings>(b =>

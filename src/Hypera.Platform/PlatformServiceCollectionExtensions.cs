@@ -1,3 +1,4 @@
+using Hypera.Input.Osk;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
 using Hypera.Platform.Services;
@@ -57,6 +58,8 @@ public sealed class PlatformHostOptions
     public string GetSourcesDirectory() => Path.Combine(GetResolvedDataRoot(), "sources");
 
     public string GetLocalesDirectory() => Path.Combine(GetResolvedDataRoot(), "locales");
+
+    public string GetImeDirectory() => Path.Combine(GetResolvedDataRoot(), "ime");
 
     public string GetUserAppSaveDirectory(Guid userId, Guid appId) =>
         Path.Combine(GetResolvedDataRoot(), "saves", userId.ToString("N"), appId.ToString("N"));
@@ -145,6 +148,15 @@ public static class PlatformServiceCollectionExtensions
         services.TryAddSingleton<RuntimeSessionManager>();
         services.TryAddSingleton<IRuntimeSessionManager>(sp => sp.GetRequiredService<RuntimeSessionManager>());
 
+        services.TryAddSingleton<IOskCandidateEngine>(sp =>
+        {
+            PlatformHostOptions options = sp.GetRequiredService<PlatformHostOptions>();
+            return new EmbeddedOskCandidateEngine(overrideDirectories: [options.GetImeDirectory()]);
+        });
+
+        services.TryAddSingleton<PlaySessionActiveTracker>();
+        services.TryAddSingleton<IPlaySessionActiveTracker>(sp => sp.GetRequiredService<PlaySessionActiveTracker>());
+
         return services;
     }
 
@@ -196,6 +208,14 @@ public static class PlatformServiceCollectionExtensions
 
         try
         {
+            await EnsureTableColumnsAsync(
+                conn,
+                "Users",
+                [
+                    ("InputPreferencesJson", "TEXT NULL"),
+                ],
+                cancellationToken).ConfigureAwait(false);
+
             await EnsureTableColumnsAsync(
                 conn,
                 "PlatformSettings",

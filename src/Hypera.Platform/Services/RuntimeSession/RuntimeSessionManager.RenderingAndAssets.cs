@@ -42,12 +42,15 @@ public sealed partial class RuntimeSessionManager
             float[] lineTops = ConsoleHitTester.ComputeVisibleLineTops(scene);
             WebAudioStateSnapshot audio = session.AudioTracker.CaptureState(afterAudioEventSequence);
             frameSeq = session.CurrentPublishedFrameSequence;
+            InputRequest? pendingInput = engine.PendingInputRequest;
+            IReadOnlyList<FocusableTargetDto> focusableTargets = session.GetOrComputeFocusableTargetsLocked(scene, frameSeq);
+            bool isButtonOnlyInput = engine.Status == EngineStepStatus.WaitingInput && pendingInput is { IsButtonOnly: true };
 
             state = new RuntimeSessionRenderState(
                 Summary: session.BuildSummary(),
                 Scene: scene,
                 VisibleLineTops: lineTops,
-                PendingInput: engine.PendingInputRequest,
+                PendingInput: pendingInput,
                 Audio: audio,
                 CustomFonts: session.CustomFonts,
                 FaultMessage: session.EffectiveFaultMessage,
@@ -55,7 +58,9 @@ public sealed partial class RuntimeSessionManager
                 DynamicAssetVersions: scene.DynamicAssetVersions,
                 ScrollOffsetLines: engine.ConsoleBuffer.ScrollOffsetLines,
                 MaxScrollOffsetLines: engine.ConsoleBuffer.MaxScrollOffsetLines,
-                FrameSequence: frameSeq);
+                FrameSequence: frameSeq,
+                FocusableTargets: focusableTargets,
+                IsButtonOnlyInput: isButtonOnlyInput);
         }
         finally
         {

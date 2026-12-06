@@ -68,6 +68,16 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
             ? session.Host.Module
             : null;
 
+    internal int GetFocusableTargetsComputeCount(Guid sessionId) =>
+        _sessionsById.TryGetValue(sessionId, out ManagedSession? session)
+            ? session.FocusableTargetsComputeCount
+            : 0;
+
+    internal EmueraEngine? TryGetSessionEngineForTesting(Guid sessionId) =>
+        _sessionsById.TryGetValue(sessionId, out ManagedSession? session) && !session.IsDisposed
+            ? session.Host.Engine
+            : null;
+
     public Task<RuntimeSessionSnapshot> StartSessionAsync(
         Guid userId,
         Guid appId,

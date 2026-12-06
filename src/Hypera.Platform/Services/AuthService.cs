@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Security.Cryptography;
+using Hypera.Input.Models;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
 using Microsoft.EntityFrameworkCore;
@@ -222,6 +223,48 @@ public sealed class AuthService : IAuthService
 
         await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
         return user;
+    }
+
+    public async Task<InputPreferences> GetInputPreferencesAsync(
+        Guid userId,
+        CancellationToken cancellationToken = default)
+    {
+        await using HyperaDbContext db = await _dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        string? json = await db.Users
+            .AsNoTracking()
+            .Where(u => u.Id == userId)
+            .Select(u => u.InputPreferencesJson)
+            .FirstOrDefaultAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        return InputPreferencesSerializer.DeserializeOrDefault(json);
+    }
+
+    public async Task<InputPreferences> UpdateInputPreferencesAsync(
+        Guid userId,
+        InputPreferences preferences,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(preferences);
+
+        InputPreferences normalized = preferences.Clone().Normalize();
+        string json = InputPreferencesSerializer.Serialize(normalized);
+        if (json.Length > AppUser.MaxInputPreferencesJsonLength)
+        {
+            throw new ArgumentException(
+                $"Serialized input preferences exceed the maximum allowed length of {AppUser.MaxInputPreferencesJsonLength} characters.",
+                nameof(preferences));
+        }
+
+        await using HyperaDbContext db = await _dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+        AppUser user = await db.Users
+            .FirstOrDefaultAsync(u => u.Id == userId, cancellationToken)
+            .ConfigureAwait(false)
+            ?? throw new KeyNotFoundException($"User '{userId}' was not found.");
+
+        user.InputPreferencesJson = json;
+        await db.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+        return normalized;
     }
 
     public async Task SetUserRoleAsync(

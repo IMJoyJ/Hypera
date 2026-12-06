@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Threading.Channels;
 using Hypera.Rendering;
 using Hypera.Runtime;
@@ -23,6 +24,8 @@ public sealed partial class RuntimeSessionManager
         private long _lastYieldedAtTicks;
         private long _pendingAwaitMs;
         private EngineStepStatus _observedStatus;
+        private bool _observedCanSkipWait;
+        private bool _messageSkipEnabled;
         private SessionFrameSignal? _latestSignal;
         private bool _suppressSignalPush;
         private bool _pumpRunning;
@@ -32,6 +35,11 @@ public sealed partial class RuntimeSessionManager
         private bool _forceFaulted;
         private bool _lastFaultAutoRolledBack;
         private bool _disposed;
+        private long _cachedFocusableTargetsFrameSeq = -1;
+        private long _cachedFocusableTargetsButtonGen = -1;
+        private int _cachedFocusableTargetsScrollOffset = -1;
+        private IReadOnlyList<FocusableTargetDto> _cachedFocusableTargets = [];
+        private int _focusableTargetsComputeCount;
 
         public ManagedSession(
             Guid sessionId,
@@ -72,6 +80,7 @@ public sealed partial class RuntimeSessionManager
             CreatedAtUtc = now;
             _lastActiveTicks = now.Ticks;
             _observedStatus = host.Engine.Status;
+            _observedCanSkipWait = ComputeCanSkipWait();
             yieldDetector.FrameCallback = OnEngineFrameReady;
         }
 
@@ -114,7 +123,128 @@ public sealed partial class RuntimeSessionManager
 
         public bool LastFaultAutoRolledBack => _lastFaultAutoRolledBack;
 
+        public int FocusableTargetsComputeCount => Volatile.Read(ref _focusableTargetsComputeCount);
+
+        public bool IsMessageSkipEnabled
+        {
+            get
+            {
+                lock (_signalSync)
+                {
+                    return _messageSkipEnabled;
+                }
+            }
+        }
+
         public void Touch() => Interlocked.Exchange(ref _lastActiveTicks, DateTime.UtcNow.Ticks);
+
+        public void SetMessageSkipLocked(bool enabled)
+        {
+            lock (_signalSync)
+            {
+                if (_disposed)
+                {
+                    _messageSkipEnabled = false;
+                    Host.Engine.IsMouseSkip = false;
+                    _observedCanSkipWait = false;
+                    return;
+                }
+
+                _messageSkipEnabled = enabled;
+                Host.Engine.IsMouseSkip = enabled;
+                _observedStatus = EffectiveStatus;
+                _observedCanSkipWait = ComputeCanSkipWait();
+            }
+        }
+
+        public void InvalidateFocusableTargetsCache()
+        {
+            _cachedFocusableTargetsFrameSeq = -1;
+            _cachedFocusableTargetsButtonGen = -1;
+            _cachedFocusableTargetsScrollOffset = -1;
+            _cachedFocusableTargets = [];
+        }
+
+        public IReadOnlyList<FocusableTargetDto> GetOrComputeFocusableTargetsLocked(ConsoleScene scene, long frameSeq)
+        {
+            int scrollOffset = Host.Engine.ConsoleBuffer.ScrollOffsetLines;
+            long buttonGen = scene.ActiveButtonGeneration;
+            if (frameSeq > 0 &&
+                _cachedFocusableTargetsFrameSeq == frameSeq &&
+                _cachedFocusableTargetsButtonGen == buttonGen &&
+                _cachedFocusableTargetsScrollOffset == scrollOffset)
+            {
+                return _cachedFocusableTargets;
+            }
+
+            EmueraEngine engine = Host.Engine;
+            IReadOnlyList<ConsoleFocusableTarget> rawTargets = ConsoleButtonNavigator.CollectTargets(
+                scene,
+                engine.Graphics,
+                engine.Sprites,
+                filterOccluded: true);
+
+            IReadOnlyList<FocusableTargetDto> dtos = rawTargets.Count == 0
+                ? []
+                : MapFocusableTargets(rawTargets);
+
+            Interlocked.Increment(ref _focusableTargetsComputeCount);
+            _cachedFocusableTargetsFrameSeq = frameSeq;
+            _cachedFocusableTargetsButtonGen = buttonGen;
+            _cachedFocusableTargetsScrollOffset = scrollOffset;
+            _cachedFocusableTargets = dtos;
+            return dtos;
+        }
+
+        private static FocusableTargetDto[] MapFocusableTargets(IReadOnlyList<ConsoleFocusableTarget> rawTargets)
+        {
+            var result = new FocusableTargetDto[rawTargets.Count];
+            Dictionary<string, int>? htmlOccurrenceByValue = null;
+
+            for (int i = 0; i < rawTargets.Count; i++)
+            {
+                ConsoleFocusableTarget target = rawTargets[i];
+                bool isCbg = target.Kind == FocusableTargetKind.CbgButton;
+                int? cbgValue = target.CbgButtonValue;
+                string displayValue = target.DisplayValue;
+
+                string key;
+                if (isCbg)
+                {
+                    key = string.Create(CultureInfo.InvariantCulture, $"cbg:{cbgValue ?? i}");
+                }
+                else
+                {
+                    htmlOccurrenceByValue ??= new Dictionary<string, int>(StringComparer.Ordinal);
+                    htmlOccurrenceByValue.TryGetValue(displayValue, out int occ);
+                    htmlOccurrenceByValue[displayValue] = occ + 1;
+                    key = string.Create(CultureInfo.InvariantCulture, $"html:{occ}:{displayValue}");
+                }
+
+                LogicalRect bounds = target.Bounds;
+                LogicalPoint activation = target.ActivationPoint;
+                result[i] = new FocusableTargetDto(
+                    Key: key,
+                    DisplayValue: displayValue,
+                    Left: bounds.X,
+                    Top: bounds.Y,
+                    Width: bounds.Width,
+                    Height: bounds.Height,
+                    CenterX: bounds.X + (bounds.Width * 0.5f),
+                    CenterY: bounds.Y + (bounds.Height * 0.5f),
+                    ActivationX: activation.X,
+                    ActivationY: activation.Y,
+                    IsCbg: isCbg,
+                    CbgValue: cbgValue,
+                    TooltipText: target.TooltipText);
+            }
+
+            return result;
+        }
+
+        private bool ComputeCanSkipWait() =>
+            EffectiveStatus == EngineStepStatus.WaitingInput &&
+            Host.Engine.PendingInputRequest is { CanSkipWithMessageSkip: true };
 
         public void ClearFaultNotice()
         {
@@ -128,9 +258,17 @@ public sealed partial class RuntimeSessionManager
             _forceFaulted = false;
             _faultOverrideMessage = message;
             _lastFaultAutoRolledBack = true;
+            InvalidateFocusableTargetsCache();
             lock (_signalSync)
             {
+                _messageSkipEnabled = false;
+                if (!_disposed)
+                {
+                    Host.Engine.IsMouseSkip = false;
+                }
+
                 _observedStatus = EffectiveStatus;
+                _observedCanSkipWait = ComputeCanSkipWait();
             }
         }
 
@@ -139,9 +277,17 @@ public sealed partial class RuntimeSessionManager
             _forceFaulted = true;
             _faultOverrideMessage = message;
             _lastFaultAutoRolledBack = false;
+            InvalidateFocusableTargetsCache();
             lock (_signalSync)
             {
+                _messageSkipEnabled = false;
+                if (!_disposed)
+                {
+                    Host.Engine.IsMouseSkip = false;
+                }
+
                 _observedStatus = EngineStepStatus.Faulted;
+                _observedCanSkipWait = false;
             }
         }
 
@@ -159,6 +305,7 @@ public sealed partial class RuntimeSessionManager
                 }
 
                 _observedStatus = EffectiveStatus;
+                _observedCanSkipWait = ComputeCanSkipWait();
             }
         }
 
@@ -209,6 +356,8 @@ public sealed partial class RuntimeSessionManager
                 }
 
                 _observedStatus = status;
+                _observedCanSkipWait = status == EngineStepStatus.WaitingInput &&
+                                       Host.Engine.PendingInputRequest is { CanSkipWithMessageSkip: true };
                 signal = new SessionFrameSignal(
                     SessionId: SessionId,
                     FrameSequence: seq,
@@ -272,6 +421,12 @@ public sealed partial class RuntimeSessionManager
 
                 if (_subscriptions.Count == 0)
                 {
+                    _messageSkipEnabled = false;
+                    if (!_disposed)
+                    {
+                        Host.Engine.IsMouseSkip = false;
+                    }
+
                     (ctsToCancel, waiterToCancel) = DetachPumpHandlesLocked();
                 }
                 else
@@ -331,12 +486,32 @@ public sealed partial class RuntimeSessionManager
 
                 _pumpEpoch++;
                 _observedStatus = EffectiveStatus;
+                _observedCanSkipWait = ComputeCanSkipWait();
                 (oldCts, oldWaiter) = DetachPumpHandlesLocked();
                 (extraCts, extraWaiter) = EnsureYieldPumpLocked();
             }
 
             CancelDetachedHandles(oldCts, oldWaiter);
             CancelDetachedHandles(extraCts, extraWaiter);
+        }
+
+        public void RefreshYieldPump()
+        {
+            CancellationTokenSource? ctsToCancel;
+            TaskCompletionSource<bool>? waiterToCancel;
+            lock (_signalSync)
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                _observedStatus = EffectiveStatus;
+                _observedCanSkipWait = ComputeCanSkipWait();
+                (ctsToCancel, waiterToCancel) = EnsureYieldPumpLocked();
+            }
+
+            CancelDetachedHandles(ctsToCancel, waiterToCancel);
         }
 
         private void OnEngineFrameReady(DisplayFrameNotification notification)
@@ -357,6 +532,8 @@ public sealed partial class RuntimeSessionManager
                     ? notification.AwaitMilliseconds
                     : 0L;
                 _observedStatus = status;
+                _observedCanSkipWait = status == EngineStepStatus.WaitingInput &&
+                                       Host.Engine.PendingInputRequest is { CanSkipWithMessageSkip: true };
 
                 signal = new SessionFrameSignal(
                     SessionId: SessionId,
@@ -434,11 +611,15 @@ public sealed partial class RuntimeSessionManager
             waiter?.TrySetCanceled();
         }
 
+        private bool ShouldPumpLocked() =>
+            !_disposed &&
+            _subscriptions.Count > 0 &&
+            (_observedStatus is EngineStepStatus.Yielded or EngineStepStatus.Running ||
+             (_messageSkipEnabled && _observedCanSkipWait));
+
         private (CancellationTokenSource? Cts, TaskCompletionSource<bool>? Waiter) EnsureYieldPumpLocked()
         {
-            bool shouldPump = !_disposed &&
-                              _subscriptions.Count > 0 &&
-                              _observedStatus is EngineStepStatus.Yielded or EngineStepStatus.Running;
+            bool shouldPump = ShouldPumpLocked();
 
             if (!shouldPump)
             {
@@ -469,19 +650,22 @@ public sealed partial class RuntimeSessionManager
                     long awaitMs;
                     long epoch;
                     bool waitForAck;
+                    bool isSkipWait;
                     Task? ackTask = null;
 
                     lock (_signalSync)
                     {
-                        if (_disposed || _subscriptions.Count == 0 ||
-                            _observedStatus is not (EngineStepStatus.Yielded or EngineStepStatus.Running))
+                        if (!ShouldPumpLocked())
                         {
                             return;
                         }
 
+                        isSkipWait = _observedStatus == EngineStepStatus.WaitingInput &&
+                                     _messageSkipEnabled &&
+                                     _observedCanSkipWait;
                         targetSeq = _publishedFrameSeq;
                         yieldedAtTicks = _lastYieldedAtTicks;
-                        awaitMs = _pendingAwaitMs;
+                        awaitMs = isSkipWait ? 0L : _pendingAwaitMs;
                         epoch = _pumpEpoch;
                         waitForAck = HasExplicitAckSubscriberLocked() && _ackedFrameSeq < targetSeq;
                         if (waitForAck)
@@ -507,7 +691,11 @@ public sealed partial class RuntimeSessionManager
                         continue;
                     }
 
-                    if (awaitMs > 1)
+                    if (isSkipWait)
+                    {
+                        await Task.Delay(1, ct).ConfigureAwait(false);
+                    }
+                    else if (awaitMs > 1)
                     {
                         long elapsedTicks = Stopwatch.GetTimestamp() - yieldedAtTicks;
                         long elapsedMs = (long)(elapsedTicks * 1000.0 / Stopwatch.Frequency);
@@ -542,32 +730,67 @@ public sealed partial class RuntimeSessionManager
                             }
                         }
 
-                        if (EffectiveStatus is not (EngineStepStatus.Yielded or EngineStepStatus.Running))
+                        EngineStepStatus currentStatus = EffectiveStatus;
+                        InputRequest? skipReq = null;
+                        bool canSkipNow = false;
+                        if (currentStatus == EngineStepStatus.WaitingInput)
                         {
                             lock (_signalSync)
                             {
-                                _observedStatus = EffectiveStatus;
+                                if (!_disposed &&
+                                    _subscriptions.Count > 0 &&
+                                    _messageSkipEnabled &&
+                                    Host.Engine.PendingInputRequest is { CanSkipWithMessageSkip: true } req)
+                                {
+                                    skipReq = req;
+                                    canSkipNow = true;
+                                    Host.Engine.IsMouseSkip = true;
+                                }
+                            }
+                        }
+
+                        if (canSkipNow && skipReq is not null)
+                        {
+                            Touch();
+                            ClearFaultNotice();
+                            Host.Engine.SubmitInput(new InputResponse(
+                                GenerationId: skipReq.GenerationId,
+                                IsTimeout: skipReq.Kind == InputRequestKind.TimedWait));
+                            if (Host.Engine.Status == EngineStepStatus.Running)
+                            {
+                                ExecuteTurnWithBudgetLocked(this, MaxStepInstructionsPerTurn, _stepWallClockTimeout, AutoRollbackOnError);
+                            }
+                        }
+                        else if (currentStatus is EngineStepStatus.Yielded or EngineStepStatus.Running)
+                        {
+                            Touch();
+                            ClearFaultNotice();
+
+                            if (Host.Engine.CurrentRedrawMode == 0 && awaitMs <= 1)
+                            {
+                                ExecuteLowRedrawAwaitBatchLocked(this, MaxStepInstructionsPerTurn, _stepWallClockTimeout, AutoRollbackOnError);
+                            }
+                            else
+                            {
+                                ExecuteTurnWithBudgetLocked(this, MaxStepInstructionsPerTurn, _stepWallClockTimeout, AutoRollbackOnError);
+                            }
+                        }
+                        else
+                        {
+                            lock (_signalSync)
+                            {
+                                _observedStatus = currentStatus;
+                                _observedCanSkipWait = ComputeCanSkipWait();
                             }
 
                             return;
                         }
 
-                        Touch();
-                        ClearFaultNotice();
-
-                        if (Host.Engine.CurrentRedrawMode == 0 && awaitMs <= 1)
-                        {
-                            ExecuteLowRedrawAwaitBatchLocked(this, MaxStepInstructionsPerTurn, _stepWallClockTimeout, AutoRollbackOnError);
-                        }
-                        else
-                        {
-                            ExecuteTurnWithBudgetLocked(this, MaxStepInstructionsPerTurn, _stepWallClockTimeout, AutoRollbackOnError);
-                        }
-
                         lock (_signalSync)
                         {
                             _observedStatus = EffectiveStatus;
-                            if (_observedStatus is not (EngineStepStatus.Yielded or EngineStepStatus.Running))
+                            _observedCanSkipWait = ComputeCanSkipWait();
+                            if (!ShouldPumpLocked())
                             {
                                 return;
                             }
@@ -595,10 +818,7 @@ public sealed partial class RuntimeSessionManager
 
                     ownCts.Dispose();
 
-                    if (!_disposed &&
-                        _subscriptions.Count > 0 &&
-                        _observedStatus is EngineStepStatus.Yielded or EngineStepStatus.Running &&
-                        _pumpCts is null)
+                    if (ShouldPumpLocked() && _pumpCts is null)
                     {
                         _pumpCts = new CancellationTokenSource();
                         _pumpRunning = true;
@@ -641,6 +861,9 @@ public sealed partial class RuntimeSessionManager
                     return;
                 }
 
+                _messageSkipEnabled = false;
+                _observedCanSkipWait = false;
+                Host.Engine.IsMouseSkip = false;
                 _disposed = true;
                 (ctsToCancel, waiterToCancel) = DetachPumpHandlesLocked();
                 subs = _subscriptions.ToArray();
@@ -657,6 +880,8 @@ public sealed partial class RuntimeSessionManager
         private void DisposeCoreLocked()
         {
             StopSubscriptionsAndPumpOnDispose();
+            Host.Engine.IsMouseSkip = false;
+            InvalidateFocusableTargetsCache();
             YieldDetector.FrameCallback = null;
             _pluginManager?.Dispose();
             Host.Dispose();

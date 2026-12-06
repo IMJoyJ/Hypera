@@ -499,6 +499,11 @@ public sealed class PlayStageFramePushTests
         public Task<RuntimeSaveStateImportResult> ImportSaveStateAsync(Guid sessionId, Guid userId, ReadOnlyMemory<byte> hssBytes, bool pushUndo = true, CancellationToken cancellationToken = default) => inner.ImportSaveStateAsync(sessionId, userId, hssBytes, pushUndo, cancellationToken);
         public Task<RuntimeSessionSnapshot> StepYieldedSessionAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken = default) => inner.StepYieldedSessionAsync(sessionId, userId, cancellationToken);
         public Task<RuntimeSessionSnapshot> ScrollSessionAsync(Guid sessionId, Guid userId, int deltaLines, bool scrollToBottom = false, CancellationToken cancellationToken = default) => inner.ScrollSessionAsync(sessionId, userId, deltaLines, scrollToBottom, cancellationToken);
+        public Task<bool> SetSessionMessageSkipAsync(Guid sessionId, Guid userId, bool enabled, CancellationToken cancellationToken = default)
+        {
+            log.Enqueue($"SetSkip(enabled={enabled})");
+            return inner.SetSessionMessageSkipAsync(sessionId, userId, enabled, cancellationToken);
+        }
         public Task<byte[]> RenderFramePngAsync(Guid sessionId, Guid userId, int? physicalWidth = null, int? physicalHeight = null, CancellationToken cancellationToken = default) => inner.RenderFramePngAsync(sessionId, userId, physicalWidth, physicalHeight, cancellationToken);
         public Task<bool> StopSessionAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken = default) => inner.StopSessionAsync(sessionId, userId, cancellationToken);
         public Task<int> StopSessionsForAppAsync(Guid appId, CancellationToken cancellationToken = default) => inner.StopSessionsForAppAsync(appId, cancellationToken);

@@ -79,6 +79,8 @@ public sealed partial class RuntimeSessionManager
 
                 if (restoreResult.Succeeded)
                 {
+                    session.SetMessageSkipLocked(false);
+                    session.InvalidateFocusableTargetsCache();
                     session.ClearFaultNotice();
                     if (session.CurrentPublishedFrameSequence <= seqBefore || wasFaulted)
                     {

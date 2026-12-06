@@ -1,3 +1,4 @@
+using Hypera.Input.Models;
 using Hypera.Platform.Domain;
 
 namespace Hypera.Platform.Services;
@@ -51,6 +52,24 @@ public interface IAuthService
     Task<AppUser> UpdateUserPreferencesAsync(
         Guid userId,
         UserPreferencesUpdate preferences,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Returns the persisted <see cref="InputPreferences"/> for <paramref name="userId"/>,
+    /// falling back safely to default (<see cref="KeyboardInputMode.Legacy"/>) when unset,
+    /// invalid/corrupt JSON, or when the user does not exist.
+    /// </summary>
+    Task<InputPreferences> GetInputPreferencesAsync(
+        Guid userId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Normalizes, validates, and persists <paramref name="preferences"/> for <paramref name="userId"/>
+    /// using source-generated <see cref="InputPreferencesJsonContext"/>, returning the normalized copy.
+    /// </summary>
+    Task<InputPreferences> UpdateInputPreferencesAsync(
+        Guid userId,
+        InputPreferences preferences,
         CancellationToken cancellationToken = default);
 
     Task SetUserRoleAsync(

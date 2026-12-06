@@ -70,11 +70,17 @@ public sealed partial class RuntimeSessionManager
         {
             ObjectDisposedException.ThrowIf(session.IsDisposed, session);
             session.Touch();
+            session.SetMessageSkipLocked(false);
 
             if (session.Host.Engine.TryUndo())
             {
+                session.InvalidateFocusableTargetsCache();
                 session.ClearFaultNotice();
                 session.BumpPumpEpochAndEnsurePump();
+            }
+            else
+            {
+                session.RefreshYieldPump();
             }
 
             return session.BuildSnapshot();
@@ -142,6 +148,69 @@ public sealed partial class RuntimeSessionManager
             }
 
             return session.BuildSnapshot();
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+    }
+
+    public async Task<bool> SetSessionMessageSkipAsync(
+        Guid sessionId,
+        Guid userId,
+        bool enabled,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_sessionsById.TryGetValue(sessionId, out ManagedSession? session) || session.IsDisposed)
+        {
+            return false;
+        }
+
+        EnsureSessionOwner(session, userId);
+
+        int? maxInstructions = enabled
+            ? await GetMaxStepInstructionsAsync(cancellationToken).ConfigureAwait(false)
+            : null;
+
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (session.IsDisposed)
+            {
+                return false;
+            }
+
+            session.Touch();
+            session.SetMessageSkipLocked(enabled);
+
+            if (enabled &&
+                session.EffectiveStatus == EngineStepStatus.WaitingInput &&
+                session.Host.Engine.PendingInputRequest is { CanSkipWithMessageSkip: true } pending)
+            {
+                session.MaxStepInstructionsPerTurn = maxInstructions!.Value;
+                session.ClearFaultNotice();
+                session.Host.Engine.SubmitInput(new InputResponse(
+                    GenerationId: pending.GenerationId,
+                    IsTimeout: pending.Kind == InputRequestKind.TimedWait));
+
+                if (session.Host.Engine.Status == EngineStepStatus.Running)
+                {
+                    ExecuteTurnWithBudgetLocked(
+                        session,
+                        session.MaxStepInstructionsPerTurn,
+                        _hostOptions.StepWallClockTimeout,
+                        session.AutoRollbackOnError);
+                }
+
+                session.BumpPumpEpochAndEnsurePump();
+            }
+            else
+            {
+                session.RefreshYieldPump();
+            }
+
+            return true;
         }
         finally
         {
