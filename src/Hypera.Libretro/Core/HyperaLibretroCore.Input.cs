@@ -37,6 +37,17 @@ public sealed partial class HyperaLibretroCore
         // Hold R1/R2 for fast-forward message skip (unless OSK is open).
         _gamepadSkipHeld = !_osk.IsOpen && (IsHeld(LibretroAbi.JoypadR) || IsHeld(LibretroAbi.JoypadR2));
 
+        // Maintain B-button right-click hold-to-skip state; clear when released or when an overlay opens.
+        if (!IsHeld(LibretroAbi.JoypadB))
+        {
+            _bButtonSkipHeld = false;
+            _bConsumedByCancel = false;
+        }
+        else if (_osk.IsOpen || _options.BButton != BButtonBehavior.RightClick)
+        {
+            _bButtonSkipHeld = false;
+        }
+
         // 3. Mouse wheel & discrete right/middle mouse buttons.
         if (input.MouseWheelUp > 0)
         {
@@ -226,6 +237,8 @@ public sealed partial class HyperaLibretroCore
 
         if (isJustPressed(LibretroAbi.JoypadB))
         {
+            _bConsumedByCancel = true;
+            _bButtonSkipHeld = false;
             _osk.Close();
             _visualDirty = true;
             return false;
@@ -305,6 +318,35 @@ public sealed partial class HyperaLibretroCore
         }
     }
 
+    private bool ProcessDeferredAutoIme(EmueraEngine engine)
+    {
+        if (_pendingAutoImeGeneration < 0)
+        {
+            return false;
+        }
+
+        if (engine.Status != EngineStepStatus.WaitingInput ||
+            engine.PendingInputRequest is not { } req ||
+            req.GenerationId != _pendingAutoImeGeneration ||
+            _options.Win32ImeDialog != Win32ImeDialogMode.Auto ||
+            !Win32TextInputDialog.IsSupported)
+        {
+            _pendingAutoImeGeneration = -1;
+            _pendingAutoImeDelayFrames = 0;
+            return false;
+        }
+
+        if (_pendingAutoImeDelayFrames > 0)
+        {
+            _pendingAutoImeDelayFrames--;
+            return false;
+        }
+
+        _pendingAutoImeGeneration = -1;
+        _pendingAutoImeDelayFrames = 0;
+        return TryInvokeNativeImeDialog(engine);
+    }
+
     private bool TryInvokeNativeImeDialog(EmueraEngine engine)
     {
         if (_options.Win32ImeDialog == Win32ImeDialogMode.Disabled)
@@ -312,14 +354,18 @@ public sealed partial class HyperaLibretroCore
             return false;
         }
 
+        long targetGen = engine.PendingInputRequest?.GenerationId ?? -1;
         string title = "Hypera — Text Input";
-        string prompt = engine.PendingInputRequest?.Kind is InputRequestKind.IntValue or InputRequestKind.OneInt
-            ? "Enter a number (or paste with Ctrl+V):"
-            : "Enter text (system IME / Ctrl+V supported):";
+        string prompt = BuildNativeImePrompt(engine);
 
         string? result = _host.ShowNativeTextInputDialog(title, prompt, _inputBuffer.ToString());
+
+        // Drain any keystrokes or button/pointer transitions queued while the modal dialog ran.
+        DrainResidualInputsAfterModal();
+
         if (result is null)
         {
+            _host.Log(LibretroAbi.LogDebug, $"[Hypera] Native IME dialog cancelled for gen={targetGen}.");
             return false;
         }
 
@@ -333,7 +379,85 @@ public sealed partial class HyperaLibretroCore
             _osk.Close();
         }
 
+        _host.Log(
+            LibretroAbi.LogInfo,
+            $"[Hypera] Native IME submitted {result.Length} char(s) for gen={targetGen} (accepted={accepted}).");
         return accepted;
+    }
+
+    private string BuildNativeImePrompt(EmueraEngine engine)
+    {
+        string footer = engine.PendingInputRequest?.Kind is InputRequestKind.IntValue or InputRequestKind.OneInt
+            ? "(Enter number / Ctrl+V paste)"
+            : "(System IME / Ctrl+V paste)";
+
+        try
+        {
+            ConsoleScene scene = GetOrCaptureCurrentScene(engine);
+            var tailLines = new List<string>(3);
+            for (int i = scene.VisibleLines.Count - 1; i >= 0 && tailLines.Count < 3; i--)
+            {
+                string raw = scene.VisibleLines[i].PlainText?.Trim() ?? string.Empty;
+                if (raw.Length == 0 || IsSeparatorOnlyLine(raw))
+                {
+                    continue;
+                }
+
+                if (raw.Length > 96)
+                {
+                    raw = raw[..95] + "…";
+                }
+
+                tailLines.Add(raw);
+            }
+
+            if (tailLines.Count > 0)
+            {
+                tailLines.Reverse();
+                tailLines.Add(footer);
+                return string.Join(Environment.NewLine, tailLines);
+            }
+        }
+        catch
+        {
+            // Fall back to generic prompt string.
+        }
+
+        return engine.PendingInputRequest?.Kind is InputRequestKind.IntValue or InputRequestKind.OneInt
+            ? "Enter a number (or paste with Ctrl+V):"
+            : "Enter text (system IME / Ctrl+V supported):";
+    }
+
+    private static bool IsSeparatorOnlyLine(string text)
+    {
+        foreach (char c in text)
+        {
+            if (c is not ('-' or '=' or '_' or '─' or '━' or '―' or '—' or '＝' or '－' or ' '))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private void DrainResidualInputsAfterModal()
+    {
+        while (_pendingKeyEvents.TryDequeue(out _)) { }
+
+        _host.PollInput();
+        LibretroInputFrame snapshot = LibretroInputFrame.Poll(_host);
+        _prevJoypadBits = snapshot.JoypadBits;
+        _prevMouseLeft = snapshot.MouseLeft;
+        _prevMouseRight = snapshot.MouseRight;
+        _prevMouseMiddle = snapshot.MouseMiddle;
+        _pointerTracker.Reset();
+        _dpadRepeater.Reset();
+        _scrollRepeater.Reset();
+        _bButtonSkipHeld = false;
+        _rightButtonSkipHeld = false;
+        _touchSkipHeld = false;
+        _gamepadSkipHeld = false;
     }
 
     private bool HandlePointerInput(
@@ -351,9 +475,24 @@ public sealed partial class HyperaLibretroCore
         float logicalX = MapPointerAxis(input.PointerRawX, vpW);
         float logicalY = MapPointerAxis(input.PointerRawY, vpH);
 
+        if (input.PointerOffscreen && _hostPointerInside)
+        {
+            _hostPointerInside = false;
+            if (_controlMode == PointerControlMode.HostPointer &&
+                _options.PointerCursor is PointerCursorMode.Auto or PointerCursorMode.Always)
+            {
+                _visualDirty = true;
+            }
+        }
+
         if (inside && _pointerTracker.HasRawMoved(input.PointerRawX, input.PointerRawY))
         {
+            bool cursorMoved = MathF.Abs(logicalX - _virtualCursorX) >= 0.5f ||
+                               MathF.Abs(logicalY - _virtualCursorY) >= 0.5f ||
+                               _controlMode != PointerControlMode.HostPointer ||
+                               !_hostPointerInside;
             _controlMode = PointerControlMode.HostPointer;
+            _hostPointerInside = true;
             _focusedTarget = null;
             _pendingAutoFocus = false;
             _virtualCursorX = logicalX;
@@ -362,6 +501,11 @@ public sealed partial class HyperaLibretroCore
             if (!_osk.IsOpen)
             {
                 UpdatePointerHover(engine, logicalX, logicalY, inside: true);
+            }
+
+            if (cursorMoved && _options.PointerCursor is PointerCursorMode.Auto or PointerCursorMode.Always)
+            {
+                _visualDirty = true;
             }
         }
 
@@ -390,6 +534,7 @@ public sealed partial class HyperaLibretroCore
             _virtualCursorX = logicalX;
             _virtualCursorY = logicalY;
             _controlMode = PointerControlMode.HostPointer;
+            _hostPointerInside = true;
             _focusedTarget = null;
 
             if (!_pointerTracker.WasPressed)
@@ -634,7 +779,20 @@ public sealed partial class HyperaLibretroCore
         }
         else
         {
-            next = ConsoleButtonNavigator.MoveFocus(targets, _focusedTarget, direction, _options.FocusWrapAround);
+            ConsoleFocusableTarget? origin = _focusedTarget;
+            if (origin is null && (_hoveredButton is not null || _hoveredCbgButtonValue.HasValue))
+            {
+                for (int i = 0; i < targets.Count; i++)
+                {
+                    if (targets[i].MatchesHover(_hoveredButton, _hoveredCbgButtonValue))
+                    {
+                        origin = targets[i];
+                        break;
+                    }
+                }
+            }
+
+            next = ConsoleButtonNavigator.MoveFocus(targets, origin, direction, _options.FocusWrapAround);
         }
 
         _controlMode = PointerControlMode.Focus;
@@ -785,6 +943,8 @@ public sealed partial class HyperaLibretroCore
     {
         if (_inputBuffer.Length > 0)
         {
+            _bConsumedByCancel = true;
+            _bButtonSkipHeld = false;
             RemoveLastTextElement(_inputBuffer);
             _visualDirty = true;
             return false;
@@ -792,6 +952,8 @@ public sealed partial class HyperaLibretroCore
 
         if (_controlMode == PointerControlMode.VirtualCursor)
         {
+            _bConsumedByCancel = true;
+            _bButtonSkipHeld = false;
             _controlMode = PointerControlMode.None;
             ClearHoverAndFocusState(engine);
             _visualDirty = true;
@@ -801,8 +963,22 @@ public sealed partial class HyperaLibretroCore
         switch (_options.BButton)
         {
             case BButtonBehavior.RightClick:
-                return TrySubmitPointerClick(engine, _virtualCursorX, _virtualCursorY, inside: true, mouseButtonCode: 2);
+                if (!_bConsumedByCancel)
+                {
+                    // Mirror classic Emuera right mouse button: holding B skips consecutive WAIT/PRINTW/AWAIT.
+                    _bButtonSkipHeld = true;
+                    engine.IsMouseSkip = true;
+                }
+
+                if (engine.Status == EngineStepStatus.WaitingInput &&
+                    engine.PendingInputRequest is { Kind: InputRequestKind.MouseClick })
+                {
+                    return TrySubmitPointerClick(engine, _virtualCursorX, _virtualCursorY, inside: true, mouseButtonCode: 2);
+                }
+
+                return _bButtonSkipHeld;
             case BButtonBehavior.Undo:
+                _bConsumedByCancel = true;
                 PerformUndo(engine);
                 return false;
             default:
@@ -814,6 +990,8 @@ public sealed partial class HyperaLibretroCore
     {
         if (engine.TryUndo())
         {
+            _vmStateEpoch++;
+            InvalidatePendingSaveState();
             ClearHoverAndFocusState(engine);
             _inputBuffer.Clear();
             _osk.Close();
@@ -852,10 +1030,12 @@ public sealed partial class HyperaLibretroCore
 
         if (isStringInput && _options.Win32ImeDialog == Win32ImeDialogMode.Auto && Win32TextInputDialog.IsSupported)
         {
-            if (TryInvokeNativeImeDialog(engine))
-            {
-                return;
-            }
+            // Defer modal popup by 3 frames (~50 ms) so even triple-buffered DX11/Vulkan RetroArch
+            // presents the prompt screen onto the display before the blocking Win32 dialog appears.
+            _pendingAutoImeGeneration = req.GenerationId;
+            _pendingAutoImeDelayFrames = 3;
+            _visualDirty = true;
+            return;
         }
 
         if (_options.OskAutoPopup == OskAutoPopupMode.Manual)
@@ -1066,6 +1246,8 @@ public sealed partial class HyperaLibretroCore
 
     private void OnInputAccepted(EmueraEngine engine)
     {
+        _vmStateEpoch++;
+        InvalidatePendingSaveState();
         ClearHoverAndFocusState(engine);
         engine.ConsoleBuffer.ScrollOffsetLines = 0;
         _lastRenderedScene = null;

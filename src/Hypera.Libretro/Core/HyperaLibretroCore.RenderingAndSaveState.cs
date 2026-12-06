@@ -9,6 +9,14 @@ namespace Hypera.Libretro.Core;
 
 public sealed partial class HyperaLibretroCore
 {
+    private const int SaveStateCacheIdleExpireFrames = 90;
+
+    private static bool IsUnsupportedSavestateContext(int context) =>
+        context is LibretroAbi.SavestateContextRunaheadSameInstance
+                or LibretroAbi.SavestateContextRunaheadSameBinary
+                or LibretroAbi.SavestateContextRollbackNetplay
+                or LibretroAbi.SavestateContextSameInstanceManaged;
+
     public nuint GetSerializeSize()
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -17,25 +25,12 @@ public sealed partial class HyperaLibretroCore
             return 0;
         }
 
-        int context = _host.GetSavestateContext();
-        if (context is LibretroAbi.SavestateContextRunaheadSameInstance
-                    or LibretroAbi.SavestateContextRunaheadSameBinary
-                    or LibretroAbi.SavestateContextRollbackNetplay)
+        if (IsUnsupportedSavestateContext(_host.GetSavestateContext()))
         {
             return 0;
         }
 
-        if (_pendingSaveStateBytes is not null && _pendingSaveStateFrame == _frameIndex)
-        {
-            return (nuint)_pendingSaveStateBytes.Length;
-        }
-
-        byte[] bytes = engine.ExportSaveState(new SaveStateCaptureOptions
-        {
-            CompressionLevel = _options.SaveStateCompressionLevel,
-        });
-        _pendingSaveStateBytes = bytes;
-        _pendingSaveStateFrame = _frameIndex;
+        byte[] bytes = GetOrExportSaveStateBytes(engine);
         return (nuint)bytes.Length;
     }
 
@@ -47,27 +42,13 @@ public sealed partial class HyperaLibretroCore
             return false;
         }
 
-        int context = _host.GetSavestateContext();
-        if (context is LibretroAbi.SavestateContextRunaheadSameInstance
-                    or LibretroAbi.SavestateContextRunaheadSameBinary
-                    or LibretroAbi.SavestateContextRollbackNetplay)
+        if (IsUnsupportedSavestateContext(_host.GetSavestateContext()))
         {
             return false;
         }
 
-        byte[] bytes;
-        if (_pendingSaveStateBytes is not null && _pendingSaveStateFrame == _frameIndex)
-        {
-            bytes = _pendingSaveStateBytes;
-            InvalidatePendingSaveState();
-        }
-        else
-        {
-            bytes = engine.ExportSaveState(new SaveStateCaptureOptions
-            {
-                CompressionLevel = _options.SaveStateCompressionLevel,
-            });
-        }
+        DetectRapidRewindPolling();
+        byte[] bytes = GetOrExportSaveStateBytes(engine);
 
         if (destination.Length < bytes.Length)
         {
@@ -84,6 +65,54 @@ public sealed partial class HyperaLibretroCore
         }
 
         return true;
+    }
+
+    private byte[] GetOrExportSaveStateBytes(EmueraEngine engine)
+    {
+        if (_cachedSaveStateBytes is not null && _cachedSaveStateEpoch == _vmStateEpoch)
+        {
+            _cachedSaveStateLastAccessFrame = _frameIndex;
+            return _cachedSaveStateBytes;
+        }
+
+        byte[] bytes = engine.ExportSaveState(new SaveStateCaptureOptions
+        {
+            CompressionLevel = _options.SaveStateCompressionLevel,
+        });
+        _cachedSaveStateBytes = bytes;
+        _cachedSaveStateEpoch = _vmStateEpoch;
+        _cachedSaveStateLastAccessFrame = _frameIndex;
+        return bytes;
+    }
+
+    private void DetectRapidRewindPolling()
+    {
+        if (_lastSerializeFrame >= 0 && (_frameIndex - _lastSerializeFrame) is >= 1 and <= 20)
+        {
+            _rapidSerializeBurstCount++;
+            if (!_rewindWarningShown && _rapidSerializeBurstCount >= 3)
+            {
+                _rewindWarningShown = true;
+                const string msg = "Hypera: Rewind causes heavy input lag on large ERA games. Set rewind_enable=false in Core Override (use X for Undo).";
+                _host.Log(LibretroAbi.LogWarn, $"[Hypera] {msg}");
+                _host.ShowOsdMessage(msg, LibretroAbi.LogWarn, 6000, 2);
+            }
+        }
+        else if (_lastSerializeFrame >= 0 && (_frameIndex - _lastSerializeFrame) > 60)
+        {
+            _rapidSerializeBurstCount = 0;
+        }
+
+        _lastSerializeFrame = _frameIndex;
+    }
+
+    private void ExpireStaleSaveStateCacheIfIdle()
+    {
+        if (_cachedSaveStateBytes is not null &&
+            (_frameIndex - _cachedSaveStateLastAccessFrame) >= SaveStateCacheIdleExpireFrames)
+        {
+            InvalidatePendingSaveState();
+        }
     }
 
     public bool Unserialize(ReadOnlySpan<byte> source)
@@ -117,6 +146,7 @@ public sealed partial class HyperaLibretroCore
             return false;
         }
 
+        _vmStateEpoch++;
         ClearHoverAndFocusState(engine);
         _inputBuffer.Clear();
         _osk.Close();
@@ -125,6 +155,8 @@ public sealed partial class HyperaLibretroCore
         _lastObservedFlushSeq = engine.RedrawFlushSequence;
         _trackedGenerationId = -1;
         _autoPopupHandledGeneration = engine.PendingInputRequest?.GenerationId ?? -1;
+        _pendingAutoImeGeneration = -1;
+        _pendingAutoImeDelayFrames = 0;
         _awaitResumeAtMs = 0.0;
         _hasTimeoutDeadline = false;
         _terminalNotified = false;
@@ -141,8 +173,9 @@ public sealed partial class HyperaLibretroCore
 
     private void InvalidatePendingSaveState()
     {
-        _pendingSaveStateBytes = null;
-        _pendingSaveStateFrame = -1;
+        _cachedSaveStateBytes = null;
+        _cachedSaveStateEpoch = -1;
+        _cachedSaveStateLastAccessFrame = -1;
     }
 
     private ConsoleScene GetOrCaptureCurrentScene(EmueraEngine engine)
@@ -286,10 +319,10 @@ public sealed partial class HyperaLibretroCore
             OnScreenKeyboard.RenderCompactInputBar(canvas, w, h, _inputBuffer.ToString(), promptHint, _uiTypeface);
         }
 
-        // 4. Software virtual cursor in left-stick VirtualCursor mode.
-        if (_controlMode == PointerControlMode.VirtualCursor && !_osk.IsOpen)
+        // 4. Software cursor (left-stick virtual mouse, and host pointer when enabled; drawn on top of OSK too).
+        if (ShouldDrawSoftwareCursor())
         {
-            DrawSoftwareCursor(canvas, _virtualCursorX, _virtualCursorY, _cursorInteractive);
+            DrawSoftwareCursor(canvas, _virtualCursorX, _virtualCursorY, _osk.IsOpen || _cursorInteractive);
         }
 
         canvas.Flush();
@@ -318,6 +351,15 @@ public sealed partial class HyperaLibretroCore
         _host.SubmitVideoFrame((void*)pixmap.GetPixels(), (uint)pixmap.Width, (uint)pixmap.Height, (nuint)pixmap.RowBytes);
         _hasSubmittedAnyFrame = true;
     }
+
+    private bool ShouldDrawSoftwareCursor() => _options.PointerCursor switch
+    {
+        PointerCursorMode.Never => false,
+        PointerCursorMode.VirtualOnly => _controlMode == PointerControlMode.VirtualCursor,
+        PointerCursorMode.Always => _controlMode == PointerControlMode.VirtualCursor || _hostPointerInside,
+        _ => _controlMode == PointerControlMode.VirtualCursor ||
+             (_controlMode == PointerControlMode.HostPointer && _hostPointerInside),
+    };
 
     private static string? BuildPromptHint(InputRequest? req) => req?.Kind switch
     {

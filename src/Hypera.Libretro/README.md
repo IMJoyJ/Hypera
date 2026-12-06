@@ -34,7 +34,7 @@ Install into a RetroArch directory (keeping companion DLLs isolated under `cores
 | **Left Analog Stick** | Seamless virtual mouse cursor (radial deadzone + quadratic curve; supports `CBGSETBMAPG` & `<img srcm>` color-pick maps) |
 | **Right Analog Stick Y / L1 / L2** | Scroll console history (`ScrollOffsetLines`) |
 | **A** | Confirm focused button / advance `WAIT` / left-click at virtual cursor / press OSK key |
-| **B** | Delete char / close OSK / exit cursor mode / configurable (`right_click`, `cancel`, `undo`, `none`) |
+| **B** | Delete char / close OSK / exit cursor mode / hold to skip consecutive `WAIT`s & right-click (`right_click`, `cancel`, `undo`, `none`) |
 | **X** | Undo last turn (`TryUndo()`) |
 | **Y** | Toggle Focus ↔ Virtual Cursor mode (Backspace while OSK is open) |
 | **R1 / R2 (hold)** | Fast-forward message skip (`IsMouseSkip`) |
@@ -46,11 +46,13 @@ Install into a RetroArch directory (keeping companion DLLs isolated under `cores
 ## Save Data & Save States
 
 - **In-game saves (`.sav`, `dat/`, EE `SQL_*` SQLite)**: stored under `<save_directory>/hypera/<game_stem>/` (or `<save_directory>/<game_stem>/` when RetroArch already appends `Hypera/`).
-- **Save States (`.state` / Auto Save & Auto Load State)**: backed by Hypera's unified `.hss` binary codec (`RETRO_SERIALIZATION_QUIRK_CORE_VARIABLE_SIZE | MUST_INITIALIZE`). Run-Ahead and Rollback Netplay contexts are intentionally rejected; use `X` (Undo) instead of frame-level Rewind.
+- **Save States (`.state` / Auto Save & Auto Load State)**: backed by Hypera's unified `.hss` binary codec (`RETRO_SERIALIZATION_QUIRK_INCOMPLETE | CORE_VARIABLE_SIZE | MUST_INITIALIZE`, `savestate_features = "basic"`). Run-Ahead and Rollback Netplay contexts are rejected, and an epoch-keyed cache reuses serialized bytes while VM state is unchanged.
+- **Disable Rewind for Hypera**: if you have global `rewind_enable = "true"` in RetroArch, add a per-core override `config/Hypera/Hypera.cfg` containing `rewind_enable = "false"` (large ERA games with 1,500+ characters take ~400–500 ms per `.hss` capture and will drop short gamepad taps during rewind frames). Use **`X` (Undo)** instead.
 
 ## Core Options
 
 - `hypera_b_button` (`right_click|cancel|undo|none`)
+- `hypera_pointer_cursor` (`auto|always|virtual_only|never`) — software mouse cursor visibility (rendered for left-stick virtual mouse and host pointer by default)
 - `hypera_cursor_speed` (`8|4|6|10|14|18`)
 - `hypera_focus_wrap` (`enabled|disabled`)
 - `hypera_focus_outline` (`enabled|disabled`)

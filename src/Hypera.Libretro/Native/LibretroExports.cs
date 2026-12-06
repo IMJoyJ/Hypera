@@ -619,7 +619,7 @@ internal static unsafe class LibretroExports
                     (LibretroAbi.RetroDeviceJoypad, 0, LibretroAbi.JoypadLeft, "Navigate Left / OSK Left"),
                     (LibretroAbi.RetroDeviceJoypad, 0, LibretroAbi.JoypadRight, "Navigate Right / OSK Right"),
                     (LibretroAbi.RetroDeviceJoypad, 0, LibretroAbi.JoypadA, "Confirm / Click / Advance"),
-                    (LibretroAbi.RetroDeviceJoypad, 0, LibretroAbi.JoypadB, "Cancel / Right-Click"),
+                    (LibretroAbi.RetroDeviceJoypad, 0, LibretroAbi.JoypadB, "Right-Click / Hold Skip / Cancel"),
                     (LibretroAbi.RetroDeviceJoypad, 0, LibretroAbi.JoypadX, "Undo Last Turn"),
                     (LibretroAbi.RetroDeviceJoypad, 0, LibretroAbi.JoypadY, "Toggle Cursor Mode / OSK Backspace"),
                     (LibretroAbi.RetroDeviceJoypad, 0, LibretroAbi.JoypadL, "Scroll Log Up"),

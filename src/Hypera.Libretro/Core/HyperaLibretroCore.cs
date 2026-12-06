@@ -69,6 +69,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
     private float _virtualCursorX = DefaultBaseWidth * 0.5f;
     private float _virtualCursorY = DefaultBaseHeight * 0.5f;
     private bool _cursorInteractive;
+    private bool _hostPointerInside;
     private float _rightStickScrollAccum;
 
     private uint _prevJoypadBits;
@@ -78,6 +79,8 @@ public sealed partial class HyperaLibretroCore : IDisposable
     private bool _rightButtonSkipHeld;
     private bool _touchSkipHeld;
     private bool _gamepadSkipHeld;
+    private bool _bButtonSkipHeld;
+    private bool _bConsumedByCancel;
 
     private long _frameIndex;
     private double _elapsedMs;
@@ -86,6 +89,8 @@ public sealed partial class HyperaLibretroCore : IDisposable
     private bool _hasTimeoutDeadline;
     private long _trackedGenerationId = -1;
     private long _autoPopupHandledGeneration = -1;
+    private long _pendingAutoImeGeneration = -1;
+    private int _pendingAutoImeDelayFrames;
     private long _lastObservedFlushSeq = -1;
     private long _lastPaintedConsoleVersion = -1;
     private long _lastPaintedGraphicsVersion = -1;
@@ -99,9 +104,15 @@ public sealed partial class HyperaLibretroCore : IDisposable
     private bool _terminalNotified;
     private bool _disposed;
 
-    // Single-frame .hss save-state buffer bridging retro_serialize_size() -> retro_serialize().
-    private byte[]? _pendingSaveStateBytes;
-    private long _pendingSaveStateFrame = -1;
+    // Epoch-keyed .hss save-state cache: avoids re-running expensive ExportSaveState() when
+    // frontends poll retro_serialize_size() -> retro_serialize() (or rewind) while VM state is unchanged.
+    private long _vmStateEpoch;
+    private byte[]? _cachedSaveStateBytes;
+    private long _cachedSaveStateEpoch = -1;
+    private long _cachedSaveStateLastAccessFrame = -1;
+    private long _lastSerializeFrame = -1;
+    private int _rapidSerializeBurstCount;
+    private bool _rewindWarningShown;
 
     public HyperaLibretroCore(ILibretroHostCallbacks host)
     {
@@ -152,6 +163,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
         }
 
         _host.SetSerializationQuirks(
+            LibretroAbi.SerializationQuirkIncomplete |
             LibretroAbi.SerializationQuirkCoreVariableSize |
             LibretroAbi.SerializationQuirkMustInitialize);
 
@@ -338,7 +350,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
 
         _frameIndex++;
         _elapsedMs += FrameDurationMs;
-        InvalidatePendingSaveState();
+        ExpireStaleSaveStateCacheIfIdle();
 
         if (_host.CheckVariablesUpdated())
         {
@@ -356,7 +368,12 @@ public sealed partial class HyperaLibretroCore : IDisposable
 
         engine.ElapsedAnimationMs = (long)_elapsedMs;
 
-        bool hadUserInput = ProcessAllInputs(engine);
+        bool hadUserInput = ProcessDeferredAutoIme(engine);
+        if (ProcessAllInputs(engine))
+        {
+            hadUserInput = true;
+        }
+
         AdvanceEngineSlice(fromUserInput: hadUserInput);
         SyncAutoOskAndIme(engine);
         UpdateGeometryIfChanged(engine.Viewport);
@@ -378,6 +395,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
     private void ApplyUpdatedCoreOptions()
     {
         bool prevOutline = _options.ShowFocusOutline;
+        PointerCursorMode prevCursor = _options.PointerCursor;
         _options.RefreshFrom(_host.GetVariable);
         _osk.NativeImeAvailable = Win32TextInputDialog.IsSupported && _options.Win32ImeDialog != Win32ImeDialogMode.Disabled;
         if (_audioMixer is not null)
@@ -385,7 +403,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
             _audioMixer.MasterVolume = _options.MasterAudioVolume;
         }
 
-        if (prevOutline != _options.ShowFocusOutline)
+        if (prevOutline != _options.ShowFocusOutline || prevCursor != _options.PointerCursor)
         {
             _visualDirty = true;
         }
@@ -400,6 +418,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
         _focusedTarget = null;
         _controlMode = PointerControlMode.None;
         _cursorInteractive = false;
+        _hostPointerInside = false;
         _rightStickScrollAccum = 0f;
         _prevJoypadBits = 0;
         _prevMouseLeft = false;
@@ -408,6 +427,8 @@ public sealed partial class HyperaLibretroCore : IDisposable
         _rightButtonSkipHeld = false;
         _touchSkipHeld = false;
         _gamepadSkipHeld = false;
+        _bButtonSkipHeld = false;
+        _bConsumedByCancel = false;
         _dpadRepeater.Reset();
         _scrollRepeater.Reset();
         _pointerTracker.Reset();
@@ -421,6 +442,8 @@ public sealed partial class HyperaLibretroCore : IDisposable
         _hasTimeoutDeadline = false;
         _trackedGenerationId = -1;
         _autoPopupHandledGeneration = -1;
+        _pendingAutoImeGeneration = -1;
+        _pendingAutoImeDelayFrames = 0;
         _lastObservedFlushSeq = _gameHost?.Engine.RedrawFlushSequence ?? -1;
         _lastPaintedConsoleVersion = -1;
         _lastPaintedGraphicsVersion = -1;
@@ -432,6 +455,11 @@ public sealed partial class HyperaLibretroCore : IDisposable
         _hasSubmittedAnyFrame = false;
         _pendingAutoFocus = false;
         _terminalNotified = false;
+        _vmStateEpoch++;
+        InvalidatePendingSaveState();
+        _lastSerializeFrame = -1;
+        _rapidSerializeBurstCount = 0;
+        _rewindWarningShown = false;
     }
 
     private void AdvanceEngineSlice(bool fromUserInput)
@@ -441,7 +469,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
             return;
         }
 
-        engine.IsMouseSkip = _rightButtonSkipHeld || _touchSkipHeld || _gamepadSkipHeld;
+        engine.IsMouseSkip = _rightButtonSkipHeld || _touchSkipHeld || _gamepadSkipHeld || _bButtonSkipHeld;
         bool skipActive = engine.IsMouseSkip || engine.IsMessageSkip;
 
         if (fromUserInput || skipActive)
@@ -531,6 +559,8 @@ public sealed partial class HyperaLibretroCore : IDisposable
 
         if (stepped)
         {
+            _vmStateEpoch++;
+            InvalidatePendingSaveState();
             engine.ConsoleBuffer.ScrollOffsetLines = 0;
 
             bool flushRequested = engine.RedrawFlushSequence != _lastObservedFlushSeq;

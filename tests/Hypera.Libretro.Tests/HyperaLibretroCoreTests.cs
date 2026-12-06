@@ -77,7 +77,7 @@ public sealed class HyperaLibretroCoreTests
         Assert.True(core.IsGameLoaded);
         Assert.Equal(LibretroAbi.PixelFormatXrgb8888, host.PixelFormatSet);
         Assert.Equal(
-            LibretroAbi.SerializationQuirkCoreVariableSize | LibretroAbi.SerializationQuirkMustInitialize,
+            LibretroAbi.SerializationQuirkIncomplete | LibretroAbi.SerializationQuirkCoreVariableSize | LibretroAbi.SerializationQuirkMustInitialize,
             host.SerializationQuirksSet);
 
         // Frame 1: renders initial menu to BGRA8888 (XRGB8888) and emits 800 stereo frames.
@@ -370,24 +370,245 @@ public sealed class HyperaLibretroCoreTests
         OskAction imeAction = osk.ActivateSelected();
         Assert.Equal(OskActionKind.OpenNativeIme, imeAction.Kind);
 
-        // 2. Auto mode: hypera_win32_ime_dialog = "auto" invokes NativeImeDialogHandler immediately on INPUTS.
+        // 2. Auto mode: hypera_win32_ime_dialog = "auto" presents the prompt screen FIRST (2-frame defer)
+        //    so the user sees "ENTER NAME" before the blocking Win32 modal dialog appears, includes console
+        //    context in the dialog prompt, drains residual queued keystrokes, and applies text immediately.
         host.Variables[CoreOptions.KeyWin32ImeDialog] = "auto";
         host.VariablesUpdated = true;
-        host.NativeImeDialogHandler = (_, _, _) =>
+        string? capturedPrompt = null;
+        int videoFramesAtDialogTime = 0;
+        host.NativeImeDialogHandler = (_, prompt, _) =>
         {
             dialogCalls++;
-            return "勇者太郎";
+            capturedPrompt = prompt;
+            videoFramesAtDialogTime = host.VideoFramesSubmitted;
+            // Simulate a residual Return key event arriving while modal runs.
+            core.EnqueueKeyboardEvent(true, LibretroAbi.KeyReturn, 0, 0);
+            return "艾莉丝";
         };
         core.RunFrame();
 
         if (Win32TextInputDialog.IsSupported)
         {
             int callsBefore = dialogCalls;
+            int framesBefore = host.VideoFramesSubmitted;
             TapPointerOnButton(core, host, "1");
+
+            // Must NOT block on the very frame that entered INPUTS; the new prompt frame must be rendered first.
+            Assert.Equal(callsBefore, dialogCalls);
+            Assert.True(host.VideoFramesSubmitted > framesBefore);
+
+            // Let RetroArch swap the presented prompt frames (3-frame defer for triple buffering),
+            // then modal opens and submits immediately.
+            core.RunFrame();
+            core.RunFrame();
+            core.RunFrame();
+            core.RunFrame();
+
             Assert.Equal(callsBefore + 1, dialogCalls);
-            Assert.Equal("勇者太郎", GetStr(core, 0));
+            Assert.True(videoFramesAtDialogTime > framesBefore);
+            Assert.NotNull(capturedPrompt);
+            Assert.Contains("ENTER NAME", capturedPrompt, StringComparison.Ordinal);
+            Assert.Equal("艾莉丝", GetStr(core, 0));
             Assert.False(core.OnScreenKeyboard.IsOpen);
+            Assert.Equal(InputRequestKind.IntValue, core.Engine!.PendingInputRequest?.Kind);
         }
+    }
+
+    [Fact]
+    public void HostPointer_RendersSoftwareCursor_AndRespectsPointerCursorOption()
+    {
+        using var ws = new TempWorkspace();
+        string hepPath = ws.CreateHep("host_cursor");
+        var host = ws.CreateHost();
+        using var core = new HyperaLibretroCore(host);
+
+        core.Initialize();
+        Assert.True(core.LoadGame(hepPath));
+        core.RunFrame();
+
+        // Pick an empty black corner near top-right where no console text is drawn.
+        const int probeX = 720;
+        const int probeY = 40;
+        Assert.False(HasBrightPixelInPatch(host.LastFrameBgra, host.LastFrameWidth, host.LastFrameHeight, probeX, probeY, 16, 22));
+
+        // Move host pointer to (probeX, probeY): auto mode draws the white software arrow cursor.
+        host.SetPointerLogical(probeX, probeY, ViewportWidth, ViewportHeight, pressed: false);
+        core.RunFrame();
+        Assert.Equal(PointerControlMode.HostPointer, core.ControlMode);
+        Assert.True(HasBrightPixelInPatch(host.LastFrameBgra, host.LastFrameWidth, host.LastFrameHeight, probeX, probeY, 16, 22));
+
+        // Switching to D-pad Focus hides the host pointer cursor.
+        TapJoypad(core, host, LibretroAbi.JoypadDown);
+        Assert.Equal(PointerControlMode.Focus, core.ControlMode);
+        Assert.False(HasBrightPixelInPatch(host.LastFrameBgra, host.LastFrameWidth, host.LastFrameHeight, probeX, probeY, 16, 22));
+
+        // Moving pointer again brings it back; going offscreen hides it cleanly.
+        host.SetPointerLogical(probeX + 4, probeY + 2, ViewportWidth, ViewportHeight, pressed: false);
+        core.RunFrame();
+        Assert.True(HasBrightPixelInPatch(host.LastFrameBgra, host.LastFrameWidth, host.LastFrameHeight, probeX + 4, probeY + 2, 16, 22));
+
+        host.PointerOffscreen = true;
+        core.RunFrame();
+        Assert.False(HasBrightPixelInPatch(host.LastFrameBgra, host.LastFrameWidth, host.LastFrameHeight, probeX + 4, probeY + 2, 16, 22));
+
+        // virtual_only hides host pointer cursor while still allowing left-stick virtual cursor.
+        host.PointerOffscreen = false;
+        host.Variables[CoreOptions.KeyPointerCursor] = "virtual_only";
+        host.VariablesUpdated = true;
+        host.SetPointerLogical(probeX, probeY, ViewportWidth, ViewportHeight, pressed: false);
+        core.RunFrame();
+        Assert.False(HasBrightPixelInPatch(host.LastFrameBgra, host.LastFrameWidth, host.LastFrameHeight, probeX, probeY, 16, 22));
+    }
+
+    [Fact]
+    public void GamepadB_SkipsMultipleConsecutiveWaits_WithoutConfirmingInput()
+    {
+        const string multiWaitErb = """
+            @SYSTEM_TITLE
+            FLAG:0 = 0
+            JUMP MENU
+
+            @MENU
+            PRINTFORML VAL={FLAG:0}
+            PRINTBUTTON "[0] MultiWait", 0
+            PRINTL
+            INPUT
+            IF RESULT == 0
+                FLAG:0 = 1
+                PRINTW STEP_1
+                FLAG:0 = 2
+                PRINTW STEP_2
+                FLAG:0 = 3
+                PRINTW STEP_3
+                FLAG:0 = 4
+            ENDIF
+            JUMP MENU
+            """;
+
+        using var ws = new TempWorkspace();
+        string hepPath = ws.CreateHep("multi_wait", multiWaitErb);
+        var host = ws.CreateHost();
+        using var core = new HyperaLibretroCore(host);
+
+        core.Initialize();
+        Assert.True(core.LoadGame(hepPath));
+        core.RunFrame();
+
+        // Focus [0] with D-pad; pressing B on INPUT must NOT confirm [0].
+        TapJoypad(core, host, LibretroAbi.JoypadDown);
+        Assert.Equal("0", core.FocusedTarget?.DisplayValue);
+        TapJoypad(core, host, LibretroAbi.JoypadB);
+        Assert.Equal(0L, GetFlag(core, 0));
+        Assert.Equal(InputRequestKind.IntValue, core.Engine!.PendingInputRequest?.Kind);
+
+        // Confirm [0] with A -> stops at PRINTW STEP_1 (FLAG:0 == 1).
+        TapJoypad(core, host, LibretroAbi.JoypadA);
+        Assert.Equal(1L, GetFlag(core, 0));
+        Assert.Equal(InputRequestKind.AnyKey, core.Engine.PendingInputRequest?.Kind);
+
+        // Single A press advances ONLY one WAIT -> stops at STEP_2 (FLAG:0 == 2).
+        TapJoypad(core, host, LibretroAbi.JoypadA);
+        Assert.Equal(2L, GetFlag(core, 0));
+        Assert.Equal(InputRequestKind.AnyKey, core.Engine.PendingInputRequest?.Kind);
+
+        // Pressing/holding B acts like right mouse button -> skips ALL remaining WAITs straight to INPUT (FLAG:0 == 4)!
+        host.JoypadBits = 1u << (int)LibretroAbi.JoypadB;
+        core.RunFrame();
+        host.JoypadBits = 0;
+        core.RunFrame();
+        Assert.Equal(4L, GetFlag(core, 0));
+        Assert.Equal(InputRequestKind.IntValue, core.Engine.PendingInputRequest?.Kind);
+
+        // Pressing B to close OSK while on a WAIT must NOT accidentally trigger skip while held.
+        TapJoypad(core, host, LibretroAbi.JoypadDown);
+        TapJoypad(core, host, LibretroAbi.JoypadA); // back at STEP_1 (FLAG:0 == 1)
+        Assert.Equal(1L, GetFlag(core, 0));
+        TapJoypad(core, host, LibretroAbi.JoypadSelect); // open OSK
+        Assert.True(core.OnScreenKeyboard.IsOpen);
+        host.JoypadBits = 1u << (int)LibretroAbi.JoypadB;
+        core.RunFrame(); // closes OSK
+        core.RunFrame(); // still held, must remain suppressed until released!
+        host.JoypadBits = 0;
+        core.RunFrame();
+        Assert.False(core.OnScreenKeyboard.IsOpen);
+        Assert.Equal(1L, GetFlag(core, 0));
+    }
+
+    [Fact]
+    public void SaveState_EpochCache_ReusesBytesWhenIdle_InvalidatesOnMutation_AndWarnsOnRapidRewind()
+    {
+        using var ws = new TempWorkspace();
+        string hepPath = ws.CreateHep("epoch_cache");
+        var host = ws.CreateHost();
+        using var core = new HyperaLibretroCore(host);
+
+        core.Initialize();
+        Assert.True(core.LoadGame(hepPath));
+        core.RunFrame();
+
+        // First serialize captures snapshot; repeated idle calls return byte-identical cached payload.
+        nuint sz1 = core.GetSerializeSize();
+        byte[] buf1 = new byte[(int)sz1];
+        Assert.True(core.Serialize(buf1));
+
+        // D-pad focus change does not mutate VM state -> exact same cached bytes (same SavedAtUtc!).
+        TapJoypad(core, host, LibretroAbi.JoypadDown);
+        core.RunFrame();
+        nuint sz2 = core.GetSerializeSize();
+        byte[] buf2 = new byte[(int)sz2];
+        Assert.True(core.Serialize(buf2));
+        Assert.Equal(buf1, buf2);
+
+        // Repeated rapid calls every 5 frames trigger a single rewind warning OSD message.
+        host.OsdMessages.Clear();
+        for (int burst = 0; burst < 4; burst++)
+        {
+            for (int f = 0; f < 5; f++) core.RunFrame();
+            nuint szB = core.GetSerializeSize();
+            byte[] bufB = new byte[(int)szB];
+            Assert.True(core.Serialize(bufB));
+        }
+
+        Assert.Single(host.OsdMessages, m => m.Message.Contains("Rewind", StringComparison.OrdinalIgnoreCase));
+
+        // Confirming [0] mutates FLAG:0 -> epoch increments -> fresh snapshot differs from buf1.
+        TapJoypad(core, host, LibretroAbi.JoypadA);
+        Assert.Equal(1L, GetFlag(core, 0));
+        nuint sz3 = core.GetSerializeSize();
+        byte[] buf3 = new byte[(int)sz3];
+        Assert.True(core.Serialize(buf3));
+        Assert.NotEqual(buf1, buf3);
+
+        // Managed context (4) is rejected cleanly.
+        host.SavestateContext = LibretroAbi.SavestateContextSameInstanceManaged;
+        Assert.Equal((nuint)0, core.GetSerializeSize());
+        Assert.False(core.Serialize(buf3));
+    }
+
+    private static bool HasBrightPixelInPatch(byte[]? bgra, uint width, uint height, int x0, int y0, int w, int h)
+    {
+        if (bgra is null || bgra.Length == 0 || width == 0 || height == 0)
+        {
+            return false;
+        }
+
+        int maxX = Math.Min((int)width, x0 + w);
+        int maxY = Math.Min((int)height, y0 + h);
+        for (int y = Math.Max(0, y0); y < maxY; y++)
+        {
+            int row = y * (int)width * 4;
+            for (int x = Math.Max(0, x0); x < maxX; x++)
+            {
+                int idx = row + (x * 4);
+                if (bgra[idx] > 180 || bgra[idx + 1] > 180 || bgra[idx + 2] > 180)
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
     }
 
     [Fact]

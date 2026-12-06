@@ -31,6 +31,14 @@ public enum TouchLongPressBehavior : byte
     RightClick = 2,
 }
 
+public enum PointerCursorMode : byte
+{
+    Auto = 0,
+    Always = 1,
+    VirtualOnly = 2,
+    Never = 3,
+}
+
 public readonly record struct CoreOptionDefinition(string Key, string DescriptionAndValues);
 
 /// <summary>
@@ -39,6 +47,7 @@ public readonly record struct CoreOptionDefinition(string Key, string Descriptio
 public sealed class CoreOptions
 {
     public const string KeyBButton = "hypera_b_button";
+    public const string KeyPointerCursor = "hypera_pointer_cursor";
     public const string KeyCursorSpeed = "hypera_cursor_speed";
     public const string KeyFocusWrap = "hypera_focus_wrap";
     public const string KeyFocusOutline = "hypera_focus_outline";
@@ -53,7 +62,8 @@ public sealed class CoreOptions
 
     public static IReadOnlyList<CoreOptionDefinition> Definitions { get; } =
     [
-        new(KeyBButton, "B Button Action (when no overlay open); right_click|cancel|undo|none"),
+        new(KeyBButton, "B Button Action (hold to skip in right_click); right_click|cancel|undo|none"),
+        new(KeyPointerCursor, "Software Mouse Cursor; auto|always|virtual_only|never"),
         new(KeyCursorSpeed, "Virtual Cursor Speed (px/frame); 8|4|6|10|14|18"),
         new(KeyFocusWrap, "D-Pad Focus Wrap-Around; enabled|disabled"),
         new(KeyFocusOutline, "Show D-Pad Focus Outline; enabled|disabled"),
@@ -68,6 +78,7 @@ public sealed class CoreOptions
     ];
 
     public BButtonBehavior BButton { get; set; } = BButtonBehavior.RightClick;
+    public PointerCursorMode PointerCursor { get; set; } = PointerCursorMode.Auto;
     public float CursorSpeedPxPerFrame { get; set; } = 8f;
     public bool FocusWrapAround { get; set; } = true;
     public bool ShowFocusOutline { get; set; } = true;
@@ -90,6 +101,14 @@ public sealed class CoreOptions
             "undo" => BButtonBehavior.Undo,
             "none" => BButtonBehavior.None,
             _ => BButtonBehavior.RightClick,
+        };
+
+        PointerCursor = getVariable(KeyPointerCursor) switch
+        {
+            "always" => PointerCursorMode.Always,
+            "virtual_only" => PointerCursorMode.VirtualOnly,
+            "never" => PointerCursorMode.Never,
+            _ => PointerCursorMode.Auto,
         };
 
         CursorSpeedPxPerFrame = ParseIntClamped(getVariable(KeyCursorSpeed), 8, 2, 32);

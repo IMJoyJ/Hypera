@@ -151,8 +151,8 @@ public static partial class Win32TextInputDialog
             }
 
             uint dpi = GetWindowDpi(owner);
-            int width = ScaleDpi(460, dpi);
-            int height = ScaleDpi(156, dpi);
+            int width = ScaleDpi(500, dpi);
+            int height = ScaleDpi(210, dpi);
             ComputeCenteredPosition(owner, width, height, out int posX, out int posY);
 
             uint currentThreadId = GetCurrentThreadId();
@@ -194,8 +194,8 @@ public static partial class Win32TextInputDialog
             if (dialogDpi != dpi)
             {
                 dpi = dialogDpi;
-                width = ScaleDpi(460, dpi);
-                height = ScaleDpi(156, dpi);
+                width = ScaleDpi(500, dpi);
+                height = ScaleDpi(210, dpi);
                 ComputeCenteredPosition(owner, width, height, out posX, out posY);
                 MoveWindow(dialogHwnd, posX, posY, width, height, 0);
             }
@@ -439,8 +439,10 @@ public static partial class Win32TextInputDialog
                 case WmCommand:
                 {
                     int controlId = unchecked((ushort)(long)wParam);
-                    if (controlId == IdOk && state is not null)
+                    int notifyCode = unchecked((ushort)((long)wParam >> 16));
+                    if (controlId == IdOk && notifyCode == 0 && state is not null)
                     {
+                        FlushImeComposition(state.EditHwnd);
                         state.ResultText = ReadControlText(state.EditHwnd);
                         state.Accepted = true;
                         state.Closed = true;
@@ -448,7 +450,7 @@ public static partial class Win32TextInputDialog
                         return nint.Zero;
                     }
 
-                    if (controlId == IdCancel && state is not null)
+                    if (controlId == IdCancel && notifyCode == 0 && state is not null)
                     {
                         state.Accepted = false;
                         state.Closed = true;
@@ -500,6 +502,36 @@ public static partial class Win32TextInputDialog
 
         GCHandle handle = GCHandle.FromIntPtr(ptr);
         return handle.IsAllocated ? handle.Target as DialogState : null;
+    }
+
+    private static void FlushImeComposition(nint editHwnd)
+    {
+        if (editHwnd == nint.Zero)
+        {
+            return;
+        }
+
+        try
+        {
+            nint himc = ImmGetContext(editHwnd);
+            if (himc != nint.Zero)
+            {
+                try
+                {
+                    const uint NiCompositionStr = 0x0015;
+                    const uint CpsComplete = 0x0001;
+                    ImmNotifyIME(himc, NiCompositionStr, CpsComplete, 0);
+                }
+                finally
+                {
+                    ImmReleaseContext(editHwnd, himc);
+                }
+            }
+        }
+        catch
+        {
+            // Ignore IME flush failure if imm32 is unavailable.
+        }
     }
 
     private static unsafe string ReadControlText(nint hwnd)
@@ -719,4 +751,13 @@ public static partial class Win32TextInputDialog
 
     [LibraryImport("gdi32.dll")]
     private static partial int DeleteObject(nint ho);
+
+    [LibraryImport("imm32.dll")]
+    private static partial nint ImmGetContext(nint hWnd);
+
+    [LibraryImport("imm32.dll")]
+    private static partial int ImmNotifyIME(nint hIMC, uint dwAction, uint dwIndex, uint dwValue);
+
+    [LibraryImport("imm32.dll")]
+    private static partial int ImmReleaseContext(nint hWnd, nint hIMC);
 }
