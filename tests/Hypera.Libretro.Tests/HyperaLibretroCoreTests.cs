@@ -3,6 +3,8 @@ using System.Text;
 using Hypera.Audio;
 using Hypera.Bytecode;
 using Hypera.Compiler;
+using Hypera.Input.Models;
+using Hypera.Input.Osk;
 using Hypera.Libretro.Audio;
 using Hypera.Libretro.Core;
 using Hypera.Libretro.Input;
@@ -285,11 +287,11 @@ public sealed class HyperaLibretroCoreTests
         TapJoypad(core, host, LibretroAbi.JoypadX);
         Assert.Equal("q", core.PendingInputText);
 
-        // Navigate to action row -> "NAME" tab (row 4, col 6) and open Presets tab.
+        // Navigate to action row -> "NAME" tab (row 4, col 7: 123/#+=/拼/あ/SPACE/BS/CLR/NAME) and open Presets tab.
         TapJoypad(core, host, LibretroAbi.JoypadDown);
         TapJoypad(core, host, LibretroAbi.JoypadDown);
         TapJoypad(core, host, LibretroAbi.JoypadDown);
-        for (int i = 0; i < 5; i++)
+        for (int i = 0; i < 6; i++)
         {
             TapJoypad(core, host, LibretroAbi.JoypadRight);
         }
@@ -302,7 +304,7 @@ public sealed class HyperaLibretroCoreTests
         {
             Assert.NotNull(surface);
             surface!.Canvas.Clear(SKColors.Transparent);
-            core.OnScreenKeyboard.Render(surface.Canvas, ViewportWidth, ViewportHeight, core.PendingInputText, "INPUTS (text)", null);
+            SkiaOnScreenKeyboardRenderer.Render(surface.Canvas, core.OnScreenKeyboard, ViewportWidth, ViewportHeight, core.PendingInputText, "INPUTS (text)", null);
         }
 
         // Select second preset ("Alice") at (0, 1) and submit with Start.
@@ -341,13 +343,13 @@ public sealed class HyperaLibretroCoreTests
 
         if (Win32TextInputDialog.IsSupported)
         {
-            // Navigate on Lower tab (without presets) to row 4, col 6 ("IME") and press A.
+            // Navigate on Lower tab (without presets) to row 4, col 7 ("IME": 123/#+=/拼/あ/SPACE/BS/CLR/IME) and press A.
             for (int r = 0; r < 4; r++)
             {
                 TapJoypad(core, host, LibretroAbi.JoypadDown);
             }
 
-            for (int c = 0; c < 6; c++)
+            for (int c = 0; c < 7; c++)
             {
                 TapJoypad(core, host, LibretroAbi.JoypadRight);
             }
@@ -363,10 +365,10 @@ public sealed class HyperaLibretroCoreTests
         }
 
         // Verify direct OpenNativeIme action path as well.
-        var osk = new OnScreenKeyboard { NativeImeAvailable = true };
+        var osk = new OskSession(EmbeddedOskCandidateEngine.Shared) { NativeImeAvailable = true };
         osk.Open(OskTab.Lower);
-        for (int r = 0; r < 4; r++) osk.MoveSelection(1, 0);
-        for (int c = 0; c < 6; c++) osk.MoveSelection(0, 1);
+        for (int r = 0; r < 4; r++) osk.MoveCursor(1, 0);
+        for (int c = 0; c < 7; c++) osk.MoveCursor(0, 1);
         OskAction imeAction = osk.ActivateSelected();
         Assert.Equal(OskActionKind.OpenNativeIme, imeAction.Kind);
 
@@ -848,7 +850,7 @@ public sealed class HyperaLibretroCoreTests
     [Fact]
     public void OnScreenKeyboard_DirectHitTestAndLayout_AllTabsRenderCleanly()
     {
-        var osk = new OnScreenKeyboard { NativeImeAvailable = true };
+        var osk = new OskSession(EmbeddedOskCandidateEngine.Shared) { NativeImeAvailable = true };
         osk.SetPresets(Enumerable.Range(1, 15).Select(i => $"Preset_{i}"));
 
         using var surface = SKSurface.Create(new SKImageInfo(ViewportWidth, ViewportHeight, SKColorType.Bgra8888, SKAlphaType.Premul));
@@ -861,7 +863,7 @@ public sealed class HyperaLibretroCoreTests
             Assert.Equal(tab, osk.ActiveTab);
 
             surface!.Canvas.Clear(SKColors.Transparent);
-            osk.Render(surface.Canvas, ViewportWidth, ViewportHeight, "ABCあいう", "Prompt", null);
+            SkiaOnScreenKeyboardRenderer.Render(surface.Canvas, osk, ViewportWidth, ViewportHeight, "ABCあいう", "Prompt", null);
             surface.Canvas.Flush();
 
             using SKPixmap pix = surface.PeekPixels();
@@ -869,12 +871,12 @@ public sealed class HyperaLibretroCoreTests
         }
 
         surface!.Canvas.Clear(SKColors.Transparent);
-        OnScreenKeyboard.RenderCompactInputBar(surface.Canvas, ViewportWidth, ViewportHeight, "Buffer", "Hint", null);
+        SkiaOnScreenKeyboardRenderer.RenderCompactInputBar(surface.Canvas, ViewportWidth, ViewportHeight, "Buffer", "Hint", null);
 
         // Numpad hit-test & pointer click check.
         osk.Open(OskTab.Numpad);
-        Assert.False(osk.ContainsPoint(5f, 5f, ViewportWidth, ViewportHeight));
-        Assert.True(osk.ContainsPoint(ViewportWidth * 0.5f, ViewportHeight - 40f, ViewportWidth, ViewportHeight));
+        Assert.False(SkiaOnScreenKeyboardRenderer.ContainsPoint(osk, 5f, 5f, ViewportWidth, ViewportHeight));
+        Assert.True(SkiaOnScreenKeyboardRenderer.ContainsPoint(osk, ViewportWidth * 0.5f, ViewportHeight - 40f, ViewportWidth, ViewportHeight));
 
         // Find a key inside Numpad panel by scanning grid centers.
         OskAction? hitKeyAction = null;
@@ -882,9 +884,10 @@ public sealed class HyperaLibretroCoreTests
         {
             for (float x = 250f; x < 550f; x += 25f)
             {
-                if (osk.TryHitTest(x, y, ViewportWidth, ViewportHeight, out _, out _))
+                OskHitResult hit = SkiaOnScreenKeyboardRenderer.HitTest(osk, x, y, ViewportWidth, ViewportHeight);
+                if (hit.Kind == OskHitKind.Key)
                 {
-                    OskAction act = osk.HandlePointerClick(x, y, ViewportWidth, ViewportHeight);
+                    OskAction act = SkiaOnScreenKeyboardRenderer.ApplyHit(osk, hit);
                     if (act.Kind == OskActionKind.InputText)
                     {
                         hitKeyAction = act;
@@ -897,16 +900,212 @@ public sealed class HyperaLibretroCoreTests
         Assert.NotNull(hitKeyAction);
         Assert.False(string.IsNullOrEmpty(hitKeyAction!.Value.Text));
 
-        // Hiragana dakuten voicing toggle transforms "か" -> "が".
+        // Hiragana dakuten voicing toggle transforms "か" -> "が" (starts IME composition).
         osk.Open(OskTab.Hiragana);
-        osk.MoveSelection(-1, 0); // row 5 (action row)
-        osk.MoveSelection(0, 3);  // col 3 ("゛")
+        osk.MoveCursor(-1, 0); // row 5 (action row)
+        osk.MoveCursor(0, 3);  // col 3 ("゛")
         Assert.Equal(OskActionKind.None, osk.ActivateSelected().Kind);
-        osk.MoveSelection(1, 0);  // wrap to row 0
-        osk.MoveSelection(0, -2); // col 1 ("が")
+        osk.MoveCursor(1, 0);  // wrap to row 0
+        osk.MoveCursor(0, -2); // col 1 ("が")
         OskAction dakutenChar = osk.ActivateSelected();
-        Assert.Equal(OskActionKind.InputText, dakutenChar.Kind);
-        Assert.Equal("が", dakutenChar.Text);
+        Assert.Equal(OskActionKind.CompositionChanged, dakutenChar.Kind);
+        Assert.Equal("が", osk.CompositionText);
+    }
+
+    [Fact]
+    public void TrilingualOsk_PinyinAndJapaneseKana_CandidateSelection_AndBCancelDoesNotLeakSkip()
+    {
+        using var ws = new TempWorkspace();
+        string hepPath = ws.CreateHep("trilingual_osk");
+        var host = ws.CreateHost();
+        using var core = new HyperaLibretroCore(host);
+
+        core.Initialize();
+        Assert.True(core.LoadGame(hepPath));
+        core.RunFrame();
+
+        // Enter [1] Enter Name (INPUTS) -> OSK auto-opens.
+        TapPointerOnButton(core, host, "1");
+        Assert.True(core.OnScreenKeyboard.IsOpen);
+
+        // 1. Chinese Pinyin: "xiaoming" -> select "小明" via gamepad candidate bar + A.
+        Assert.True(core.OnScreenKeyboard.SwitchTab(OskTab.Pinyin));
+        core.OnScreenKeyboard.TypeText("xiaoming");
+        Assert.Contains("小明", core.OnScreenKeyboard.Candidates);
+        int xmIndex = core.OnScreenKeyboard.Candidates.ToList().IndexOf("小明");
+        TapJoypad(core, host, LibretroAbi.JoypadUp); // row 0 -> candidate bar
+        Assert.True(core.OnScreenKeyboard.InCandidateBar);
+        for (int i = 0; i < xmIndex; i++)
+        {
+            TapJoypad(core, host, LibretroAbi.JoypadRight);
+        }
+
+        TapJoypad(core, host, LibretroAbi.JoypadA);
+        Assert.Equal("小明", core.PendingInputText);
+        Assert.False(core.OnScreenKeyboard.HasComposition);
+
+        // 2. Japanese Hiragana: "ゆうしゃ" -> select "勇者" via gamepad candidate bar + A.
+        Assert.True(core.OnScreenKeyboard.SwitchTab(OskTab.Hiragana));
+        core.OnScreenKeyboard.TypeText("ゆうしゃ");
+        Assert.Contains("勇者", core.OnScreenKeyboard.Candidates);
+        int ysIndex = core.OnScreenKeyboard.Candidates.ToList().IndexOf("勇者");
+        TapJoypad(core, host, LibretroAbi.JoypadUp);
+        Assert.True(core.OnScreenKeyboard.InCandidateBar);
+        for (int i = 0; i < ysIndex; i++)
+        {
+            TapJoypad(core, host, LibretroAbi.JoypadRight);
+        }
+
+        TapJoypad(core, host, LibretroAbi.JoypadA);
+        Assert.Equal("小明勇者", core.PendingInputText);
+
+        // 3. B clears uncommitted composition FIRST (OSK remains open), second B closes OSK preserving committed buffer!
+        core.OnScreenKeyboard.TypeText("さくら");
+        Assert.True(core.OnScreenKeyboard.HasComposition);
+        host.JoypadBits = 1u << (int)LibretroAbi.JoypadB;
+        core.RunFrame(); // clears "さくら", keeps OSK open
+        Assert.True(core.OnScreenKeyboard.IsOpen);
+        Assert.False(core.OnScreenKeyboard.HasComposition);
+        Assert.Equal("小明勇者", core.PendingInputText);
+        Assert.False(core.Engine!.IsMouseSkip);
+        host.JoypadBits = 0;
+        core.RunFrame();
+
+        // Second B closes OSK while keeping committed buffer and suppressing skip while held
+        host.JoypadBits = 1u << (int)LibretroAbi.JoypadB;
+        core.RunFrame(); // closes OSK
+        core.RunFrame(); // held — must NOT trigger IsMouseSkip
+        Assert.False(core.OnScreenKeyboard.IsOpen);
+        Assert.Equal("小明勇者", core.PendingInputText);
+        Assert.False(core.Engine.IsMouseSkip);
+        host.JoypadBits = 0;
+        core.RunFrame();
+
+        // Submit via Start -> STR:0 == "小明勇者".
+        TapJoypad(core, host, LibretroAbi.JoypadStart);
+        Assert.Equal("小明勇者", GetStr(core, 0));
+
+        // 4. Verify external override directory system/hypera/ime/zh_pinyin.hime takes precedence!
+        string imeOverrideDir = Path.Combine(ws.SystemDir, "hypera", "ime");
+        Directory.CreateDirectory(imeOverrideDir);
+        using (FileStream fs = File.Create(Path.Combine(imeOverrideDir, EmbeddedOskCandidateEngine.ZhPinyinFileName)))
+        {
+            HimeDictionaryCodec.Write(fs, OskLanguage.ChinesePinyin, [new("custom", ["外置词"])]);
+        }
+
+        using var overrideCore = new HyperaLibretroCore(host);
+        overrideCore.Initialize();
+        overrideCore.OnScreenKeyboard.Open(OskTab.Pinyin);
+        overrideCore.OnScreenKeyboard.TypeText("custom");
+        Assert.Equal(["外置词"], overrideCore.OnScreenKeyboard.Candidates);
+    }
+
+    [Fact]
+    public void TrilingualOsk_BButtonClosingCompositionOnWait_DoesNotLeakSkip()
+    {
+        const string waitErb = """
+            @SYSTEM_TITLE
+            FLAG:0 = 1
+            PRINTL STEP_1
+            WAIT
+            FLAG:0 = 2
+            PRINTL STEP_2
+            WAIT
+            QUIT
+            """;
+
+        using var ws = new TempWorkspace();
+        string hepPath = ws.CreateHep("osk_wait_skip_guard", waitErb);
+        var host = ws.CreateHost();
+        using var core = new HyperaLibretroCore(host);
+
+        core.Initialize();
+        Assert.True(core.LoadGame(hepPath));
+        core.RunFrame();
+        Assert.Equal(1L, GetFlag(core, 0));
+
+        // Open OSK on WAIT, start Pinyin composition, hold B to clear composition -> wait must not skip!
+        core.OnScreenKeyboard.Open(OskTab.Pinyin);
+        core.OnScreenKeyboard.TypeText("ni");
+        Assert.True(core.OnScreenKeyboard.CandidatePageCount >= 2);
+        TapJoypad(core, host, LibretroAbi.JoypadR);
+        Assert.Equal(1, core.OnScreenKeyboard.CandidatePage);
+        TapJoypad(core, host, LibretroAbi.JoypadL);
+        Assert.Equal(0, core.OnScreenKeyboard.CandidatePage);
+
+        host.JoypadBits = 1u << (int)LibretroAbi.JoypadB;
+        core.RunFrame(); // clears composition
+        core.RunFrame(); // held
+        Assert.True(core.OnScreenKeyboard.IsOpen);
+        Assert.False(core.OnScreenKeyboard.HasComposition);
+        Assert.Equal(1L, GetFlag(core, 0));
+        host.JoypadBits = 0;
+        core.RunFrame();
+
+        // Hold B again to close OSK -> WAIT must STILL not skip until B is released!
+        host.JoypadBits = 1u << (int)LibretroAbi.JoypadB;
+        core.RunFrame(); // closes OSK
+        core.RunFrame(); // held
+        Assert.False(core.OnScreenKeyboard.IsOpen);
+        Assert.Equal(1L, GetFlag(core, 0));
+        Assert.False(core.Engine!.IsMouseSkip);
+        host.JoypadBits = 0;
+        core.RunFrame();
+    }
+
+    [Fact]
+    public void ButtonOnlyInput_BinputAndBinputs_SuppressesOskSelectAndAutoPopup()
+    {
+        const string binputErb = """
+            @SYSTEM_TITLE
+            FLAG:0 = 0
+            STR:0 =
+            PRINTBUTTON "[1] Next", 1
+            PRINTL
+            BINPUT
+            FLAG:0 = RESULT
+            PRINTBUTTON "[GO] Finish", "GO"
+            PRINTL
+            BINPUTS
+            STR:0 = %RESULTS%
+            QUIT
+            """;
+
+        using var ws = new TempWorkspace();
+        string hepPath = ws.CreateHep("binput_osk_guard", binputErb);
+        var host = ws.CreateHost();
+        host.Variables[CoreOptions.KeyWin32ImeDialog] = "auto";
+        int imeCalls = 0;
+        host.NativeImeDialogHandler = (_, _, _) => { imeCalls++; return "SHOULD_NOT_RUN"; };
+
+        using var core = new HyperaLibretroCore(host);
+        core.Initialize();
+        Assert.True(core.LoadGame(hepPath));
+        core.RunFrame();
+
+        // 1. BINPUT: IsButtonOnly == true, Select must NOT open OSK.
+        Assert.True(core.Engine!.PendingInputRequest?.IsButtonOnly);
+        Assert.False(core.OnScreenKeyboard.IsOpen);
+        TapJoypad(core, host, LibretroAbi.JoypadSelect);
+        Assert.False(core.OnScreenKeyboard.IsOpen);
+
+        // Focus & activate [1] via D-pad + A to advance into BINPUTS.
+        TapJoypad(core, host, LibretroAbi.JoypadDown);
+        TapJoypad(core, host, LibretroAbi.JoypadA);
+        Assert.Equal(1L, GetFlag(core, 0));
+
+        // 2. BINPUTS: IsButtonOnly == true, auto Win32 IME dialog & OSK suppressed; Select must NOT open OSK.
+        Assert.True(core.Engine.PendingInputRequest?.IsButtonOnly);
+        for (int i = 0; i < 5; i++) core.RunFrame();
+        Assert.Equal(0, imeCalls);
+        Assert.False(core.OnScreenKeyboard.IsOpen);
+        TapJoypad(core, host, LibretroAbi.JoypadSelect);
+        Assert.False(core.OnScreenKeyboard.IsOpen);
+
+        // If OSK was force-opened, Select can still close it.
+        core.OnScreenKeyboard.Open(OskTab.Lower);
+        TapJoypad(core, host, LibretroAbi.JoypadSelect);
+        Assert.False(core.OnScreenKeyboard.IsOpen);
     }
 
     [Fact]

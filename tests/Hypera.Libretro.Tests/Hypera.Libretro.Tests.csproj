@@ -15,6 +15,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\src\Hypera.Libretro\Hypera.Libretro.csproj" />
+    <ProjectReference Include="..\..\src\Hypera.Input\Hypera.Input.csproj" />
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Audio\Hypera.Audio.csproj" />
   </ItemGroup>

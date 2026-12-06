@@ -1,14 +1,7 @@
 using System.Globalization;
+using Hypera.Input.Models;
 
 namespace Hypera.Libretro.Core;
-
-public enum BButtonBehavior : byte
-{
-    RightClick = 0,
-    CancelOnly = 1,
-    Undo = 2,
-    None = 3,
-}
 
 public enum OskAutoPopupMode : byte
 {
@@ -29,14 +22,6 @@ public enum TouchLongPressBehavior : byte
     MessageSkip = 0,
     TooltipPreview = 1,
     RightClick = 2,
-}
-
-public enum PointerCursorMode : byte
-{
-    Auto = 0,
-    Always = 1,
-    VirtualOnly = 2,
-    Never = 3,
 }
 
 public readonly record struct CoreOptionDefinition(string Key, string DescriptionAndValues);

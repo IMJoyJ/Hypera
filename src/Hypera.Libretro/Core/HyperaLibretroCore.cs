@@ -5,6 +5,9 @@ using System.Text;
 using Hypera.Audio;
 using Hypera.Bytecode;
 using Hypera.Database.Sqlite;
+using Hypera.Input.Models;
+using Hypera.Input.Osk;
+using Hypera.Input.State;
 using Hypera.Libretro.Audio;
 using Hypera.Libretro.Input;
 using Hypera.Libretro.Native;
@@ -36,15 +39,17 @@ public sealed partial class HyperaLibretroCore : IDisposable
 
     private readonly ILibretroHostCallbacks _host;
     private readonly CoreOptions _options = new();
-    private readonly OnScreenKeyboard _osk = new();
-    private readonly DirectionalRepeater _dpadRepeater = new();
-    private readonly DirectionalRepeater _scrollRepeater = new();
+    private readonly DirectionalRepeater _dpadRepeater = new(channelCount: 4);
+    private readonly DirectionalRepeater _scrollRepeater = new(channelCount: 2);
     private readonly PointerGestureTracker _pointerTracker = new();
     private readonly ConcurrentQueue<KeyEventItem> _pendingKeyEvents = new();
     private readonly StringBuilder _inputBuffer = new();
     private readonly float[] _audioMixFloat = new float[AudioFramesPerTick * 2];
     private readonly short[] _audioMixPcm16 = new short[AudioFramesPerTick * 2];
     private readonly List<IDisposable> _sessionResources = [];
+
+    private OskSession _osk = new(EmbeddedOskCandidateEngine.Shared);
+    private string? _configuredImeOverrideDir;
 
     private string? _loadedGamePath;
     private string? _activeSaveDirectory;
@@ -122,7 +127,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
 
     public EmueraEngine? Engine => _gameHost?.Engine;
     public CoreOptions Options => _options;
-    public OnScreenKeyboard OnScreenKeyboard => _osk;
+    public OskSession OnScreenKeyboard => _osk;
     public PointerControlMode ControlMode => _controlMode;
     public ConsoleFocusableTarget? FocusedTarget => _focusedTarget;
     public LogicalPoint VirtualCursorPosition => new(_virtualCursorX, _virtualCursorY);
@@ -137,8 +142,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
         _options.RefreshFrom(_host.GetVariable);
-        _osk.NativeImeAvailable = Win32TextInputDialog.IsSupported && _options.Win32ImeDialog != Win32ImeDialogMode.Disabled;
-        LoadPresetsFromSystemDirectory();
+        ConfigureOskForSystemDirectory();
     }
 
     public void SetControllerPortDevice(uint port, uint device)
@@ -168,8 +172,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
             LibretroAbi.SerializationQuirkMustInitialize);
 
         _options.RefreshFrom(_host.GetVariable);
-        _osk.NativeImeAvailable = Win32TextInputDialog.IsSupported && _options.Win32ImeDialog != Win32ImeDialogMode.Disabled;
-        LoadPresetsFromSystemDirectory();
+        ConfigureOskForSystemDirectory();
 
         string fullPath = Path.GetFullPath(path);
         if (!File.Exists(fullPath) && !Directory.Exists(fullPath))
@@ -789,6 +792,31 @@ public sealed partial class HyperaLibretroCore : IDisposable
         }
 
         throw new NotSupportedException($"Unsupported content extension '{ext}'. Expected .hep, .heb, or .zip.");
+    }
+
+    private void ConfigureOskForSystemDirectory()
+    {
+        string? sysDir = _host.GetSystemDirectory();
+        string? imeDir = string.IsNullOrWhiteSpace(sysDir)
+            ? null
+            : Path.Combine(sysDir, "hypera", "ime");
+
+        if (!string.Equals(_configuredImeOverrideDir, imeDir, StringComparison.OrdinalIgnoreCase))
+        {
+            _configuredImeOverrideDir = imeDir;
+            IOskCandidateEngine engine = imeDir is not null
+                ? new EmbeddedOskCandidateEngine(overrideDirectories: [imeDir])
+                : EmbeddedOskCandidateEngine.Shared;
+            IReadOnlyList<string> existingPresets = [.. _osk.Presets];
+            _osk = new OskSession(engine);
+            if (existingPresets.Count > 0)
+            {
+                _osk.SetPresets(existingPresets);
+            }
+        }
+
+        _osk.NativeImeAvailable = Win32TextInputDialog.IsSupported && _options.Win32ImeDialog != Win32ImeDialogMode.Disabled;
+        LoadPresetsFromSystemDirectory();
     }
 
     private void LoadPresetsFromSystemDirectory()

@@ -13,6 +13,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\Hypera.Input\Hypera.Input.csproj" />
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Audio\Hypera.Audio.csproj" />
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Database.Sqlite\Hypera.Database.Sqlite.csproj" />

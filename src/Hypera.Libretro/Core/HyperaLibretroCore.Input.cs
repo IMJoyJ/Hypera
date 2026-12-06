@@ -1,5 +1,8 @@
 using System.Globalization;
 using System.Text;
+using Hypera.Input.Models;
+using Hypera.Input.Osk;
+using Hypera.Input.State;
 using Hypera.Libretro.Input;
 using Hypera.Libretro.Native;
 using Hypera.Rendering;
@@ -9,7 +12,7 @@ namespace Hypera.Libretro.Core;
 
 public sealed partial class HyperaLibretroCore
 {
-    private const float AnalogDeadzone = 0.22f;
+    private const float AnalogDeadzone = AnalogStickMath.DefaultDeadzone;
     private const float PointerAxisScale = 32767f;
 
     private bool ProcessAllInputs(EmueraEngine engine)
@@ -67,19 +70,19 @@ public sealed partial class HyperaLibretroCore
         _prevMouseMiddle = input.MouseMiddle;
         _prevMouseLeft = input.MouseLeft;
 
-        // 4. Toggle OSK via Select.
+        // 4. Toggle OSK via Select (suppressed for opening on button-only BINPUT* prompts).
         if (IsJustPressed(LibretroAbi.JoypadSelect))
         {
             if (_osk.IsOpen)
             {
                 _osk.Close();
+                _visualDirty = true;
             }
-            else
+            else if (!(engine.Status == EngineStepStatus.WaitingInput && engine.PendingInputRequest is { IsButtonOnly: true }))
             {
                 _osk.Open(SelectPreferredOskTab(engine.PendingInputRequest));
+                _visualDirty = true;
             }
-
-            _visualDirty = true;
         }
 
         // 5. Absolute pointer / touchscreen input.
@@ -100,8 +103,8 @@ public sealed partial class HyperaLibretroCore
         }
 
         // 7. Scrollback via L1 / L2 and right analog stick Y.
-        bool scrollUpTick = _scrollRepeater.Update(0, IsHeld(LibretroAbi.JoypadL));
-        bool scrollDownTick = _scrollRepeater.Update(1, IsHeld(LibretroAbi.JoypadL2));
+        bool scrollUpTick = _scrollRepeater.Update(0, IsHeld(LibretroAbi.JoypadL), FrameDurationMs);
+        bool scrollDownTick = _scrollRepeater.Update(1, IsHeld(LibretroAbi.JoypadL2), FrameDurationMs);
         if (scrollUpTick)
         {
             ScrollBy(engine, _options.ScrollLinesPerStep);
@@ -112,11 +115,11 @@ public sealed partial class HyperaLibretroCore
             ScrollBy(engine, -_options.ScrollLinesPerStep);
         }
 
-        float rightY = NormalizeAnalog(input.RightStickY);
+        float rightY = AnalogStickMath.NormalizeInt16Axis(input.RightStickY, AnalogDeadzone, quadraticCurve: true);
         if (MathF.Abs(rightY) > 0f)
         {
             // Pushing right stick UP (negative Y) scrolls older lines into view (positive ScrollOffsetLines).
-            _rightStickScrollAccum += -rightY * MathF.Abs(rightY) * 0.45f * _options.ScrollLinesPerStep;
+            _rightStickScrollAccum += -rightY * 0.45f * _options.ScrollLinesPerStep;
             int wholeLines = (int)_rightStickScrollAccum;
             if (wholeLines != 0)
             {
@@ -130,7 +133,11 @@ public sealed partial class HyperaLibretroCore
         }
 
         // 8. Left analog stick -> seamless virtual cursor mode (radial deadzone + quadratic curve).
-        (float leftX, float leftY) = NormalizeAnalog2D(input.LeftStickX, input.LeftStickY);
+        (float leftX, float leftY) = AnalogStickMath.NormalizeInt16Pair(
+            input.LeftStickX,
+            input.LeftStickY,
+            AnalogDeadzone,
+            quadraticCurve: true);
         if (leftX != 0f || leftY != 0f)
         {
             if (_controlMode != PointerControlMode.VirtualCursor)
@@ -147,8 +154,7 @@ public sealed partial class HyperaLibretroCore
                 _visualDirty = true;
             }
 
-            float radialMag = MathF.Sqrt((leftX * leftX) + (leftY * leftY));
-            float speed = _options.CursorSpeedPxPerFrame * radialMag;
+            float speed = _options.CursorSpeedPxPerFrame;
             LogicalViewport vp = engine.Viewport;
             float nextX = Math.Clamp(_virtualCursorX + (leftX * speed), 0f, Math.Max(0f, vp.LogicalWidth - 1f));
             float nextY = Math.Clamp(_virtualCursorY + (leftY * speed), 0f, Math.Max(0f, vp.LogicalHeight - 1f));
@@ -162,10 +168,10 @@ public sealed partial class HyperaLibretroCore
         }
 
         // 9. D-Pad -> seamless spatial focus navigation via ConsoleButtonNavigator.
-        bool upTick = _dpadRepeater.Update(0, IsHeld(LibretroAbi.JoypadUp));
-        bool downTick = _dpadRepeater.Update(1, IsHeld(LibretroAbi.JoypadDown));
-        bool leftTick = _dpadRepeater.Update(2, IsHeld(LibretroAbi.JoypadLeft));
-        bool rightTick = _dpadRepeater.Update(3, IsHeld(LibretroAbi.JoypadRight));
+        bool upTick = _dpadRepeater.Update(0, IsHeld(LibretroAbi.JoypadUp), FrameDurationMs);
+        bool downTick = _dpadRepeater.Update(1, IsHeld(LibretroAbi.JoypadDown), FrameDurationMs);
+        bool leftTick = _dpadRepeater.Update(2, IsHeld(LibretroAbi.JoypadLeft), FrameDurationMs);
+        bool rightTick = _dpadRepeater.Update(3, IsHeld(LibretroAbi.JoypadRight), FrameDurationMs);
 
         if (upTick) MoveSpatialFocus(engine, NavigationDirection.Up);
         else if (downTick) MoveSpatialFocus(engine, NavigationDirection.Down);
@@ -215,15 +221,25 @@ public sealed partial class HyperaLibretroCore
         Func<uint, bool> isHeld,
         Func<uint, bool> isJustPressed)
     {
-        bool up = _dpadRepeater.Update(0, isHeld(LibretroAbi.JoypadUp));
-        bool down = _dpadRepeater.Update(1, isHeld(LibretroAbi.JoypadDown));
-        bool left = _dpadRepeater.Update(2, isHeld(LibretroAbi.JoypadLeft));
-        bool right = _dpadRepeater.Update(3, isHeld(LibretroAbi.JoypadRight));
+        bool up = _dpadRepeater.Update(0, isHeld(LibretroAbi.JoypadUp), FrameDurationMs);
+        bool down = _dpadRepeater.Update(1, isHeld(LibretroAbi.JoypadDown), FrameDurationMs);
+        bool left = _dpadRepeater.Update(2, isHeld(LibretroAbi.JoypadLeft), FrameDurationMs);
+        bool right = _dpadRepeater.Update(3, isHeld(LibretroAbi.JoypadRight), FrameDurationMs);
 
-        if (up && _osk.MoveSelection(-1, 0)) _visualDirty = true;
-        else if (down && _osk.MoveSelection(1, 0)) _visualDirty = true;
-        else if (left && _osk.MoveSelection(0, -1)) _visualDirty = true;
-        else if (right && _osk.MoveSelection(0, 1)) _visualDirty = true;
+        if (up && _osk.MoveCursor(-1, 0)) _visualDirty = true;
+        else if (down && _osk.MoveCursor(1, 0)) _visualDirty = true;
+        else if (left && _osk.MoveCursor(0, -1)) _visualDirty = true;
+        else if (right && _osk.MoveCursor(0, 1)) _visualDirty = true;
+
+        if (isJustPressed(LibretroAbi.JoypadL) && _osk.PreviousCandidatePage())
+        {
+            _visualDirty = true;
+        }
+
+        if (isJustPressed(LibretroAbi.JoypadR) && _osk.NextCandidatePage())
+        {
+            _visualDirty = true;
+        }
 
         if (isJustPressed(LibretroAbi.JoypadA))
         {
@@ -232,21 +248,26 @@ public sealed partial class HyperaLibretroCore
 
         if (isJustPressed(LibretroAbi.JoypadY) || isJustPressed(LibretroAbi.JoypadX))
         {
-            return ApplyOskAction(engine, new OskAction(OskActionKind.Backspace));
+            return ApplyOskAction(engine, _osk.Backspace());
         }
 
         if (isJustPressed(LibretroAbi.JoypadB))
         {
             _bConsumedByCancel = true;
             _bButtonSkipHeld = false;
-            _osk.Close();
-            _visualDirty = true;
+            OskAction cancelAction = _osk.Cancel();
+            if (cancelAction.Kind is OskActionKind.CompositionChanged or OskActionKind.Cancel)
+            {
+                _visualDirty = true;
+            }
+
             return false;
         }
 
         if (isJustPressed(LibretroAbi.JoypadStart))
         {
-            return ApplyOskAction(engine, new OskAction(OskActionKind.Submit));
+            string flushed = _osk.FlushComposition();
+            return ApplyOskAction(engine, new OskAction(OskActionKind.Submit, flushed.Length > 0 ? flushed : null));
         }
 
         return false;
@@ -260,6 +281,7 @@ public sealed partial class HyperaLibretroCore
                 return false;
 
             case OskActionKind.TabChanged:
+            case OskActionKind.CompositionChanged:
                 _visualDirty = true;
                 return false;
 
@@ -301,6 +323,11 @@ public sealed partial class HyperaLibretroCore
                 return false;
 
             case OskActionKind.Submit:
+                if (!string.IsNullOrEmpty(action.Text))
+                {
+                    _inputBuffer.Append(action.Text);
+                }
+
                 bool accepted = SubmitLineBuffer(engine);
                 if (accepted)
                 {
@@ -509,13 +536,21 @@ public sealed partial class HyperaLibretroCore
             }
         }
 
-        if (mouseRightJustPressed && !_osk.IsOpen)
+        if (mouseRightJustPressed)
         {
-            float rx = inside ? logicalX : _virtualCursorX;
-            float ry = inside ? logicalY : _virtualCursorY;
-            if (TrySubmitPointerClick(engine, rx, ry, inside: true, mouseButtonCode: 2))
+            if (_osk.IsOpen)
             {
-                submitted = true;
+                _osk.Close();
+                _visualDirty = true;
+            }
+            else
+            {
+                float rx = inside ? logicalX : _virtualCursorX;
+                float ry = inside ? logicalY : _virtualCursorY;
+                if (TrySubmitPointerClick(engine, rx, ry, inside: true, mouseButtonCode: 2))
+                {
+                    submitted = true;
+                }
             }
         }
 
@@ -544,9 +579,9 @@ public sealed partial class HyperaLibretroCore
                 // If clicking directly inside the OSK, handle immediately on press for snappy typing.
                 if (_osk.IsOpen)
                 {
-                    if (_osk.ContainsPoint(logicalX, logicalY, vpW, vpH))
+                    if (SkiaOnScreenKeyboardRenderer.ContainsPoint(_osk, logicalX, logicalY, vpW, vpH))
                     {
-                        OskAction oskAction = _osk.HandlePointerClick(logicalX, logicalY, vpW, vpH);
+                        OskAction oskAction = SkiaOnScreenKeyboardRenderer.HandlePointerClick(_osk, logicalX, logicalY, vpW, vpH, _uiTypeface);
                         if (ApplyOskAction(engine, oskAction))
                         {
                             submitted = true;
@@ -563,7 +598,7 @@ public sealed partial class HyperaLibretroCore
             }
             else if (!_osk.IsOpen)
             {
-                (bool becameLongPress, float dragDeltaY) = _pointerTracker.ContinuePress(logicalX, logicalY, input.PointerCount);
+                (bool becameLongPress, float dragDeltaY) = _pointerTracker.ContinuePress(logicalX, logicalY, input.PointerCount, FrameDurationMs);
                 if (MathF.Abs(dragDeltaY) > 0.01f)
                 {
                     float linePx = Math.Max(8f, vp.LineHeight);
@@ -663,7 +698,7 @@ public sealed partial class HyperaLibretroCore
             case LibretroAbi.KeyEscape:
                 if (_osk.IsOpen)
                 {
-                    _osk.Close();
+                    _osk.Cancel();
                     _visualDirty = true;
                     return false;
                 }
@@ -678,6 +713,13 @@ public sealed partial class HyperaLibretroCore
                 return false;
 
             case LibretroAbi.KeyBackspace:
+                if (_osk.IsOpen && _osk.HasComposition)
+                {
+                    _osk.Backspace();
+                    _visualDirty = true;
+                    return false;
+                }
+
                 if (_inputBuffer.Length > 0)
                 {
                     RemoveLastTextElement(_inputBuffer);
@@ -691,6 +733,11 @@ public sealed partial class HyperaLibretroCore
                 if (_inputBuffer.Length == 0 && _controlMode == PointerControlMode.Focus && _focusedTarget is not null && !_osk.IsOpen)
                 {
                     return HandleConfirmAction(engine);
+                }
+
+                if (_osk.IsOpen && _osk.HasComposition)
+                {
+                    _inputBuffer.Append(_osk.FlushComposition());
                 }
 
                 bool accepted = SubmitLineBuffer(engine);
@@ -929,7 +976,8 @@ public sealed partial class HyperaLibretroCore
             return false;
         }
 
-        if (req.Kind is InputRequestKind.StringValue or InputRequestKind.OneString or InputRequestKind.IntValue or InputRequestKind.OneInt)
+        if (!req.IsButtonOnly &&
+            req.Kind is InputRequestKind.StringValue or InputRequestKind.OneString or InputRequestKind.IntValue or InputRequestKind.OneInt)
         {
             _osk.Open(SelectPreferredOskTab(req));
             _visualDirty = true;
@@ -1015,6 +1063,18 @@ public sealed partial class HyperaLibretroCore
 
         if (_autoPopupHandledGeneration == req.GenerationId)
         {
+            return;
+        }
+
+        if (req.IsButtonOnly)
+        {
+            _autoPopupHandledGeneration = req.GenerationId;
+            if (_osk.IsOpen)
+            {
+                _osk.Close();
+                _visualDirty = true;
+            }
+
             return;
         }
 
@@ -1357,35 +1417,6 @@ public sealed partial class HyperaLibretroCore
         req?.Kind is InputRequestKind.IntValue or InputRequestKind.OneInt
             ? OskTab.Numpad
             : OskTab.Lower;
-
-    private static (float X, float Y) NormalizeAnalog2D(short rawX, short rawY)
-    {
-        float nx = rawX / 32767f;
-        float ny = rawY / 32767f;
-        float mag = MathF.Sqrt((nx * nx) + (ny * ny));
-        if (mag <= AnalogDeadzone)
-        {
-            return (0f, 0f);
-        }
-
-        float clampedMag = Math.Min(mag, 1f);
-        float scaledMag = (clampedMag - AnalogDeadzone) / (1f - AnalogDeadzone);
-        float factor = scaledMag / mag;
-        return (nx * factor, ny * factor);
-    }
-
-    private static float NormalizeAnalog(short raw)
-    {
-        float norm = raw / 32767f;
-        float abs = MathF.Abs(norm);
-        if (abs <= AnalogDeadzone)
-        {
-            return 0f;
-        }
-
-        float scaled = (abs - AnalogDeadzone) / (1f - AnalogDeadzone);
-        return MathF.CopySign(Math.Clamp(scaled, 0f, 1f), norm);
-    }
 
     private static float MapPointerAxis(short raw, int dimension)
     {

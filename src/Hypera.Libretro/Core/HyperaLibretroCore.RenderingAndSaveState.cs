@@ -1,3 +1,6 @@
+using Hypera.Input.Models;
+using Hypera.Input.Osk;
+using Hypera.Input.Rendering;
 using Hypera.Libretro.Input;
 using Hypera.Libretro.Native;
 using Hypera.Persistence;
@@ -298,31 +301,31 @@ public sealed partial class HyperaLibretroCore
         // 1. Optional subtle D-pad focus outline around the currently focused button.
         if (_options.ShowFocusOutline && _controlMode == PointerControlMode.Focus && _focusedTarget is { } focus && !_osk.IsOpen)
         {
-            DrawFocusOutline(canvas, focus.Bounds);
+            InputOverlayRenderer.DrawFocusOutline(canvas, focus.Bounds);
         }
 
         // 2. Scrollback badge when viewing history lines.
         int scrollOffset = engine.ConsoleBuffer.ScrollOffsetLines;
         if (scrollOffset > 0)
         {
-            DrawScrollbackBadge(canvas, w, scrollOffset);
+            InputOverlayRenderer.DrawScrollBadge(canvas, w, scrollOffset, _uiTypeface);
         }
 
         // 3. On-screen keyboard OR compact pending text input strip.
         string? promptHint = BuildPromptHint(engine.PendingInputRequest);
         if (_osk.IsOpen)
         {
-            _osk.Render(canvas, w, h, _inputBuffer.ToString(), promptHint, _uiTypeface);
+            SkiaOnScreenKeyboardRenderer.Render(canvas, _osk, w, h, _inputBuffer.ToString(), promptHint, _uiTypeface);
         }
         else if (_inputBuffer.Length > 0)
         {
-            OnScreenKeyboard.RenderCompactInputBar(canvas, w, h, _inputBuffer.ToString(), promptHint, _uiTypeface);
+            SkiaOnScreenKeyboardRenderer.RenderCompactInputBar(canvas, w, h, _inputBuffer.ToString(), promptHint, _uiTypeface);
         }
 
         // 4. Software cursor (left-stick virtual mouse, and host pointer when enabled; drawn on top of OSK too).
         if (ShouldDrawSoftwareCursor())
         {
-            DrawSoftwareCursor(canvas, _virtualCursorX, _virtualCursorY, _osk.IsOpen || _cursorInteractive);
+            InputOverlayRenderer.DrawSoftwareCursor(canvas, _virtualCursorX, _virtualCursorY, _osk.IsOpen || _cursorInteractive);
         }
 
         canvas.Flush();
@@ -369,77 +372,4 @@ public sealed partial class HyperaLibretroCore
         InputRequestKind.OneString => "ONEINPUTS (1 char)",
         _ => null,
     };
-
-    private static void DrawFocusOutline(SKCanvas canvas, LogicalRect bounds)
-    {
-        var rect = new SKRect(bounds.X - 2f, bounds.Y - 2f, bounds.Right + 2f, bounds.Bottom + 2f);
-        using var shadowPaint = new SKPaint
-        {
-            Color = new SKColor(0, 0, 0, 175),
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = 3.5f,
-            IsAntialias = true,
-        };
-        canvas.DrawRoundRect(rect, 3f, 3f, shadowPaint);
-
-        using var borderPaint = new SKPaint
-        {
-            Color = new SKColor(20, 184, 166, 240), // Slate & Teal accent (#14b8a6)
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = 1.75f,
-            IsAntialias = true,
-        };
-        canvas.DrawRoundRect(rect, 3f, 3f, borderPaint);
-    }
-
-    private void DrawScrollbackBadge(SKCanvas canvas, int viewportWidth, int scrollOffsetLines)
-    {
-        string label = $"SCROLL +{scrollOffsetLines}";
-        using var font = new SKFont(_uiTypeface, 12f) { Edging = SKFontEdging.Antialias };
-        float textW = font.MeasureText(label);
-        float padX = 8f;
-        float badgeW = textW + (padX * 2f);
-        float badgeH = 22f;
-        var rect = new SKRect(viewportWidth - badgeW - 8f, 8f, viewportWidth - 8f, 8f + badgeH);
-
-        using var bgPaint = new SKPaint { Color = new SKColor(15, 23, 42, 215), Style = SKPaintStyle.Fill, IsAntialias = true };
-        using var strokePaint = new SKPaint { Color = new SKColor(20, 184, 166, 220), Style = SKPaintStyle.Stroke, StrokeWidth = 1f, IsAntialias = true };
-        using var textPaint = new SKPaint { Color = new SKColor(226, 232, 240, 255), IsAntialias = true };
-
-        canvas.DrawRoundRect(rect, 4f, 4f, bgPaint);
-        canvas.DrawRoundRect(rect, 4f, 4f, strokePaint);
-        canvas.DrawText(label, rect.MidX, rect.MidY + 4f, SKTextAlign.Center, font, textPaint);
-    }
-
-    private static void DrawSoftwareCursor(SKCanvas canvas, float x, float y, bool interactive)
-    {
-        using var builder = new SKPathBuilder();
-        builder.MoveTo(x, y);
-        builder.LineTo(x, y + 17f);
-        builder.LineTo(x + 4.5f, y + 13f);
-        builder.LineTo(x + 8f, y + 19.5f);
-        builder.LineTo(x + 10.5f, y + 18.2f);
-        builder.LineTo(x + 7f, y + 11.8f);
-        builder.LineTo(x + 12.5f, y + 11.8f);
-        builder.Close();
-        using SKPath arrow = builder.Detach();
-
-        using var outlinePaint = new SKPaint
-        {
-            Color = new SKColor(15, 23, 42, 240),
-            Style = SKPaintStyle.Stroke,
-            StrokeWidth = 2.5f,
-            StrokeJoin = SKStrokeJoin.Round,
-            IsAntialias = true,
-        };
-        using var fillPaint = new SKPaint
-        {
-            Color = interactive ? new SKColor(45, 212, 191, 255) : SKColors.White,
-            Style = SKPaintStyle.Fill,
-            IsAntialias = true,
-        };
-
-        canvas.DrawPath(arrow, outlinePaint);
-        canvas.DrawPath(arrow, fillPaint);
-    }
 }
