@@ -1,0 +1,236 @@
+@using System.Globalization
+@inject UiSessionState Ui
+
+@if (Session.IsOpen)
+{
+    IReadOnlyList<OskTabDescriptor> tabs = Session.GetTabs();
+    IReadOnlyList<IReadOnlyList<OskKey>> rows = Session.GetCurrentRows();
+
+    <div class="hypera-osk-overlay"
+         role="region"
+         aria-label="@Ui.T("settings.input.osk.title")"
+         @onclick:stopPropagation="true"
+         @onmousedown:preventDefault="true"
+         @oncontextmenu="@HandleContextMenuAsync"
+         @oncontextmenu:preventDefault="true">
+
+        @* Top bar: Tabs + Close *@
+        <div class="hypera-osk-header">
+            <div class="hypera-osk-tabs" role="tablist">
+                @foreach (OskTabDescriptor tab in tabs)
+                {
+                    if (!tab.Enabled && tab.Tab == OskTab.Presets)
+                    {
+                        continue;
+                    }
+
+                    bool isActive = tab.Tab == Session.ActiveTab;
+                    OskTab capturedTab = tab.Tab;
+                    <button type="button"
+                            tabindex="-1"
+                            role="tab"
+                            aria-selected="@isActive"
+                            class="@(isActive ? "hypera-osk-tab hypera-osk-tab-active" : "hypera-osk-tab")"
+                            @onmousedown:preventDefault="true"
+                            @onclick="@(() => OnTabSelected.InvokeAsync(capturedTab))">
+                        @GetTabLabel(tab)
+                    </button>
+                }
+            </div>
+
+            @if (Session.ActiveTab == OskTab.Hiragana)
+            {
+                <button type="button"
+                        tabindex="-1"
+                        class="@(Session.RomajiMode ? "hypera-osk-tab hypera-osk-tab-toggle-on" : "hypera-osk-tab")"
+                        title="@Ui.T("settings.input.osk.romajiToggle")"
+                        @onmousedown:preventDefault="true"
+                        @onclick="@(() => OnToggleRomaji.InvokeAsync())">
+                    @Ui.T("settings.input.osk.romajiKey")
+                </button>
+            }
+
+            <button type="button"
+                    tabindex="-1"
+                    class="hypera-osk-close"
+                    title="@Ui.T("settings.input.osk.close")"
+                    @onmousedown:preventDefault="true"
+                    @onclick="@(() => OnCloseRequested.InvokeAsync())">
+                ✕
+            </button>
+        </div>
+
+        @* IME composition & paginated candidate bar *@
+        @if (Session.IsImeTab || Session.HasComposition)
+        {
+            <div class="hypera-osk-ime-bar">
+                <div class="hypera-osk-composition" title="@Session.DisplayComposition">
+                    @if (Session.HasComposition)
+                    {
+                        <span class="hypera-osk-comp-text">@Session.DisplayComposition</span>
+                    }
+                    else
+                    {
+                        <span class="hypera-osk-comp-placeholder">@(Session.ActiveTab == OskTab.Pinyin ? Ui.T("settings.input.osk.tabPinyin") : Ui.T("settings.input.osk.tabHiragana"))</span>
+                    }
+                </div>
+
+                <div class="hypera-osk-candidates">
+                    @if (Session.Candidates.Count > 0)
+                    {
+                        <button type="button"
+                                tabindex="-1"
+                                class="hypera-osk-page-btn"
+                                disabled="@(Session.CandidatePageCount <= 1)"
+                                title="@Ui.T("settings.input.osk.prevPage")"
+                                @onmousedown:preventDefault="true"
+                                @onclick="@(() => OnPrevCandidatePage.InvokeAsync())">
+                            ‹
+                        </button>
+
+                        @for (int i = 0; i < Session.Candidates.Count; i++)
+                        {
+                            int idx = i;
+                            bool focused = Session.InCandidateBar && idx == Session.CandidateIndex;
+                            <button type="button"
+                                    tabindex="-1"
+                                    class="@(focused ? "hypera-osk-cand hypera-osk-focused" : "hypera-osk-cand")"
+                                    @onmousedown:preventDefault="true"
+                                    @onclick="@(() => OnCandidateSelected.InvokeAsync(idx))">
+                                @Session.Candidates[idx]
+                            </button>
+                        }
+
+                        <button type="button"
+                                tabindex="-1"
+                                class="hypera-osk-page-btn"
+                                disabled="@(Session.CandidatePageCount <= 1)"
+                                title="@Ui.T("settings.input.osk.nextPage")"
+                                @onmousedown:preventDefault="true"
+                                @onclick="@(() => OnNextCandidatePage.InvokeAsync())">
+                            ›
+                        </button>
+
+                        @if (Session.CandidatePageCount > 0)
+                        {
+                            <span class="hypera-osk-page-indicator">
+                                @Ui.T("settings.input.osk.pageIndicator",
+                                    (Session.CandidatePage + 1).ToString(CultureInfo.InvariantCulture),
+                                    Session.CandidatePageCount.ToString(CultureInfo.InvariantCulture))
+                            </span>
+                        }
+                    }
+                    else if (Session.HasComposition)
+                    {
+                        <span class="hypera-osk-no-cand">@Ui.T("settings.input.osk.noCandidates")</span>
+                    }
+                </div>
+            </div>
+        }
+
+        @* Key Grid driven directly by OskLayoutModel *@
+        <div class="hypera-osk-grid">
+            @for (int r = 0; r < rows.Count; r++)
+            {
+                int rowIdx = r;
+                IReadOnlyList<OskKey> row = rows[rowIdx];
+                <div class="hypera-osk-row">
+                    @for (int c = 0; c < row.Count; c++)
+                    {
+                        int colIdx = c;
+                        OskKey key = row[colIdx];
+                        bool isFocused = !Session.InCandidateBar && rowIdx == Session.Row && colIdx == Session.Col;
+                        string flexStyle = string.Create(CultureInfo.InvariantCulture, $"flex:{Math.Max(0.5f, key.Weight):0.##} 1 0%;");
+                        <button type="button"
+                                tabindex="-1"
+                                class="@BuildKeyClass(key, isFocused)"
+                                style="@flexStyle"
+                                title="@GetKeyTooltip(key)"
+                                @onmousedown:preventDefault="true"
+                                @onclick="@(() => OnKeyClicked.InvokeAsync((rowIdx, colIdx)))">
+                            @GetKeyLabel(key)
+                        </button>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public OskSession Session { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<(int Row, int Col)> OnKeyClicked { get; set; }
+
+    [Parameter]
+    public EventCallback<OskTab> OnTabSelected { get; set; }
+
+    [Parameter]
+    public EventCallback<int> OnCandidateSelected { get; set; }
+
+    [Parameter]
+    public EventCallback OnPrevCandidatePage { get; set; }
+
+    [Parameter]
+    public EventCallback OnNextCandidatePage { get; set; }
+
+    [Parameter]
+    public EventCallback OnToggleRomaji { get; set; }
+
+    [Parameter]
+    public EventCallback OnCloseRequested { get; set; }
+
+    private Task HandleContextMenuAsync() => OnCloseRequested.InvokeAsync();
+
+    private string GetTabLabel(OskTabDescriptor tab) => tab.Tab switch
+    {
+        OskTab.Numpad => Ui.T("settings.input.osk.tabNumpad"),
+        OskTab.Lower => Ui.T("settings.input.osk.tabLower"),
+        OskTab.Upper => Ui.T("settings.input.osk.tabUpper"),
+        OskTab.Symbols => Ui.T("settings.input.osk.tabSymbols"),
+        OskTab.Pinyin => Ui.T("settings.input.osk.tabPinyin"),
+        OskTab.Hiragana => Ui.T("settings.input.osk.tabHiragana"),
+        OskTab.Katakana => Ui.T("settings.input.osk.tabKatakana"),
+        OskTab.Presets => Ui.T("settings.input.osk.tabName"),
+        _ => tab.Label,
+    };
+
+    private string GetKeyLabel(OskKey key) => key.Kind switch
+    {
+        OskKeyKind.Backspace => Ui.T("settings.input.osk.backspace"),
+        OskKeyKind.Clear => Ui.T("settings.input.osk.clear"),
+        OskKeyKind.Space => Ui.T("settings.input.osk.space"),
+        OskKeyKind.Submit => Ui.T("settings.input.osk.enter"),
+        OskKeyKind.Cancel => Ui.T("settings.input.osk.close"),
+        OskKeyKind.ToggleRomajiMode => Ui.T("settings.input.osk.romajiKey"),
+        _ => key.Label,
+    };
+
+    private string? GetKeyTooltip(OskKey key) => key.Kind switch
+    {
+        OskKeyKind.Backspace => Ui.T("settings.input.osk.backspaceTooltip"),
+        OskKeyKind.Clear => Ui.T("settings.input.osk.clearTooltip"),
+        OskKeyKind.ToggleDakuten => Ui.T("settings.input.osk.dakuten"),
+        OskKeyKind.ToggleHandakuten => Ui.T("settings.input.osk.handakuten"),
+        OskKeyKind.ToggleSmallKana => Ui.T("settings.input.osk.smallKana"),
+        OskKeyKind.ToggleRomajiMode => Ui.T("settings.input.osk.romajiToggle"),
+        OskKeyKind.Cancel => Ui.T("settings.input.osk.close"),
+        _ => null,
+    };
+
+    private static string BuildKeyClass(OskKey key, bool isFocused)
+    {
+        string styleClass = key.Style switch
+        {
+            OskKeyVisualStyle.Action => "hypera-osk-key hypera-osk-key-action",
+            OskKeyVisualStyle.Primary => "hypera-osk-key hypera-osk-key-primary",
+            OskKeyVisualStyle.Danger => "hypera-osk-key hypera-osk-key-danger",
+            OskKeyVisualStyle.ActiveToggle => "hypera-osk-key hypera-osk-key-toggle",
+            _ => "hypera-osk-key",
+        };
+
+        return isFocused ? $"{styleClass} hypera-osk-focused" : styleClass;
+    }
+}

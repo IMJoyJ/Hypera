@@ -1,3 +1,4 @@
+using Hypera.Input.Models;
 using Hypera.Localization;
 using Hypera.Maui.Auth;
 using Hypera.Maui.Services;
@@ -46,6 +47,16 @@ public static class MauiProgram
         builder.Services.AddSingleton<IHostWindowService, MauiHostWindowService>();
         builder.Services.AddSingleton<ILocalFilePickerService, MauiLocalFilePickerService>();
         builder.Services.AddSingleton<IPlayStageSaveStateClient, MauiDiskSaveStateClient>();
+        builder.Services.AddSingleton<IHostInputPlatformProvider>(_ =>
+        {
+#if ANDROID
+            return new FixedHostInputPlatformProvider(HostPlatformPreset.MauiAndroid);
+#elif WINDOWS
+            return new FixedHostInputPlatformProvider(HostPlatformPreset.MauiWindows);
+#else
+            return new FixedHostInputPlatformProvider(HostPlatformPreset.Desktop);
+#endif
+        });
 
         builder.Services.AddHyperaWebUi();
 

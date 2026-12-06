@@ -43,6 +43,8 @@ public partial class PlayStage
                     _remainingSeconds = 0;
                     await InvokeAsync(async () =>
                     {
+                        _lastSubmitWasTimeout = true;
+                        _userSubmittedSinceLastPrompt = false;
                         await SubmitResponseAsync(new InputResponse(genId, IsTimeout: true));
                     });
                     return;
@@ -58,6 +60,8 @@ public partial class PlayStage
                         _remainingSeconds = 0;
                         await InvokeAsync(async () =>
                         {
+                            _lastSubmitWasTimeout = true;
+                            _userSubmittedSinceLastPrompt = false;
                             await SubmitResponseAsync(new InputResponse(genId, IsTimeout: true));
                         });
                         break;
@@ -199,6 +203,9 @@ public partial class PlayStage
             return;
         }
 
+        CloseOskCore();
+        _userSubmittedSinceLastPrompt = true;
+        _lastSubmitWasTimeout = false;
         _busy = true;
         _error = null;
         CancelTimeout();
@@ -262,6 +269,7 @@ public partial class PlayStage
             return;
         }
 
+        CloseOskCore();
         _busy = true;
         _error = null;
         try
@@ -281,6 +289,8 @@ public partial class PlayStage
 
             if (hitResult.InputSubmitted)
             {
+                _userSubmittedSinceLastPrompt = true;
+                _lastSubmitWasTimeout = false;
                 CancelTimeout();
                 if (hitResult.Snapshot.Display.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
                 {
@@ -303,60 +313,16 @@ public partial class PlayStage
         }
     }
 
-    private async Task OnStageKeyDownAsync(KeyboardEventArgs e)
-    {
-        if (IsSaveStateShortcutKey(e))
-        {
-            return;
-        }
-
-        if (!_busy &&
-            _renderState is { Summary.CanUndo: true } &&
-            ((e.CtrlKey && string.Equals(e.Key, "z", StringComparison.OrdinalIgnoreCase)) ||
-             (e.AltKey && string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal))))
-        {
-            await UndoSessionAsync();
-            return;
-        }
-
-        if (_renderState?.PendingInput is not { } pending)
-        {
-            return;
-        }
-
-        if (pending.Kind is InputRequestKind.AnyKey or InputRequestKind.TimedWait)
-        {
-            if (e.Key is "F11" or "Escape" or "Alt" or "Shift" or "Control" or "Meta" or "AltGraph")
-            {
-                return;
-            }
-
-            await SubmitResponseAsync(new InputResponse(pending.GenerationId, StringValue: e.Key));
-        }
-        else if (pending.Kind == InputRequestKind.OneInt && e.Key.Length == 1 && long.TryParse(e.Key, out long digit))
-        {
-            await SubmitResponseAsync(new InputResponse(pending.GenerationId, IntValue: digit, StringValue: e.Key));
-        }
-        else if (pending.Kind == InputRequestKind.OneString && e.Key.Length == 1)
-        {
-            await SubmitResponseAsync(new InputResponse(pending.GenerationId, StringValue: e.Key));
-        }
-    }
-
-    private async Task OnInputFieldKeyDownAsync(KeyboardEventArgs e)
-    {
-        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
-        {
-            await SubmitTextInputAsync();
-        }
-    }
-
     private async Task SubmitTextInputAsync()
     {
         if (_renderState?.PendingInput is not { } pending)
         {
             return;
         }
+
+        CloseOskCore();
+        _userSubmittedSinceLastPrompt = true;
+        _lastSubmitWasTimeout = false;
 
         if (pending.Kind == InputRequestKind.IntValue)
         {
@@ -379,6 +345,9 @@ public partial class PlayStage
             return;
         }
 
+        CloseOskCore();
+        _userSubmittedSinceLastPrompt = true;
+        _lastSubmitWasTimeout = false;
         string ch = value[..1];
         if (pending.Kind == InputRequestKind.OneInt)
         {

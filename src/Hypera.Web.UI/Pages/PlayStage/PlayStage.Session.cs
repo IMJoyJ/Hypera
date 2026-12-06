@@ -237,6 +237,12 @@ public partial class PlayStage
             _inputText = string.Empty;
             _oneCharText = string.Empty;
             _hoveredItemKey = null;
+            if (state.IsButtonOnlyInput ||
+                state.Summary.EngineStatus != EngineStepStatus.WaitingInput ||
+                state.PendingInput?.Kind is not (InputRequestKind.IntValue or InputRequestKind.StringValue or InputRequestKind.OneInt or InputRequestKind.OneString))
+            {
+                CloseOskCore();
+            }
 
             await RegisterCustomFontsAsync(sessionId, userId, state.CustomFonts);
 

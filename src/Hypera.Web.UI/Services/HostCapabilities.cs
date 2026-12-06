@@ -1,6 +1,33 @@
+using Hypera.Input.Models;
 using Microsoft.JSInterop;
 
 namespace Hypera.Web.UI.Services;
+
+/// <summary>
+/// Provides the active <see cref="HostPlatformPreset"/> so default keyboard shortcuts
+/// (<c>F2/F4/F6/F7</c> in MAUI vs <c>Alt+Shift+S/L/[/]</c> in browsers) and browser-reserved key
+/// validation warnings resolve accurately without cross-platform preference pollution.
+/// </summary>
+public interface IHostInputPlatformProvider
+{
+    HostPlatformPreset PlatformPreset { get; }
+}
+
+/// <summary>
+/// Default <see cref="IHostInputPlatformProvider"/> reporting <see cref="HostPlatformPreset.Web"/>.
+/// </summary>
+public sealed class WebHostInputPlatformProvider : IHostInputPlatformProvider
+{
+    public HostPlatformPreset PlatformPreset => HostPlatformPreset.Web;
+}
+
+/// <summary>
+/// Fixed-preset <see cref="IHostInputPlatformProvider"/> used by native hosts such as <c>Hypera.Maui</c>.
+/// </summary>
+public sealed class FixedHostInputPlatformProvider(HostPlatformPreset preset) : IHostInputPlatformProvider
+{
+    public HostPlatformPreset PlatformPreset { get; } = preset;
+}
 
 /// <summary>
 /// Represents a local package file selected directly from the host filesystem (bypassing browser upload buffering).

@@ -344,3 +344,357 @@ body {
     max-height: 340px;
     overflow-y: auto;
 }
+
+/* Unified Input Overlay: Focus Ring (#14b8a6) & Software Virtual Cursor */
+.hypera-focus-ring {
+    position: absolute;
+    z-index: 9000;
+    pointer-events: none;
+    box-sizing: border-box;
+    border: 2px solid #14b8a6;
+    border-radius: 3px;
+    background-color: rgba(20, 184, 166, 0.14);
+    box-shadow: 0 0 0 1px rgba(11, 15, 20, 0.85), 0 0 8px rgba(20, 184, 166, 0.45);
+    transition: left 45ms linear, top 45ms linear, width 45ms linear, height 45ms linear;
+}
+
+.hypera-virtual-cursor {
+    position: absolute;
+    left: 0;
+    top: 0;
+    width: 22px;
+    height: 22px;
+    z-index: 9100;
+    pointer-events: none;
+    will-change: transform;
+    filter: drop-shadow(0 1px 2px rgba(0, 0, 0, 0.85));
+}
+
+.hypera-input-focused-ring {
+    border-color: #14b8a6 !important;
+    box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.35);
+}
+
+.hypera-inputbar-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 34px;
+    height: 34px;
+    padding: 0;
+    flex: 0 0 auto;
+    border-radius: 6px;
+    border: 1px solid var(--mud-palette-divider);
+    background-color: rgba(148, 163, 184, 0.1);
+    color: var(--mud-palette-text-primary);
+    cursor: pointer;
+    font-size: 0.95rem;
+    line-height: 1;
+    transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.hypera-inputbar-icon-btn:hover:not(:disabled) {
+    border-color: #14b8a6;
+    background-color: rgba(20, 184, 166, 0.18);
+}
+
+.hypera-inputbar-icon-btn-primary {
+    border-color: rgba(20, 184, 166, 0.65);
+    background-color: rgba(20, 184, 166, 0.22);
+    color: #5eead4;
+}
+
+.hypera-inputbar-icon-btn-active {
+    border-color: #14b8a6;
+    background-color: rgba(20, 184, 166, 0.34);
+    color: #ffffff;
+}
+
+.hypera-inputbar-icon-btn:disabled {
+    opacity: 0.45;
+    cursor: default;
+}
+
+.hypera-input-mode-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex: 0 0 auto;
+    height: 22px;
+    padding: 0 7px;
+    border-radius: 4px;
+    font-size: 0.68rem;
+    font-weight: 700;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    user-select: none;
+    border: 1px solid rgba(20, 184, 166, 0.55);
+    background-color: rgba(20, 184, 166, 0.16);
+    color: #2dd4bf;
+}
+
+.hypera-input-mode-badge-input {
+    border-color: rgba(56, 189, 248, 0.55);
+    background-color: rgba(56, 189, 248, 0.15);
+    color: #7dd3fc;
+}
+
+.hypera-input-mode-badge-pad {
+    border-color: rgba(251, 191, 36, 0.55);
+    background-color: rgba(251, 191, 36, 0.15);
+    color: #fcd34d;
+}
+
+/* Lightweight Trilingual DOM On-Screen Keyboard (OSK) */
+.hypera-osk-overlay {
+    position: absolute;
+    left: 50%;
+    bottom: 8px;
+    transform: translateX(-50%);
+    z-index: 60;
+    width: min(760px, calc(100% - 16px));
+    max-height: calc(100% - 16px);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 8px;
+    border-radius: 10px;
+    background-color: rgba(15, 21, 28, 0.95);
+    border: 1px solid rgba(148, 163, 184, 0.32);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    color: #e2e8f0;
+    user-select: none;
+    -webkit-user-select: none;
+}
+
+.hypera-osk-header {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-height: 28px;
+}
+
+.hypera-osk-tabs {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.hypera-osk-tab,
+.hypera-osk-close {
+    height: 26px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: 1px solid rgba(148, 163, 184, 0.25);
+    background-color: rgba(30, 41, 59, 0.85);
+    color: #cbd5e1;
+    font-size: 0.76rem;
+    font-weight: 600;
+    cursor: pointer;
+    line-height: 1;
+}
+
+.hypera-osk-tab-active,
+.hypera-osk-tab-toggle-on {
+    border-color: #14b8a6;
+    background-color: rgba(20, 184, 166, 0.28);
+    color: #ffffff;
+}
+
+.hypera-osk-close:hover {
+    border-color: rgba(248, 113, 113, 0.65);
+    background-color: rgba(239, 68, 68, 0.25);
+    color: #fecaca;
+}
+
+.hypera-osk-ime-bar {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 32px;
+    padding: 3px 6px;
+    border-radius: 6px;
+    background-color: rgba(11, 15, 20, 0.85);
+    border: 1px solid rgba(148, 163, 184, 0.2);
+    overflow: hidden;
+}
+
+.hypera-osk-composition {
+    flex: 0 0 auto;
+    min-width: 56px;
+    max-width: 170px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    padding-right: 8px;
+    border-right: 1px solid rgba(148, 163, 184, 0.22);
+    font-size: 0.85rem;
+}
+
+.hypera-osk-comp-text {
+    color: #5eead4;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
+}
+
+.hypera-osk-comp-placeholder,
+.hypera-osk-no-cand {
+    color: #64748b;
+    font-size: 0.76rem;
+}
+
+.hypera-osk-candidates {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-x: auto;
+}
+
+.hypera-osk-cand,
+.hypera-osk-page-btn {
+    flex: 0 0 auto;
+    height: 26px;
+    padding: 0 8px;
+    border-radius: 4px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background-color: rgba(30, 41, 59, 0.9);
+    color: #f1f5f9;
+    font-size: 0.84rem;
+    cursor: pointer;
+    white-space: nowrap;
+}
+
+.hypera-osk-page-btn:disabled {
+    opacity: 0.35;
+    cursor: default;
+}
+
+.hypera-osk-page-indicator {
+    flex: 0 0 auto;
+    margin-left: auto;
+    font-size: 0.72rem;
+    color: #94a3b8;
+    padding: 0 4px;
+}
+
+.hypera-osk-grid {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+}
+
+.hypera-osk-row {
+    display: flex;
+    gap: 4px;
+    width: 100%;
+}
+
+.hypera-osk-key {
+    min-width: 0;
+    height: 34px;
+    padding: 0 4px;
+    border-radius: 5px;
+    border: 1px solid rgba(148, 163, 184, 0.22);
+    background-color: rgba(30, 41, 59, 0.92);
+    color: #f1f5f9;
+    font-size: 0.86rem;
+    font-weight: 500;
+    cursor: pointer;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    transition: background-color 60ms ease, border-color 60ms ease;
+}
+
+.hypera-osk-key:hover {
+    background-color: rgba(51, 65, 85, 0.95);
+    border-color: rgba(20, 184, 166, 0.6);
+}
+
+.hypera-osk-key-action {
+    background-color: rgba(51, 65, 85, 0.9);
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.hypera-osk-key-primary {
+    background-color: rgba(20, 184, 166, 0.35);
+    border-color: rgba(20, 184, 166, 0.75);
+    color: #ffffff;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.hypera-osk-key-danger {
+    background-color: rgba(239, 68, 68, 0.25);
+    border-color: rgba(248, 113, 113, 0.55);
+    color: #fecaca;
+    font-size: 0.78rem;
+    font-weight: 600;
+}
+
+.hypera-osk-key-toggle {
+    background-color: rgba(14, 116, 144, 0.55);
+    border-color: #22d3ee;
+    color: #ffffff;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.hypera-osk-focused {
+    outline: 2px solid #14b8a6 !important;
+    outline-offset: -1px;
+    background-color: rgba(20, 184, 166, 0.34) !important;
+    border-color: #5eead4 !important;
+    color: #ffffff !important;
+    box-shadow: 0 0 8px rgba(20, 184, 166, 0.55);
+}
+
+.hypera-binding-table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 0.84rem;
+}
+
+.hypera-binding-table th,
+.hypera-binding-table td {
+    padding: 6px 8px;
+    border-bottom: 1px solid var(--mud-palette-divider);
+    vertical-align: middle;
+    text-align: left;
+}
+
+.hypera-binding-table th {
+    font-weight: 600;
+    font-size: 0.76rem;
+    color: var(--mud-palette-text-secondary);
+}
+
+.hypera-binding-chips {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.hypera-binding-capture-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid #14b8a6;
+    background-color: rgba(20, 184, 166, 0.2);
+    color: #2dd4bf;
+    font-size: 0.76rem;
+    font-weight: 600;
+}

@@ -165,6 +165,7 @@ public partial class PlayStage
                 .ToList();
         }
 
+        await InitializeUnifiedInputAsync();
         await StartOrAttachSessionAsync();
     }
 
@@ -178,6 +179,7 @@ public partial class PlayStage
         }
 
         await EnsureSaveStatesInitializedAfterRenderAsync();
+        await SyncUnifiedInputAfterRenderAsync();
 
         if (_renderState is not null)
         {
@@ -284,6 +286,7 @@ public partial class PlayStage
         Ui.SetFullscreen(false);
         Ui.SetPlayStageActive(false);
 
+        await DisposeUnifiedInputAsync();
         await DisposeSaveStatesAsync();
         await TryJsVoidAsync("hyperaPlayer.unregisterPlayKeyAndFullscreenHooks");
         await TryJsVoidAsync("hyperaPlayer.detachStageScaler", _wrapperRef);

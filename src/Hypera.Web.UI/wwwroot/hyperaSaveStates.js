@@ -5,7 +5,6 @@ const INDEX_USER_APP = "by_user_app";
 const DEFAULT_SLOT_COUNT = 10;
 
 let dbPromise = null;
-let hotkeyCleanup = null;
 
 function normalizeSlot(slotIndex, slotCount = DEFAULT_SLOT_COUNT) {
     const count = Number.isInteger(slotCount) && slotCount > 0 ? slotCount : DEFAULT_SLOT_COUNT;
@@ -362,59 +361,7 @@ export async function deleteSlot(userId, appId, slotIndex) {
     return true;
 }
 
-export function registerHotkeys(dotNetRef, useDesktopHotkeys) {
-    unregisterHotkeys();
-    if (!dotNetRef) {
-        return;
-    }
+// Save-state keyboard hotkeys are consolidated into hyperaInput.js (no duplicate listeners).
+export function registerHotkeys() { }
 
-    const desktop = !!useDesktopHotkeys;
-    const onKeyDown = (ev) => {
-        if (ev.isComposing || ev.repeat) {
-            return;
-        }
-
-        let method = null;
-        if (desktop) {
-            if (!ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
-                if (ev.code === "F2" || ev.key === "F2") {
-                    method = "OnSaveStateShortcutAsync";
-                } else if (ev.code === "F4" || ev.key === "F4") {
-                    method = "OnLoadStateShortcutAsync";
-                } else if (ev.code === "F6" || ev.key === "F6") {
-                    method = "OnPrevSaveSlotShortcutAsync";
-                } else if (ev.code === "F7" || ev.key === "F7") {
-                    method = "OnNextSaveSlotShortcutAsync";
-                }
-            }
-        } else if (ev.altKey && ev.shiftKey && !ev.ctrlKey && !ev.metaKey) {
-            if (ev.code === "KeyS") {
-                method = "OnSaveStateShortcutAsync";
-            } else if (ev.code === "KeyL") {
-                method = "OnLoadStateShortcutAsync";
-            } else if (ev.code === "BracketLeft") {
-                method = "OnPrevSaveSlotShortcutAsync";
-            } else if (ev.code === "BracketRight") {
-                method = "OnNextSaveSlotShortcutAsync";
-            }
-        }
-
-        if (method) {
-            ev.preventDefault();
-            ev.stopPropagation();
-            dotNetRef.invokeMethodAsync(method).catch(() => {});
-        }
-    };
-
-    window.addEventListener("keydown", onKeyDown, true);
-    hotkeyCleanup = () => {
-        window.removeEventListener("keydown", onKeyDown, true);
-    };
-}
-
-export function unregisterHotkeys() {
-    if (hotkeyCleanup) {
-        hotkeyCleanup();
-        hotkeyCleanup = null;
-    }
-}
+export function unregisterHotkeys() { }

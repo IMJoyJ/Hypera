@@ -1,0 +1,895 @@
+@using System.Globalization
+@using System.Text
+@implements IAsyncDisposable
+@inject UiSessionState Ui
+@inject IAuthService AuthService
+@inject IHostInputPlatformProvider PlatformProvider
+@inject IDialogService DialogService
+@inject ISnackbar Snackbar
+@inject IJSRuntime Js
+
+<div class="hypera-input-settings-root">
+    @if (_loading)
+    {
+        <div class="d-flex justify-center py-6">
+            <MudProgressCircular Indeterminate="true" Color="Color.Primary" />
+        </div>
+    }
+    else
+    {
+        EffectiveInputBindings effective = _draft.ResolveEffectiveBindings(PlatformPreset);
+        IReadOnlyList<BindingValidationIssue> issues = InputBindingValidator.Validate(
+            effective,
+            checkBrowserReserved: PlatformPreset == HostPlatformPreset.Web);
+        bool hasErrors = InputBindingValidator.HasErrors(issues);
+
+        <MudStack Spacing="@(Compact ? 3 : 4)">
+            @* Live Gamepad status header + Validation Error Banner *@
+            <div class="d-flex flex-wrap align-center justify-space-between gap-2">
+                <MudChip T="string"
+                         Size="Size.Small"
+                         Variant="Variant.Outlined"
+                         Color="@(_connectedGamepads > 0 ? Color.Success : Color.Default)"
+                         Icon="@Icons.Material.Filled.SportsEsports">
+                    @(_connectedGamepads > 0
+                        ? Ui.T("settings.input.gamepad.connectedStatus", _connectedGamepads.ToString(CultureInfo.InvariantCulture))
+                        : Ui.T("settings.input.gamepad.noneConnected"))
+                </MudChip>
+
+                @if (_captureTarget is not null)
+                {
+                    <div class="hypera-binding-capture-pill">
+                        <span>@(_captureTarget.Value.IsGamepad ? Ui.T("settings.input.binding.pressGamepad") : Ui.T("settings.input.binding.pressKey"))</span>
+                        <MudButton Size="Size.Small"
+                                   Variant="Variant.Text"
+                                   Color="Color.Inherit"
+                                   Style="min-width: 0; padding: 0 4px; font-size: 0.72rem;"
+                                   OnClick="@CancelCaptureAsync">
+                            @Ui.T("settings.input.binding.cancelCapture")
+                        </MudButton>
+                    </div>
+                }
+            </div>
+
+            @if (hasErrors)
+            {
+                <MudAlert Severity="Severity.Error" Dense="true">
+                    @Ui.T("settings.input.validation.hasConflicts")
+                </MudAlert>
+            }
+
+            @* 1. General & Keyboard Mode *@
+            <MudPaper Outlined="true" Class="@(Compact ? "pa-3" : "hypera-section-card")">
+                <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">
+                    @Ui.T("settings.input.section.general")
+                </MudText>
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
+                    @Ui.T("settings.input.mode.hint")
+                </MudText>
+
+                <MudText Typo="Typo.subtitle2" Style="font-weight: 600;" Class="mb-1">
+                    @Ui.T("settings.input.mode.label")
+                </MudText>
+                <MudRadioGroup T="KeyboardInputMode" @bind-Value="_draft.KeyboardMode">
+                    <MudStack Spacing="2">
+                        <div>
+                            <MudRadio Value="KeyboardInputMode.Legacy" Color="Color.Primary">
+                                <MudText Typo="Typo.body2" Style="font-weight: 500;">@Ui.T("settings.input.mode.legacy")</MudText>
+                            </MudRadio>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="ml-8 d-block">
+                                @Ui.T("settings.input.mode.legacyDesc")
+                            </MudText>
+                        </div>
+                        <div>
+                            <MudRadio Value="KeyboardInputMode.Modern" Color="Color.Primary">
+                                <MudText Typo="Typo.body2" Style="font-weight: 500;">@Ui.T("settings.input.mode.modern")</MudText>
+                            </MudRadio>
+                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="ml-8 d-block">
+                                @Ui.T("settings.input.mode.modernDesc")
+                            </MudText>
+                        </div>
+                    </MudStack>
+                </MudRadioGroup>
+
+                <MudDivider Class="my-3" />
+
+                <MudText Typo="Typo.subtitle2" Style="font-weight: 600;" Class="mb-1">
+                    @Ui.T("settings.input.section.osk")
+                </MudText>
+                <MudSwitch T="bool"
+                           @bind-Value="_draft.UseVirtualKeyboardWhenUsingMouse"
+                           Color="Color.Primary"
+                           Label="@Ui.T("settings.input.osk.useWhenUsingMouse")" />
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
+                    @Ui.T("settings.input.osk.useWhenUsingMouseHint")
+                </MudText>
+            </MudPaper>
+
+            @* 2. Gamepad Settings *@
+            <MudPaper Outlined="true" Class="@(Compact ? "pa-3" : "hypera-section-card")">
+                <MudText Typo="Typo.subtitle1" Style="font-weight: 600;" Class="mb-2">
+                    @Ui.T("settings.input.section.gamepad")
+                </MudText>
+
+                <MudSwitch T="bool"
+                           @bind-Value="_draft.GamepadEnabled"
+                           Color="Color.Primary"
+                           Label="@Ui.T("settings.input.gamepad.enabled")" />
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
+                    @Ui.T("settings.input.gamepad.enabledHint")
+                </MudText>
+
+                <MudGrid Spacing="2">
+                    <MudItem xs="12" sm="6">
+                        <MudSelect T="GamepadLayoutPreset"
+                                   Value="_draft.GamepadLayout"
+                                   ValueChanged="@OnGamepadLayoutChanged"
+                                   Label="@Ui.T("settings.input.gamepad.layout")"
+                                   Variant="Variant.Outlined"
+                                   Margin="Margin.Dense"
+                                   Disabled="@(!_draft.GamepadEnabled)">
+                            <MudSelectItem Value="GamepadLayoutPreset.Xbox">@Ui.T("settings.input.gamepad.layoutXbox")</MudSelectItem>
+                            <MudSelectItem Value="GamepadLayoutPreset.Nintendo">@Ui.T("settings.input.gamepad.layoutNintendo")</MudSelectItem>
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" sm="6" Class="d-flex align-center">
+                        <MudButton Variant="Variant.Outlined"
+                                   Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.SwapHoriz"
+                                   Disabled="@(!_draft.GamepadEnabled)"
+                                   OnClick="@SwapConfirmCancelPreset">
+                            @Ui.T("settings.input.gamepad.swapConfirmCancel")
+                        </MudButton>
+                    </MudItem>
+
+                    <MudItem xs="12" sm="6">
+                        <MudSelect T="PointerControlMode"
+                                   @bind-Value="_draft.PointerMode"
+                                   Label="@Ui.T("settings.input.gamepad.pointerMode")"
+                                   Variant="Variant.Outlined"
+                                   Margin="Margin.Dense"
+                                   Disabled="@(!_draft.GamepadEnabled)">
+                            <MudSelectItem Value="PointerControlMode.Focus">@Ui.T("settings.input.gamepad.pointerModeFocus")</MudSelectItem>
+                            <MudSelectItem Value="PointerControlMode.VirtualCursor">@Ui.T("settings.input.gamepad.pointerModeVirtualCursor")</MudSelectItem>
+                        </MudSelect>
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudSelect T="PointerCursorMode"
+                                   @bind-Value="_draft.PointerCursor"
+                                   Label="@Ui.T("settings.input.gamepad.pointerCursor")"
+                                   Variant="Variant.Outlined"
+                                   Margin="Margin.Dense"
+                                   Disabled="@(!_draft.GamepadEnabled)">
+                            <MudSelectItem Value="PointerCursorMode.Auto">@Ui.T("settings.input.gamepad.pointerCursorAuto")</MudSelectItem>
+                            <MudSelectItem Value="PointerCursorMode.Always">@Ui.T("settings.input.gamepad.pointerCursorAlways")</MudSelectItem>
+                            <MudSelectItem Value="PointerCursorMode.VirtualOnly">@Ui.T("settings.input.gamepad.pointerCursorVirtualOnly")</MudSelectItem>
+                            <MudSelectItem Value="PointerCursorMode.Never">@Ui.T("settings.input.gamepad.pointerCursorNever")</MudSelectItem>
+                        </MudSelect>
+                    </MudItem>
+
+                    <MudItem xs="12" sm="6">
+                        <MudText Typo="Typo.caption" Style="font-weight: 600;">
+                            @Ui.T("settings.input.gamepad.analogDeadzone"): @_draft.AnalogDeadzone.ToString("0.00", CultureInfo.InvariantCulture)
+                        </MudText>
+                        <MudSlider T="float"
+                                   @bind-Value="_draft.AnalogDeadzone"
+                                   Min="InputPreferences.MinAnalogDeadzone"
+                                   Max="InputPreferences.MaxAnalogDeadzone"
+                                   Step="0.01f"
+                                   Size="Size.Small"
+                                   Disabled="@(!_draft.GamepadEnabled)" />
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            @Ui.T("settings.input.gamepad.analogDeadzoneHint", _draft.AnalogDeadzone.ToString("0.00", CultureInfo.InvariantCulture))
+                        </MudText>
+                    </MudItem>
+
+                    <MudItem xs="12" sm="6">
+                        <MudText Typo="Typo.caption" Style="font-weight: 600;">
+                            @Ui.T("settings.input.gamepad.virtualCursorSpeed"): @((int)MathF.Round(_draft.VirtualCursorSpeed))
+                        </MudText>
+                        <MudSlider T="float"
+                                   @bind-Value="_draft.VirtualCursorSpeed"
+                                   Min="InputPreferences.MinVirtualCursorSpeed"
+                                   Max="InputPreferences.MaxVirtualCursorSpeed"
+                                   Step="25f"
+                                   Size="Size.Small"
+                                   Disabled="@(!_draft.GamepadEnabled)" />
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            @Ui.T("settings.input.gamepad.virtualCursorSpeedHint")
+                        </MudText>
+                    </MudItem>
+
+                    <MudItem xs="12" sm="6">
+                        <MudSelect T="BButtonBehavior"
+                                   @bind-Value="_draft.BButton"
+                                   Label="@Ui.T("settings.input.gamepad.bButtonBehavior")"
+                                   Variant="Variant.Outlined"
+                                   Margin="Margin.Dense"
+                                   Disabled="@(!_draft.GamepadEnabled)">
+                            <MudSelectItem Value="BButtonBehavior.RightClick">@Ui.T("settings.input.gamepad.bButtonRightClick")</MudSelectItem>
+                            <MudSelectItem Value="BButtonBehavior.CancelOnly">@Ui.T("settings.input.gamepad.bButtonCancelOnly")</MudSelectItem>
+                            <MudSelectItem Value="BButtonBehavior.Undo">@Ui.T("settings.input.gamepad.bButtonUndo")</MudSelectItem>
+                            <MudSelectItem Value="BButtonBehavior.None">@Ui.T("settings.input.gamepad.bButtonNone")</MudSelectItem>
+                        </MudSelect>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                            @Ui.T("settings.input.gamepad.bButtonHint")
+                        </MudText>
+                    </MudItem>
+
+                    <MudItem xs="12" sm="6" Class="d-flex flex-column justify-center">
+                        <MudText Typo="Typo.caption" Style="font-weight: 600;" Class="mb-1">
+                            @Ui.T("settings.input.gamepad.presets")
+                        </MudText>
+                        <div>
+                            <MudButton Variant="Variant.Outlined"
+                                       Color="Color.Secondary"
+                                       Size="Size.Small"
+                                       Disabled="@(!_draft.GamepadEnabled)"
+                                       OnClick="@ApplySaveStateChordsPreset">
+                                @Ui.T("settings.input.gamepad.presetSaveStateChords")
+                            </MudButton>
+                        </div>
+                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-1">
+                            @Ui.T("settings.input.gamepad.presetSaveStateChordsHint")
+                        </MudText>
+                    </MudItem>
+                </MudGrid>
+            </MudPaper>
+
+            @* 3. All 19 GameActions grouped by ActionScope *@
+            @foreach (ActionScope scope in OrderedScopes)
+            {
+                ActionScope capturedScope = scope;
+                GameAction[] scopeActions = GameActionMetadata.AllActions
+                    .Where(a => a.GetScope() == capturedScope)
+                    .ToArray();
+
+                <MudPaper Outlined="true" Class="@(Compact ? "pa-3" : "hypera-section-card")">
+                    <MudText Typo="Typo.subtitle1" Style="font-weight: 600;" Class="mb-2">
+                        @Ui.T($"settings.input.scope.{capturedScope}")
+                    </MudText>
+
+                    <div style="overflow-x: auto;">
+                        <table class="hypera-binding-table">
+                            <thead>
+                                <tr>
+                                    <th style="width: 28%;">@Ui.T("settings.input.binding.columnAction")</th>
+                                    <th style="width: 34%;">@Ui.T("settings.input.binding.columnKeyboard")</th>
+                                    <th style="width: 30%;">@Ui.T("settings.input.binding.columnGamepad")</th>
+                                    <th style="width: 8%;"></th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                @foreach (GameAction action in scopeActions)
+                                {
+                                    GameAction act = action;
+                                    IReadOnlyList<KeyChord> kbList = effective.GetKeyboardBindings(act);
+                                    IReadOnlyList<GamepadBinding> gpList = effective.GetGamepadBindings(act);
+                                    bool isKbModified = _draft.KeyboardOverrides is not null && _draft.KeyboardOverrides.ContainsKey(act);
+                                    bool isGpModified = _draft.GamepadOverrides is not null && _draft.GamepadOverrides.ContainsKey(act);
+                                    bool capturingKb = _captureTarget is { IsGamepad: false } ck && ck.Action == act;
+                                    bool capturingGp = _captureTarget is { IsGamepad: true } cg && cg.Action == act;
+                                    BindingValidationIssue[] actionIssues = issues.Where(i => i.Action == act).ToArray();
+
+                                    <tr>
+                                        <td>
+                                            <div class="d-flex flex-column">
+                                                <div class="d-flex align-center gap-1">
+                                                    <span style="font-weight: 500;">@Ui.T($"settings.input.action.{act}")</span>
+                                                    @if (isKbModified || isGpModified)
+                                                    {
+                                                        <MudChip T="string"
+                                                                 Size="Size.Small"
+                                                                 Variant="Variant.Text"
+                                                                 Color="Color.Info"
+                                                                 Class="ma-0 pa-0"
+                                                                 Style="height: 18px; font-size: 0.66rem;">
+                                                            @Ui.T("settings.input.binding.modified")
+                                                        </MudChip>
+                                                    }
+                                                </div>
+                                                @foreach (BindingValidationIssue issue in actionIssues)
+                                                {
+                                                    string text = FormatIssue(issue);
+                                                    <MudText Typo="Typo.caption"
+                                                             Color="@(issue.Severity == BindingValidationSeverity.Error ? Color.Error : Color.Warning)"
+                                                             Style="font-size: 0.71rem; line-height: 1.25;">
+                                                        @text
+                                                    </MudText>
+                                                }
+                                            </div>
+                                        </td>
+
+                                        @* Keyboard Bindings Column *@
+                                        <td>
+                                            <div class="hypera-binding-chips">
+                                                @if (kbList.Count == 0 && !capturingKb)
+                                                {
+                                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                                        @Ui.T("settings.input.binding.unbound")
+                                                    </MudText>
+                                                }
+                                                @for (int i = 0; i < kbList.Count; i++)
+                                                {
+                                                    KeyChord chord = kbList[i];
+                                                    <MudChip T="string"
+                                                             Size="Size.Small"
+                                                             Variant="Variant.Outlined"
+                                                             Color="@(isKbModified ? Color.Primary : Color.Default)"
+                                                             Class="ma-0 hypera-mono"
+                                                             Style="height: 24px; font-size: 0.74rem;"
+                                                             OnClose="@(() => RemoveKeyboardChord(act, chord))"
+                                                             CloseIcon="@Icons.Material.Filled.Close">
+                                                        @chord.ToDisplayLabel()
+                                                    </MudChip>
+                                                }
+
+                                                @if (capturingKb)
+                                                {
+                                                    <span class="hypera-binding-capture-pill">
+                                                        @Ui.T("settings.input.binding.pressKey")
+                                                    </span>
+                                                }
+                                                else
+                                                {
+                                                    <MudIconButton Icon="@Icons.Material.Filled.Add"
+                                                                   Size="Size.Small"
+                                                                   Style="padding: 2px;"
+                                                                   title="@Ui.T("settings.input.binding.add")"
+                                                                   OnClick="@(() => BeginKeyboardCaptureAsync(act))" />
+                                                    @if (kbList.Count > 0)
+                                                    {
+                                                        <MudIconButton Icon="@Icons.Material.Filled.Clear"
+                                                                       Size="Size.Small"
+                                                                       Style="padding: 2px;"
+                                                                       title="@Ui.T("settings.input.binding.clear")"
+                                                                       OnClick="@(() => ClearKeyboardAction(act))" />
+                                                    }
+                                                }
+                                            </div>
+                                        </td>
+
+                                        @* Gamepad Bindings Column *@
+                                        <td>
+                                            <div class="hypera-binding-chips">
+                                                @if (gpList.Count == 0 && !capturingGp)
+                                                {
+                                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                                        @Ui.T("settings.input.binding.unbound")
+                                                    </MudText>
+                                                }
+                                                @for (int i = 0; i < gpList.Count; i++)
+                                                {
+                                                    GamepadBinding binding = gpList[i];
+                                                    <MudChip T="string"
+                                                             Size="Size.Small"
+                                                             Variant="Variant.Outlined"
+                                                             Color="@(isGpModified ? Color.Secondary : Color.Default)"
+                                                             Class="ma-0 hypera-mono"
+                                                             Style="height: 24px; font-size: 0.74rem;"
+                                                             OnClose="@(() => RemoveGamepadBinding(act, binding))"
+                                                             CloseIcon="@Icons.Material.Filled.Close">
+                                                        @binding.ToDisplayLabel(_draft.GamepadLayout)
+                                                    </MudChip>
+                                                }
+
+                                                @if (capturingGp)
+                                                {
+                                                    <span class="hypera-binding-capture-pill">
+                                                        @Ui.T("settings.input.binding.pressGamepad")
+                                                    </span>
+                                                }
+                                                else
+                                                {
+                                                    <MudIconButton Icon="@Icons.Material.Filled.Add"
+                                                                   Size="Size.Small"
+                                                                   Style="padding: 2px;"
+                                                                   Disabled="@(!_draft.GamepadEnabled)"
+                                                                   title="@Ui.T("settings.input.binding.add")"
+                                                                   OnClick="@(() => BeginGamepadCaptureAsync(act))" />
+                                                    @if (gpList.Count > 0)
+                                                    {
+                                                        <MudIconButton Icon="@Icons.Material.Filled.Clear"
+                                                                       Size="Size.Small"
+                                                                       Style="padding: 2px;"
+                                                                       Disabled="@(!_draft.GamepadEnabled)"
+                                                                       title="@Ui.T("settings.input.binding.clear")"
+                                                                       OnClick="@(() => ClearGamepadAction(act))" />
+                                                    }
+                                                }
+                                            </div>
+                                        </td>
+
+                                        <td style="text-align: right;">
+                                            <MudButton Variant="Variant.Text"
+                                                       Size="Size.Small"
+                                                       Disabled="@(!isKbModified && !isGpModified)"
+                                                       Style="min-width: 0; padding: 2px 6px; font-size: 0.72rem;"
+                                                       OnClick="@(() => ResetAction(act))">
+                                                @Ui.T("settings.input.resetAction")
+                                            </MudButton>
+                                        </td>
+                                    </tr>
+                                }
+                            </tbody>
+                        </table>
+                    </div>
+                </MudPaper>
+            }
+
+            @* 4. Backup, Import / Export & Reset to Defaults *@
+            <MudPaper Outlined="true" Class="@(Compact ? "pa-3" : "hypera-section-card")">
+                <MudText Typo="Typo.subtitle2" Style="font-weight: 600;" Class="mb-2">
+                    @Ui.T("settings.input.section.importExport")
+                </MudText>
+                <div class="d-flex flex-wrap align-center gap-2">
+                    <MudButton Variant="Variant.Outlined"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.Download"
+                               OnClick="@ExportJsonAsync">
+                        @Ui.T("settings.input.exportJson")
+                    </MudButton>
+
+                    <label class="mud-button-root mud-button mud-button-outlined mud-button-outlined-default mud-button-outlined-size-small mud-ripple"
+                           style="cursor: pointer; display: inline-flex; align-items: center; gap: 6px; height: 30.75px; padding: 4px 10px;">
+                        <MudIcon Icon="@Icons.Material.Filled.Upload" Size="Size.Small" />
+                        <span>@Ui.T("settings.input.importJson")</span>
+                        <InputFile OnChange="@ImportJsonAsync" accept=".json,application/json" style="display: none;" />
+                    </label>
+
+                    <MudSpacer />
+
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Warning"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.RestartAlt"
+                               OnClick="@ResetDefaultsAsync">
+                        @Ui.T("settings.input.resetDefaults")
+                    </MudButton>
+                </div>
+            </MudPaper>
+
+            @if (ShowActionButtons)
+            {
+                <div class="d-flex justify-end">
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               StartIcon="@Icons.Material.Filled.Save"
+                               Disabled="@(_saving || hasErrors)"
+                               OnClick="@SaveAsync">
+                        @Ui.T("settings.input.save")
+                    </MudButton>
+                </div>
+            }
+        </MudStack>
+    }
+</div>
+
+@code {
+    private static readonly ActionScope[] OrderedScopes =
+    [
+        ActionScope.GameplayNav,
+        ActionScope.Scroll,
+        ActionScope.StateAndHistory,
+        ActionScope.HostChrome,
+    ];
+
+    private const long MaxImportFileBytes = 128 * 1024;
+
+    [Parameter, EditorRequired]
+    public Guid UserId { get; set; }
+
+    [Parameter]
+    public InputPreferences? InitialPreferences { get; set; }
+
+    [Parameter]
+    public bool Compact { get; set; }
+
+    [Parameter]
+    public bool ShowActionButtons { get; set; } = true;
+
+    [Parameter]
+    public EventCallback<InputPreferences> OnSaved { get; set; }
+
+    [Parameter]
+    public EventCallback<bool> OnCapturingChanged { get; set; }
+
+    private InputPreferences _draft = new();
+    private bool _loading = true;
+    private bool _saving;
+    private int _connectedGamepads;
+    private int _gpSubId;
+    private (GameAction Action, bool IsGamepad)? _captureTarget;
+    private DotNetObjectReference<InputSettingsEditor>? _selfRef;
+    private bool _disposed;
+
+    private HostPlatformPreset PlatformPreset => PlatformProvider.PlatformPreset;
+
+    public bool IsSaving => _saving;
+
+    public bool IsCapturing => _captureTarget is not null;
+
+    public bool HasValidationErrors =>
+        InputBindingValidator.HasErrors(
+            InputBindingValidator.Validate(_draft, PlatformPreset, checkBrowserReserved: PlatformPreset == HostPlatformPreset.Web));
+
+    protected override async Task OnInitializedAsync()
+    {
+        if (InitialPreferences is not null)
+        {
+            _draft = InitialPreferences.Clone().Normalize();
+        }
+        else if (UserId != Guid.Empty)
+        {
+            _draft = (await AuthService.GetInputPreferencesAsync(UserId)).Clone().Normalize();
+        }
+        else
+        {
+            _draft = new InputPreferences();
+        }
+
+        _loading = false;
+    }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (firstRender && !_disposed)
+        {
+            _selfRef = DotNetObjectReference.Create(this);
+            try
+            {
+                _connectedGamepads = await Js.InvokeAsync<int>("hyperaInput.getConnectedGamepadCount");
+                _gpSubId = await Js.InvokeAsync<int>("hyperaInput.subscribeGamepadCount", _selfRef, nameof(OnGamepadCountChanged));
+                StateHasChanged();
+            }
+            catch
+            {
+                // Ignore when JS interop is unavailable (e.g. prerender or headless test)
+            }
+        }
+    }
+
+    [JSInvokable]
+    public void OnGamepadCountChanged(int count)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _connectedGamepads = Math.Max(0, count);
+        _ = InvokeAsync(StateHasChanged);
+    }
+
+    private void OnGamepadLayoutChanged(GamepadLayoutPreset layout)
+    {
+        _draft.ApplyGamepadLayoutPreset(layout, clearFaceButtonOverrides: true);
+    }
+
+    private void SwapConfirmCancelPreset()
+    {
+        GamepadLayoutPreset next = _draft.GamepadLayout == GamepadLayoutPreset.Xbox
+            ? GamepadLayoutPreset.Nintendo
+            : GamepadLayoutPreset.Xbox;
+        _draft.ApplyGamepadLayoutPreset(next, clearFaceButtonOverrides: true);
+        string label = next == GamepadLayoutPreset.Nintendo
+            ? Ui.T("settings.input.gamepad.layoutNintendo")
+            : Ui.T("settings.input.gamepad.layoutXbox");
+        Snackbar.Add(Ui.T("settings.input.gamepad.presetApplied", label), Severity.Info);
+    }
+
+    private void ApplySaveStateChordsPreset()
+    {
+        _draft.ApplyGamepadSaveStateChordPreset(true);
+        Snackbar.Add(
+            Ui.T("settings.input.gamepad.presetApplied", Ui.T("settings.input.gamepad.presetSaveStateChords")),
+            Severity.Info);
+    }
+
+    private async Task BeginKeyboardCaptureAsync(GameAction action)
+    {
+        await CancelCaptureAsync();
+        _selfRef ??= DotNetObjectReference.Create(this);
+        _captureTarget = (action, false);
+        await OnCapturingChanged.InvokeAsync(true);
+        try
+        {
+            await Js.InvokeVoidAsync("hyperaInput.startKeyCapture", _selfRef, nameof(OnKeyCapturedAsync));
+        }
+        catch
+        {
+            _captureTarget = null;
+            await OnCapturingChanged.InvokeAsync(false);
+        }
+    }
+
+    private async Task BeginGamepadCaptureAsync(GameAction action)
+    {
+        await CancelCaptureAsync();
+        _selfRef ??= DotNetObjectReference.Create(this);
+        _captureTarget = (action, true);
+        await OnCapturingChanged.InvokeAsync(true);
+        try
+        {
+            await Js.InvokeVoidAsync("hyperaInput.startGamepadCapture", _selfRef, nameof(OnGamepadCapturedAsync));
+        }
+        catch
+        {
+            _captureTarget = null;
+            await OnCapturingChanged.InvokeAsync(false);
+        }
+    }
+
+    public async Task CancelCaptureAsync()
+    {
+        bool wasCapturing = _captureTarget is not null;
+        _captureTarget = null;
+        try
+        {
+            await Js.InvokeVoidAsync("hyperaInput.stopCapture");
+        }
+        catch
+        {
+            // Ignore teardown errors
+        }
+
+        if (wasCapturing)
+        {
+            await OnCapturingChanged.InvokeAsync(false);
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnKeyCapturedAsync(CapturedKeyPayload payload)
+    {
+        if (_disposed || _captureTarget is not { IsGamepad: false } target)
+        {
+            return;
+        }
+
+        _captureTarget = null;
+        await OnCapturingChanged.InvokeAsync(false);
+
+        if (string.IsNullOrWhiteSpace(payload.Code) || KeyChord.IsModifierOnlyCode(payload.Code))
+        {
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        KeyModifiers mods = KeyModifiers.None;
+        if (payload.Ctrl) mods |= KeyModifiers.Ctrl;
+        if (payload.Alt) mods |= KeyModifiers.Alt;
+        if (payload.Shift) mods |= KeyModifiers.Shift;
+        if (payload.Meta) mods |= KeyModifiers.Meta;
+
+        var chord = new KeyChord(payload.Code, mods);
+        if (!chord.IsEmpty)
+        {
+            EffectiveInputBindings eff = _draft.ResolveEffectiveBindings(PlatformPreset);
+            var list = eff.GetKeyboardBindings(target.Action).ToList();
+            if (!list.Contains(chord))
+            {
+                list.Add(chord);
+                _draft.SetKeyboardOverride(target.Action, list, pruneAgainstPlatform: PlatformPreset);
+            }
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    [JSInvokable]
+    public async Task OnGamepadCapturedAsync(CapturedGamepadPayload payload)
+    {
+        if (_disposed || _captureTarget is not { IsGamepad: true } target)
+        {
+            return;
+        }
+
+        _captureTarget = null;
+        await OnCapturingChanged.InvokeAsync(false);
+
+        if (payload.Button is < 0 or > 15)
+        {
+            await InvokeAsync(StateHasChanged);
+            return;
+        }
+
+        GamepadButton? mod = payload.Modifier is >= 0 and <= 15 && payload.Modifier.Value != payload.Button
+            ? (GamepadButton)payload.Modifier.Value
+            : null;
+        var binding = new GamepadBinding((GamepadButton)payload.Button, mod);
+
+        EffectiveInputBindings eff = _draft.ResolveEffectiveBindings(PlatformPreset);
+        var list = eff.GetGamepadBindings(target.Action).ToList();
+        if (!list.Contains(binding))
+        {
+            list.Add(binding);
+            _draft.SetGamepadOverride(target.Action, list, pruneIfMatchesDefault: true);
+        }
+
+        await InvokeAsync(StateHasChanged);
+    }
+
+    private void RemoveKeyboardChord(GameAction action, KeyChord chord)
+    {
+        EffectiveInputBindings eff = _draft.ResolveEffectiveBindings(PlatformPreset);
+        List<KeyChord> remaining = eff.GetKeyboardBindings(action).Where(c => c != chord).ToList();
+        _draft.SetKeyboardOverride(action, remaining, pruneAgainstPlatform: PlatformPreset);
+    }
+
+    private void ClearKeyboardAction(GameAction action)
+    {
+        _draft.SetKeyboardOverride(action, [], pruneAgainstPlatform: PlatformPreset);
+    }
+
+    private void RemoveGamepadBinding(GameAction action, GamepadBinding binding)
+    {
+        EffectiveInputBindings eff = _draft.ResolveEffectiveBindings(PlatformPreset);
+        List<GamepadBinding> remaining = eff.GetGamepadBindings(action).Where(b => b != binding).ToList();
+        _draft.SetGamepadOverride(action, remaining, pruneIfMatchesDefault: true);
+    }
+
+    private void ClearGamepadAction(GameAction action)
+    {
+        _draft.SetGamepadOverride(action, [], pruneIfMatchesDefault: true);
+    }
+
+    private void ResetAction(GameAction action)
+    {
+        _draft.SetKeyboardOverride(action, null);
+        _draft.SetGamepadOverride(action, null);
+    }
+
+    private async Task ResetDefaultsAsync()
+    {
+        await CancelCaptureAsync();
+        bool? confirmed = await DialogService.ShowMessageBox(
+            Ui.T("settings.input.resetDefaults"),
+            Ui.T("settings.input.msg.resetConfirm"),
+            yesText: Ui.T("settings.input.resetDefaults"),
+            cancelText: Ui.T("settings.input.cancel"));
+
+        if (confirmed == true)
+        {
+            _draft.ResetToDefaults();
+            Snackbar.Add(Ui.T("settings.input.msg.resetDone"), Severity.Info);
+            StateHasChanged();
+        }
+    }
+
+    private async Task ExportJsonAsync()
+    {
+        string json = InputPreferencesSerializer.Serialize(_draft.Clone().Normalize(), indented: true);
+        try
+        {
+            await Js.InvokeVoidAsync("hyperaInput.downloadTextFile", "hypera-input-preferences.json", json, "application/json;charset=utf-8");
+            Snackbar.Add(Ui.T("settings.input.msg.exportSuccess"), Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(Ui.T("settings.input.msg.saveFailed", ex.Message), Severity.Error);
+        }
+    }
+
+    private async Task ImportJsonAsync(InputFileChangeEventArgs e)
+    {
+        await CancelCaptureAsync();
+        IBrowserFile? file = e.File;
+        if (file is null || file.Size <= 0 || file.Size > MaxImportFileBytes)
+        {
+            Snackbar.Add(Ui.T("settings.input.msg.importInvalidJson"), Severity.Error);
+            return;
+        }
+
+        try
+        {
+            await using Stream stream = file.OpenReadStream(MaxImportFileBytes);
+            using var reader = new StreamReader(stream, Encoding.UTF8, detectEncodingFromByteOrderMarks: true);
+            string raw = await reader.ReadToEndAsync();
+            if (!InputPreferencesSerializer.TryDeserialize(raw, out InputPreferences imported))
+            {
+                Snackbar.Add(Ui.T("settings.input.msg.importInvalidJson"), Severity.Error);
+                return;
+            }
+
+            _draft = imported.Clone().Normalize();
+            Snackbar.Add(Ui.T("settings.input.msg.importSuccess"), Severity.Success);
+            StateHasChanged();
+        }
+        catch
+        {
+            Snackbar.Add(Ui.T("settings.input.msg.importInvalidJson"), Severity.Error);
+        }
+    }
+
+    public async Task<InputPreferences?> SaveAsync()
+    {
+        await CancelCaptureAsync();
+        if (HasValidationErrors)
+        {
+            Snackbar.Add(Ui.T("settings.input.validation.hasConflicts"), Severity.Error);
+            return null;
+        }
+
+        if (UserId == Guid.Empty)
+        {
+            return null;
+        }
+
+        _saving = true;
+        StateHasChanged();
+        try
+        {
+            InputPreferences saved = await AuthService.UpdateInputPreferencesAsync(UserId, _draft);
+            _draft = saved.Clone().Normalize();
+            await Ui.RefreshUserAsync();
+            Snackbar.Add(Ui.T("settings.input.msg.saved"), Severity.Success);
+            await OnSaved.InvokeAsync(saved);
+            return saved;
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(Ui.T("settings.input.msg.saveFailed", ex.Message), Severity.Error);
+            return null;
+        }
+        finally
+        {
+            _saving = false;
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        }
+    }
+
+    private string FormatIssue(BindingValidationIssue issue) => issue.Code switch
+    {
+        BindingIssueCode.DuplicateKeyboardInScope or BindingIssueCode.DuplicateGamepadInScope =>
+            issue.ConflictingAction.HasValue
+                ? Ui.T(
+                    "settings.input.validation.conflict",
+                    issue.BindingDisplay,
+                    Ui.T($"settings.input.action.{issue.ConflictingAction.Value}"),
+                    Ui.T($"settings.input.scope.{issue.Action.GetScope()}"))
+                : issue.Message,
+        BindingIssueCode.BarePrintableGlobalHotkey =>
+            Ui.T("settings.input.validation.barePrintable", issue.BindingDisplay),
+        BindingIssueCode.BrowserReservedKey =>
+            Ui.T("settings.input.validation.browserReserved", issue.BindingDisplay),
+        _ => issue.Message,
+    };
+
+    public async ValueTask DisposeAsync()
+    {
+        _disposed = true;
+        try
+        {
+            await Js.InvokeVoidAsync("hyperaInput.stopCapture");
+        }
+        catch
+        {
+            // Ignore teardown errors
+        }
+
+        if (_gpSubId > 0)
+        {
+            try
+            {
+                await Js.InvokeVoidAsync("hyperaInput.unsubscribeGamepadCount", _gpSubId);
+            }
+            catch
+            {
+                // Ignore teardown errors
+            }
+
+            _gpSubId = 0;
+        }
+
+        _selfRef?.Dispose();
+        _selfRef = null;
+    }
+
+    public sealed record CapturedKeyPayload(string Code, bool Ctrl, bool Alt, bool Shift, bool Meta);
+
+    public sealed record CapturedGamepadPayload(int Button, int? Modifier);
+}

@@ -1,7 +1,6 @@
 using System.Globalization;
 using Hypera.Persistence;
 using Hypera.Web.UI.Services;
-using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 using MudBlazor;
 
@@ -9,10 +8,6 @@ namespace Hypera.Web.UI.Pages;
 
 public partial class PlayStage
 {
-    private const string SaveStateJsModulePath = "./_content/Hypera.Web.UI/hyperaSaveStates.js";
-
-    private IJSObjectReference? _saveStateJsModule;
-    private bool _saveStateHotkeysRegistered;
     private bool _saveStateLoading;
     private bool _saveSlotMenuOpen;
     private Guid _saveStateInitializedAppId;
@@ -27,13 +22,17 @@ public partial class PlayStage
 
     private bool CanLoadCurrentSaveSlot => !_busy && HasActiveSaveStateSession && CurrentSaveStateSlot.Exists;
 
-    private string SaveHotkeyLabel => SaveStateClient.UseDesktopHotkeys ? "F2" : "Alt+Shift+S";
+    private string SaveHotkeyLabel =>
+        ResolveActionHotkeyLabel(Hypera.Input.Models.GameAction.SaveState, SaveStateClient.UseDesktopHotkeys ? "F2" : "Alt+Shift+S");
 
-    private string LoadHotkeyLabel => SaveStateClient.UseDesktopHotkeys ? "F4" : "Alt+Shift+L";
+    private string LoadHotkeyLabel =>
+        ResolveActionHotkeyLabel(Hypera.Input.Models.GameAction.LoadState, SaveStateClient.UseDesktopHotkeys ? "F4" : "Alt+Shift+L");
 
-    private string PrevSlotHotkeyLabel => SaveStateClient.UseDesktopHotkeys ? "F6" : "Alt+Shift+[";
+    private string PrevSlotHotkeyLabel =>
+        ResolveActionHotkeyLabel(Hypera.Input.Models.GameAction.SaveSlotPrev, SaveStateClient.UseDesktopHotkeys ? "F6" : "Alt+Shift+[");
 
-    private string NextSlotHotkeyLabel => SaveStateClient.UseDesktopHotkeys ? "F7" : "Alt+Shift+]";
+    private string NextSlotHotkeyLabel =>
+        ResolveActionHotkeyLabel(Hypera.Input.Models.GameAction.SaveSlotNext, SaveStateClient.UseDesktopHotkeys ? "F7" : "Alt+Shift+]");
 
     private string SlotButtonLabel =>
         CurrentSaveStateSlot.Exists
@@ -91,21 +90,6 @@ public partial class PlayStage
         if (_disposed || !Ui.IsAuthenticated || _selfRef is null)
         {
             return;
-        }
-
-        if (!_saveStateHotkeysRegistered)
-        {
-            _saveStateHotkeysRegistered = true;
-            try
-            {
-                _saveStateJsModule ??= await Js.InvokeAsync<IJSObjectReference>("import", SaveStateJsModulePath);
-                await _saveStateJsModule.InvokeVoidAsync("registerHotkeys", _selfRef, SaveStateClient.UseDesktopHotkeys);
-            }
-            catch
-            {
-                // Ignore if JS runtime or module is temporarily unavailable
-                _saveStateHotkeysRegistered = false;
-            }
         }
 
         Guid userId = Ui.CurrentUser!.Id;
@@ -402,27 +386,6 @@ public partial class PlayStage
         }
     }
 
-    private bool IsSaveStateShortcutKey(KeyboardEventArgs e)
-    {
-        if (SaveStateClient.UseDesktopHotkeys)
-        {
-            if (!e.CtrlKey && !e.AltKey && !e.MetaKey && !e.ShiftKey)
-            {
-                return e.Code is "F2" or "F4" or "F6" or "F7"
-                    || e.Key is "F2" or "F4" or "F6" or "F7";
-            }
-
-            return false;
-        }
-
-        if (e.AltKey && e.ShiftKey && !e.CtrlKey && !e.MetaKey)
-        {
-            return e.Code is "KeyS" or "KeyL" or "BracketLeft" or "BracketRight";
-        }
-
-        return false;
-    }
-
     private string FormatSlotHeader(PlayStageSaveStateSlot slot)
     {
         string baseLabel = $"Slot {slot.SlotIndex}";
@@ -477,34 +440,5 @@ public partial class PlayStage
         return en;
     }
 
-    private async Task DisposeSaveStatesAsync()
-    {
-        if (_saveStateJsModule is not null)
-        {
-            try
-            {
-                if (_saveStateHotkeysRegistered)
-                {
-                    await _saveStateJsModule.InvokeVoidAsync("unregisterHotkeys");
-                }
-            }
-            catch
-            {
-                // Ignore JS disconnection errors during circuit teardown
-            }
-
-            try
-            {
-                await _saveStateJsModule.DisposeAsync();
-            }
-            catch
-            {
-                // Ignore JS module dispose errors during circuit teardown
-            }
-
-            _saveStateJsModule = null;
-        }
-
-        _saveStateHotkeysRegistered = false;
-    }
+    private Task DisposeSaveStatesAsync() => Task.CompletedTask;
 }

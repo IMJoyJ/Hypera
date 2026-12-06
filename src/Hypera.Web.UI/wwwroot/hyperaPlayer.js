@@ -253,23 +253,12 @@
                 dotNetRef.invokeMethodAsync("OnDocumentFullscreenChanged", active).catch(() => {});
             };
 
-            const onKeyDown = (ev) => {
-                if (ev.key === "F11") {
-                    ev.preventDefault();
-                    dotNetRef.invokeMethodAsync("OnFullscreenShortcutAsync").catch(() => {});
-                } else if (ev.key === "Escape") {
-                    dotNetRef.invokeMethodAsync("OnEscapeShortcutAsync").catch(() => {});
-                }
-            };
-
             document.addEventListener("fullscreenchange", onFullscreenChange);
             document.addEventListener("webkitfullscreenchange", onFullscreenChange);
-            window.addEventListener("keydown", onKeyDown, true);
 
             fullscreenCleanup = () => {
                 document.removeEventListener("fullscreenchange", onFullscreenChange);
                 document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
-                window.removeEventListener("keydown", onKeyDown, true);
             };
         },
 

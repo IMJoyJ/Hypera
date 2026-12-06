@@ -11,9 +11,10 @@
         <MudText Typo="Typo.h5" Style="font-weight: 600;">@Ui.T("settings.title")</MudText>
     </div>
 
-    <MudStack Spacing="4">
+    <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pt-4">
         @* 1. Appearance, Language & Version Resolution *@
-        <MudPaper Outlined="true" Class="hypera-section-card">
+        <MudTabPanel Text="@Ui.T("settings.sectionGeneral")" Icon="@Icons.Material.Filled.Tune">
+            <MudPaper Outlined="true" Class="hypera-section-card">
             <MudText Typo="Typo.subtitle1" Style="font-weight: 600;" Class="mb-3">
                 @Ui.T("settings.sectionGeneral")
             </MudText>
@@ -152,12 +153,22 @@
                     </MudButton>
                 </div>
             }
-        </MudPaper>
+            </MudPaper>
+        </MudTabPanel>
 
-        @* 2. Default Compiler Options & Runtime Configuration (Local Admin / Server Admin) *@
+        @* 2. Input & Controls (Keyboard Mode, Gamepad, Hotkeys, OSK) *@
+        @if (Ui.IsAuthenticated)
+        {
+            <MudTabPanel Text="@Ui.T("settings.input.title")" Icon="@Icons.Material.Filled.SportsEsports">
+                <InputSettingsEditor UserId="@Ui.CurrentUser!.Id" />
+            </MudTabPanel>
+        }
+
+        @* 3. Default Compiler Options & Runtime Configuration (Local Admin / Server Admin) *@
         @if (Ui.IsAuthenticated && (Ui.IsLocalSingleUser || Ui.IsAdmin))
         {
-            <MudPaper Outlined="true" Class="hypera-section-card">
+            <MudTabPanel Text="@Ui.T("settings.sectionCompiler")" Icon="@Icons.Material.Filled.Build">
+                <MudPaper Outlined="true" Class="hypera-section-card">
                 <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">
                     @Ui.T("settings.sectionCompiler")
                 </MudText>
@@ -225,9 +236,10 @@
                         @Ui.T("settings.saveCompilerAndRuntime")
                     </MudButton>
                 </div>
-            </MudPaper>
+                </MudPaper>
+            </MudTabPanel>
         }
-    </MudStack>
+    </MudTabs>
 </MudContainer>
 
 @code {

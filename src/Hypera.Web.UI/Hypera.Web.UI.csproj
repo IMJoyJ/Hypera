@@ -10,6 +10,7 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
+    <ProjectReference Include="..\Hypera.Input\Hypera.Input.csproj" />
     <ProjectReference Include="..\Hypera.Platform\Hypera.Platform.csproj" />
   </ItemGroup>
   <ItemGroup>

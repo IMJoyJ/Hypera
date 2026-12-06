@@ -2,10 +2,15 @@
 @using System.Globalization
 @implements IAsyncDisposable
 @inject UiSessionState Ui
+@inject IAuthService AuthService
 @inject IAppCatalogService CatalogService
 @inject IRuntimeSessionManager SessionManager
+@inject IPlaySessionActiveTracker PlaySessionTracker
+@inject IOskCandidateEngine OskCandidateEngine
+@inject IHostInputPlatformProvider InputPlatformProvider
 @inject IHostWindowService HostWindow
 @inject IPlayStageSaveStateClient SaveStateClient
+@inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject IJSRuntime Js
 @inject NavigationManager Navigation
@@ -200,6 +205,12 @@
                 </ChildContent>
             </MudMenu>
 
+            <MudTooltip Text="@Ui.T("settings.input.toolbarTooltip")">
+                <MudIconButton Icon="@Icons.Material.Filled.Settings"
+                               Size="Size.Small"
+                               OnClick="@OpenInputSettingsDialogAsync" />
+            </MudTooltip>
+
             <MudTooltip Text="@Ui.T("saves.title")">
                 <MudIconButton Icon="@Icons.Material.Filled.Save"
                                Size="Size.Small"
@@ -307,6 +318,13 @@
                                title="@(_muted ? Ui.T("player.unmute") : Ui.T("player.mute"))"
                                OnClick="@ToggleMuteAsync" />
 
+                <MudIconButton Icon="@Icons.Material.Filled.Settings"
+                               Size="Size.Small"
+                               Color="Color.Inherit"
+                               Style="color: #E2E8F0;"
+                               title="@Ui.T("settings.input.toolbarTooltip")"
+                               OnClick="@OpenInputSettingsDialogAsync" />
+
                 <MudIconButton Icon="@Icons.Material.Filled.Save"
                                Size="Size.Small"
                                Color="Color.Inherit"
@@ -347,7 +365,6 @@
                      @ref="_stageRef"
                      style="@($"width:{vp.LogicalWidth}px;height:{vp.LogicalHeight}px;background-color:{bgCss};")"
                      @onclick="@OnStageClickAsync"
-                     @onkeydown="@OnStageKeyDownAsync"
                      @onwheel="@OnStageWheelAsync"
                      @onwheel:preventDefault="true">
 
@@ -421,8 +438,29 @@
                                 break;
                         }
                     }
+
+                    @* Zero-latency JS-positioned focus ring (#14b8a6) & software virtual cursor *@
+                    <div class="hypera-focus-ring" @ref="_focusRingRef" style="display:none;" aria-hidden="true"></div>
+                    <div class="hypera-virtual-cursor" @ref="_cursorRef" style="display:none;" aria-hidden="true">
+                        <svg width="22" height="22" viewBox="0 0 22 22" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M2 2L8.5 19L11.5 12.2L18.5 9.8L2 2Z" fill="#FFFFFF" stroke="#0B0F14" stroke-width="1.6" stroke-linejoin="round" />
+                            <path d="M4.2 4.2L8.7 15.8L10.9 11L15.6 9.3L4.2 4.2Z" fill="#14B8A6" fill-opacity="0.35" />
+                        </svg>
+                    </div>
                 </div>
             </div>
+
+            @if (_oskSession is { IsOpen: true } && !IsCurrentInputButtonOnly && IsValueInputPromptActive)
+            {
+                <OskOverlay Session="@_oskSession"
+                            OnKeyClicked="@OnOskKeyClickedAsync"
+                            OnTabSelected="@OnOskTabSelectedAsync"
+                            OnCandidateSelected="@OnOskCandidateSelectedAsync"
+                            OnPrevCandidatePage="@OnOskPrevCandidatePageAsync"
+                            OnNextCandidatePage="@OnOskNextCandidatePageAsync"
+                            OnToggleRomaji="@OnOskToggleRomajiAsync"
+                            OnCloseRequested="@OnOskCloseRequestedAsync" />
+            }
 
             @if (_renderState.ScrollOffsetLines > 0)
             {
@@ -456,36 +494,90 @@
             }
             else if (pending is not null && (pending.Kind == InputRequestKind.IntValue || pending.Kind == InputRequestKind.StringValue))
             {
-                <input type="text"
-                       class="hypera-play-input"
-                       @ref="_inputElRef"
-                       value="@_inputText"
-                       @oninput="@(e => _inputText = e.Value?.ToString() ?? string.Empty)"
-                       @onkeydown="@OnInputFieldKeyDownAsync"
-                       placeholder="@Ui.T("player.inputPlaceholder")"
-                       disabled="@_busy"
-                       autocomplete="off" />
+                if (IsCurrentInputButtonOnly)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @Ui.T("settings.input.badge.navTooltip")
+                    </MudText>
+                    <MudSpacer />
+                }
+                else
+                {
+                    <input type="text"
+                           class="hypera-play-input"
+                           @ref="_inputElRef"
+                           value="@_inputText"
+                           @onclick="@OnInputBoxMouseClickAsync"
+                           @oninput="@(e => _inputText = e.Value?.ToString() ?? string.Empty)"
+                           placeholder="@Ui.T("player.inputPlaceholder")"
+                           disabled="@_busy"
+                           autocomplete="off" />
 
-                <MudButton Variant="Variant.Filled"
-                           Color="Color.Primary"
-                           Size="Size.Small"
-                           Disabled="@_busy"
-                           OnClick="@SubmitTextInputAsync">
-                    @Ui.T("player.send")
-                </MudButton>
+                    <button type="button"
+                            tabindex="-1"
+                            class="hypera-inputbar-icon-btn hypera-inputbar-icon-btn-primary"
+                            title="@Ui.T("settings.input.bar.submitTooltip")"
+                            disabled="@_busy"
+                            @onmousedown:preventDefault="true"
+                            @onclick="@SubmitTextInputAsync">
+                        ↵
+                    </button>
+
+                    <button type="button"
+                            tabindex="-1"
+                            class="@(IsOskOpen ? "hypera-inputbar-icon-btn hypera-inputbar-icon-btn-active" : "hypera-inputbar-icon-btn")"
+                            title="@Ui.T("settings.input.bar.oskTooltip")"
+                            disabled="@_busy"
+                            @onmousedown:preventDefault="true"
+                            @onclick="@ToggleOskFromButton">
+                        ⌨
+                    </button>
+                }
             }
             else if (pending is not null && (pending.Kind == InputRequestKind.OneInt || pending.Kind == InputRequestKind.OneString))
             {
-                <input type="text"
-                       class="hypera-play-input"
-                       style="max-width: 220px;"
-                       @ref="_inputElRef"
-                       value="@_oneCharText"
-                       @oninput="@(e => OnOneCharChangedAsync(e.Value?.ToString() ?? string.Empty))"
-                       placeholder="@Ui.T("player.inputPlaceholder")"
-                       disabled="@_busy"
-                       maxlength="1"
-                       autocomplete="off" />
+                if (IsCurrentInputButtonOnly)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @Ui.T("settings.input.badge.navTooltip")
+                    </MudText>
+                    <MudSpacer />
+                }
+                else
+                {
+                    <input type="text"
+                           class="hypera-play-input"
+                           style="max-width: 220px;"
+                           @ref="_inputElRef"
+                           value="@_oneCharText"
+                           @onclick="@OnInputBoxMouseClickAsync"
+                           @oninput="@(e => OnOneCharChangedAsync(e.Value?.ToString() ?? string.Empty))"
+                           placeholder="@Ui.T("player.inputPlaceholder")"
+                           disabled="@_busy"
+                           maxlength="1"
+                           autocomplete="off" />
+
+                    <button type="button"
+                            tabindex="-1"
+                            class="hypera-inputbar-icon-btn hypera-inputbar-icon-btn-primary"
+                            title="@Ui.T("settings.input.bar.submitTooltip")"
+                            disabled="@_busy"
+                            @onmousedown:preventDefault="true"
+                            @onclick="@SubmitOneCharBufferOrEmptyAsync">
+                        ↵
+                    </button>
+
+                    <button type="button"
+                            tabindex="-1"
+                            class="@(IsOskOpen ? "hypera-inputbar-icon-btn hypera-inputbar-icon-btn-active" : "hypera-inputbar-icon-btn")"
+                            title="@Ui.T("settings.input.bar.oskTooltip")"
+                            disabled="@_busy"
+                            @onmousedown:preventDefault="true"
+                            @onclick="@ToggleOskFromButton">
+                        ⌨
+                    </button>
+                    <MudSpacer />
+                }
             }
             else if (pending is not null)
             {
@@ -500,6 +592,26 @@
                            OnClick="@ContinuePromptAsync">
                     @Ui.T("player.continue")
                 </MudButton>
+            }
+
+            @if (ShowNavBadge)
+            {
+                <span class="hypera-input-mode-badge" title="@Ui.T("settings.input.badge.navTooltip")">
+                    @Ui.T("settings.input.badge.nav")
+                </span>
+            }
+            else if (ShowInputBoxBadge)
+            {
+                <span class="hypera-input-mode-badge hypera-input-mode-badge-input" title="@Ui.T("settings.input.badge.inputTooltip")">
+                    @Ui.T("settings.input.badge.input")
+                </span>
+            }
+
+            @if (IsGamepadDeviceActive)
+            {
+                <span class="hypera-input-mode-badge hypera-input-mode-badge-pad" title="@Ui.T("settings.input.badge.padTooltip")">
+                    @Ui.T("settings.input.badge.pad")
+                </span>
             }
 
             @if (_showTimeoutBadge && _remainingSeconds.HasValue)
