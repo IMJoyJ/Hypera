@@ -7,7 +7,13 @@ namespace Hypera.Standalone;
 
 public sealed partial class MainForm
 {
-    private void OnClearInputClick(object? sender, EventArgs e) => _inputTextBox.Clear();
+    private void OnClearInputClick(object? sender, EventArgs e)
+    {
+        _inputTextBox.Clear();
+        _skiaView.SyncInputBuffer(string.Empty);
+    }
+
+    private void OnOpenInputSettingsClick(object? sender, EventArgs e) => OpenInputSettingsDialog();
 
     private void OnScrollToBottomClick(object? sender, EventArgs e) => _skiaView.ScrollToBottom();
 

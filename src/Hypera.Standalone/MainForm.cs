@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Windows.Forms;
 using Hypera.Configuration;
+using Hypera.Input.Models;
 using Hypera.Views.WinForms;
 
 namespace Hypera.Standalone;
@@ -15,6 +16,8 @@ public sealed partial class MainForm : Form
     private readonly StandaloneLaunchOptions _initialOptions;
     private readonly MenuStrip _menuStrip;
     private readonly ToolStripMenuItem _undoMenuItem;
+    private readonly ToolStripMenuItem _settingsMenuItem;
+    private readonly ToolStripMenuItem _scrollBottomMenuItem;
     private readonly ToolStripMenuItem _muteMenuItem;
     private readonly ToolStripMenuItem _fullscreenMenuItem;
     private readonly Panel _viewportHostPanel;
@@ -29,7 +32,11 @@ public sealed partial class MainForm : Form
     private readonly System.Windows.Forms.Timer _loadingAnimTimer;
     private readonly Stopwatch _loadingStopwatch = new();
     private readonly Panel _inputBarPanel;
-    private readonly TextBox _inputTextBox;
+    private readonly ImeAwareTextBox _inputTextBox;
+    private readonly NonSelectableButton _submitInputButton;
+    private readonly NonSelectableButton _toggleOskButton;
+    private readonly Label _inputModeBadgeLabel;
+    private readonly ToolTip _inputBarToolTip;
     private readonly Label _statusLabel;
     private readonly List<string> _inputHistory = [];
 
@@ -41,6 +48,7 @@ public sealed partial class MainForm : Form
     private int _loadGeneration;
     private bool _isLoading;
     private bool _isMenuOpen;
+    private bool _isSettingsDialogOpen;
     private int _currentLoadPercent;
     private string? _currentLoadDetail;
     private int _historyCursor = -1;
@@ -54,6 +62,8 @@ public sealed partial class MainForm : Form
     private string _windowPrefPath;
     private WindowStatePreference _windowPref;
     private UndoPreference _undoPref;
+    private InputPreferences _inputPref;
+    private Color _inputModeBadgeBorder = Color.FromArgb(20, 184, 166);
     private bool _desiredMaximized;
     private bool _hasPersistedNormalBounds;
     private bool _isWindowShown;
@@ -70,6 +80,7 @@ public sealed partial class MainForm : Form
         HyperaHostConfig hostConfig = WindowStatePreferenceStore.LoadConfig(_windowPrefPath);
         _windowPref = hostConfig.Window ?? WindowStatePreference.Default;
         _undoPref = hostConfig.Undo ?? UndoPreference.Default;
+        _inputPref = InputPreferenceStore.Load(_windowPrefPath);
         _desiredMaximized = _windowPref.IsMaximized;
         _hasPersistedNormalBounds = _windowPref.HasNormalSize;
 
@@ -127,10 +138,10 @@ public sealed partial class MainForm : Form
             exitItem,
         ]);
 
-        var editMenu = new ToolStripMenuItem("&Edit");
+        var editMenu = new ToolStripMenuItem("&" + StandaloneInputLocalization.Get("settings.input.menuEdit"));
         _undoMenuItem = new ToolStripMenuItem("&Undo Last Input", null, OnUndoLastInputClick)
         {
-            ShortcutKeys = Keys.Alt | Keys.Left,
+            ShowShortcutKeys = true,
             Enabled = false,
         };
         var copyLogItem = new ToolStripMenuItem("&Copy Console Text", null, OnCopyConsoleTextClick)
@@ -138,17 +149,26 @@ public sealed partial class MainForm : Form
             ShortcutKeys = Keys.Control | Keys.Shift | Keys.C,
         };
         var clearInputItem = new ToolStripMenuItem("Clear Input Box", null, OnClearInputClick);
-        editMenu.DropDownItems.AddRange([_undoMenuItem, new ToolStripSeparator(), copyLogItem, clearInputItem]);
+        _settingsMenuItem = new ToolStripMenuItem(StandaloneInputLocalization.Get("settings.input.menuSettings"), null, OnOpenInputSettingsClick);
+        editMenu.DropDownItems.AddRange(
+        [
+            _undoMenuItem,
+            new ToolStripSeparator(),
+            copyLogItem,
+            clearInputItem,
+            new ToolStripSeparator(),
+            _settingsMenuItem,
+        ]);
 
         var viewMenu = new ToolStripMenuItem("&View");
-        var scrollBottomItem = new ToolStripMenuItem("Scroll to Bottom", null, OnScrollToBottomClick)
+        _scrollBottomMenuItem = new ToolStripMenuItem("Scroll to Bottom", null, OnScrollToBottomClick)
         {
-            ShortcutKeys = Keys.Control | Keys.End,
+            ShowShortcutKeys = true,
         };
         var resetSizeItem = new ToolStripMenuItem("Fit Window to Logical Viewport (1:1)", null, (_, _) => FitWindowToLogicalViewport(persistPreference: true));
         _fullscreenMenuItem = new ToolStripMenuItem("&Fullscreen", null, (_, _) => ToggleFullscreen())
         {
-            ShortcutKeys = Keys.F11,
+            ShowShortcutKeys = true,
             CheckOnClick = false,
         };
         _muteMenuItem = new ToolStripMenuItem("&Mute Audio", null, (_, _) => ToggleMute())
@@ -158,7 +178,7 @@ public sealed partial class MainForm : Form
         };
         viewMenu.DropDownItems.AddRange(
         [
-            scrollBottomItem,
+            _scrollBottomMenuItem,
             resetSizeItem,
             _fullscreenMenuItem,
             new ToolStripSeparator(),
@@ -182,7 +202,7 @@ public sealed partial class MainForm : Form
         _menuStrip.MenuDeactivate += (_, _) =>
         {
             _isMenuOpen = false;
-            BeginInvoke(FocusInputTextBox);
+            BeginInvoke(() => SyncFocusForCurrentMode());
         };
 
         // 2. Center Viewport Panel: Skia canvas + right-edge scrollback bar + startup loading overlay
@@ -203,12 +223,12 @@ public sealed partial class MainForm : Form
             TabStop = false,
         };
         _scrollBar.ValueChanged += OnScrollBarValueChanged;
-        _scrollBar.MouseUp += (_, _) => BeginInvoke(FocusInputTextBox);
+        _scrollBar.MouseUp += (_, _) => BeginInvoke(() => SyncFocusForCurrentMode());
         _scrollBar.Scroll += (_, e) =>
         {
             if (e.Type == ScrollEventType.EndScroll)
             {
-                BeginInvoke(FocusInputTextBox);
+                BeginInvoke(() => SyncFocusForCurrentMode());
             }
         };
 
@@ -216,15 +236,21 @@ public sealed partial class MainForm : Form
         {
             Dock = DockStyle.Fill,
             AutoSubmitEngineInput = true,
-            FocusOnMouseDown = false,
+            FocusOnMouseDown = _inputPref.KeyboardMode == KeyboardInputMode.Modern,
             BackColor = Color.Black,
+            OskOverrideDirectories = InputPreferenceStore.ResolveOskOverrideDirectories(
+                initialOptions.Target.SaveDirectory,
+                AppContext.BaseDirectory),
+            InputPreferences = _inputPref,
         };
         _skiaView.ScrollbackChanged += (_, _) => SyncScrollBarFromView();
         _skiaView.ContentUpdated += (_, _) => OnEngineContentUpdated();
         _skiaView.EngineFaulted += OnEngineFaulted;
         _skiaView.EngineRestartRequested += (_, _) => BeginInvoke(RestartCurrentTarget);
         _skiaView.EngineCompleted += (_, _) => BeginInvoke(Close);
-        _skiaView.LogicalPointerUp += (_, _) => FocusInputTextBox();
+        _skiaView.LogicalPointerUp += (_, _) => SyncFocusForCurrentMode();
+        _skiaView.HostActionRequested += OnSkiaHostActionRequested;
+        _skiaView.InputStateChanged += (_, _) => OnSkiaInputStateChanged();
 
         // Dark-themed loading overlay displayed immediately while game bytecode/variables load asynchronously
         _loadingOverlayPanel = new Panel
@@ -306,7 +332,14 @@ public sealed partial class MainForm : Form
             Padding = new Padding(4, 3, 4, 3),
             BackColor = Color.FromArgb(18, 18, 22),
         };
-        _inputBarPanel.MouseUp += (_, _) => FocusInputTextBox();
+        _inputBarPanel.MouseUp += (_, _) => SyncFocusForCurrentMode();
+
+        _inputBarToolTip = new ToolTip
+        {
+            InitialDelay = 300,
+            ReshowDelay = 150,
+            AutoPopDelay = 5000,
+        };
 
         _statusLabel = new Label
         {
@@ -319,9 +352,68 @@ public sealed partial class MainForm : Form
             Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
             Text = "Ready",
         };
-        _statusLabel.MouseUp += (_, _) => FocusInputTextBox();
+        _statusLabel.MouseUp += (_, _) => SyncFocusForCurrentMode();
 
-        _inputTextBox = new TextBox
+        _inputModeBadgeLabel = new Label
+        {
+            Dock = DockStyle.Right,
+            AutoSize = false,
+            Width = 52,
+            TextAlign = ContentAlignment.MiddleCenter,
+            ForeColor = Color.FromArgb(45, 212, 191),
+            BackColor = Color.FromArgb(15, 23, 42),
+            Font = new Font("Segoe UI", 7.5f, FontStyle.Bold),
+            Text = StandaloneInputLocalization.Get("settings.input.badge.input"),
+            TabStop = false,
+            Visible = false,
+            UseMnemonic = false,
+        };
+        _inputModeBadgeLabel.Paint += OnInputModeBadgePaint;
+        _inputModeBadgeLabel.MouseUp += (_, _) => SyncFocusForCurrentMode();
+
+        _toggleOskButton = new NonSelectableButton
+        {
+            Dock = DockStyle.Right,
+            Width = 30,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(26, 30, 38),
+            ForeColor = Color.FromArgb(210, 220, 234),
+            Font = new Font("Segoe UI Symbol", 9.5f, FontStyle.Regular),
+            Text = "\u2328",
+            Cursor = Cursors.Hand,
+            TabStop = false,
+            UseMnemonic = false,
+            Padding = Padding.Empty,
+        };
+        _toggleOskButton.FlatAppearance.BorderColor = Color.FromArgb(52, 62, 78);
+        _toggleOskButton.FlatAppearance.BorderSize = 1;
+        _toggleOskButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(38, 48, 64);
+        _toggleOskButton.FlatAppearance.MouseDownBackColor = Color.FromArgb(20, 118, 110);
+        _toggleOskButton.Click += OnToggleOskButtonClick;
+        _inputBarToolTip.SetToolTip(_toggleOskButton, StandaloneInputLocalization.Get("settings.input.bar.oskTooltip"));
+
+        _submitInputButton = new NonSelectableButton
+        {
+            Dock = DockStyle.Right,
+            Width = 30,
+            FlatStyle = FlatStyle.Flat,
+            BackColor = Color.FromArgb(22, 48, 52),
+            ForeColor = Color.FromArgb(94, 234, 212),
+            Font = new Font("Segoe UI Symbol", 9.5f, FontStyle.Bold),
+            Text = "\u21B5",
+            Cursor = Cursors.Hand,
+            TabStop = false,
+            UseMnemonic = false,
+            Padding = Padding.Empty,
+        };
+        _submitInputButton.FlatAppearance.BorderColor = Color.FromArgb(20, 148, 136);
+        _submitInputButton.FlatAppearance.BorderSize = 1;
+        _submitInputButton.FlatAppearance.MouseOverBackColor = Color.FromArgb(19, 78, 74);
+        _submitInputButton.FlatAppearance.MouseDownBackColor = Color.FromArgb(13, 148, 136);
+        _submitInputButton.Click += OnSubmitInputButtonClick;
+        _inputBarToolTip.SetToolTip(_submitInputButton, StandaloneInputLocalization.Get("settings.input.bar.submitTooltip"));
+
+        _inputTextBox = new ImeAwareTextBox
         {
             Dock = DockStyle.Fill,
             BorderStyle = BorderStyle.FixedSingle,
@@ -331,13 +423,20 @@ public sealed partial class MainForm : Form
             TabIndex = 0,
         };
         _inputTextBox.KeyDown += OnInputTextBoxKeyDown;
+        _inputTextBox.KeyUp += OnInputTextBoxKeyUp;
         _inputTextBox.KeyPress += OnInputTextBoxKeyPress;
         _inputTextBox.TextChanged += OnInputTextBoxTextChanged;
         _inputTextBox.MouseWheel += OnInputTextBoxMouseWheel;
+        _inputTextBox.MouseDown += OnInputTextBoxMouseDown;
 
+        // Right-docked controls are ordered innermost-to-outermost: [TextBox] [↵] [⌨] [BADGE] [Slot] [Status]
         _inputBarPanel.Controls.Add(_inputTextBox);
+        _inputBarPanel.Controls.Add(_submitInputButton);
+        _inputBarPanel.Controls.Add(_toggleOskButton);
+        _inputBarPanel.Controls.Add(_inputModeBadgeLabel);
         _inputBarPanel.Controls.Add(_saveSlotStatusLabel);
         _inputBarPanel.Controls.Add(_statusLabel);
+        ApplyInputPreferencesToUi();
         UpdateInputBarHeight();
 
         // Dock order matters in WinForms: Fill added first, then Top/Bottom
@@ -355,7 +454,7 @@ public sealed partial class MainForm : Form
                 _session.Engine.IsWindowActive = true;
             }
 
-            BeginInvoke(FocusInputTextBox);
+            BeginInvoke(() => SyncFocusForCurrentMode());
         };
         Deactivate += (_, _) =>
         {
@@ -363,6 +462,11 @@ public sealed partial class MainForm : Form
             {
                 _session.Engine.IsWindowActive = false;
                 _session.Engine.IsMouseSkip = false;
+            }
+
+            if (!_skiaView.IsCapturingBinding)
+            {
+                _skiaView.NotifyFocusLost();
             }
         };
         KeyDown += OnGlobalKeyDown;
@@ -381,11 +485,12 @@ public sealed partial class MainForm : Form
         {
             // Display the loading screen immediately so the window appears on screen without waiting for load I/O
             ShowLoadingOverlay(_initialOptions.Target);
-            _inputTextBox.Enabled = false;
+            SetInputBarInteractiveEnabled(false);
             _statusLabel.Text = "Loading...";
         }
         else
         {
+            SetInputBarInteractiveEnabled(false);
             _statusLabel.Text = "No game loaded (Ctrl+O)";
         }
     }
@@ -403,24 +508,6 @@ public sealed partial class MainForm : Form
         else
         {
             PromptOpenInitialGame();
-        }
-    }
-
-    private void FocusInputTextBox()
-    {
-        if (IsDisposed || !Visible || _isLoading || _isMenuOpen || !_inputTextBox.Enabled || !_inputTextBox.Visible)
-        {
-            return;
-        }
-
-        if (ActiveForm != this)
-        {
-            return;
-        }
-
-        if (!_inputTextBox.Focused)
-        {
-            _inputTextBox.Focus();
         }
     }
 
@@ -449,6 +536,7 @@ public sealed partial class MainForm : Form
 
         _loadingAnimTimer.Stop();
         _loadingAnimTimer.Dispose();
+        _inputBarToolTip.Dispose();
         DisposeSaveStateUi();
 
         _skiaView.StopLoop();

@@ -184,7 +184,7 @@ public sealed partial class MainForm
         DetachSaveStateSession();
         previous?.Dispose();
 
-        _inputTextBox.Enabled = false;
+        SetInputBarInteractiveEnabled(false);
         _statusLabel.Text = "Loading 0%";
         ShowLoadingOverlay(target);
 
@@ -221,13 +221,14 @@ public sealed partial class MainForm
             HideLoadingOverlay();
             _isLoading = false;
             AttachSaveStateSession(session);
-            _inputTextBox.Enabled = true;
+            SetInputBarInteractiveEnabled(true);
 
             _skiaView.Engine = session.Engine;
             _skiaView.StartLoop();
-            _inputTextBox.Clear();
+            SetInputTextBoxFromController(session.Engine.TextBoxText ?? string.Empty);
             OnEngineContentUpdated();
-            FocusInputTextBox();
+            UpdateInputBarControlsState();
+            SyncFocusForCurrentMode();
         }
         catch (OperationCanceledException)
         {
@@ -235,7 +236,7 @@ public sealed partial class MainForm
             {
                 HideLoadingOverlay();
                 _isLoading = false;
-                _inputTextBox.Enabled = true;
+                SetInputBarInteractiveEnabled(false);
                 _statusLabel.Text = "Canceled";
             }
         }
@@ -245,7 +246,7 @@ public sealed partial class MainForm
             {
                 HideLoadingOverlay();
                 _isLoading = false;
-                _inputTextBox.Enabled = true;
+                SetInputBarInteractiveEnabled(false);
                 string report = StandaloneGameSession.FormatCompileDiagnostics(compileEx);
                 _statusLabel.Text = "Compilation failed";
                 using var dlg = new DiagnosticsDialog("Hypera Compiler Diagnostics", report);
@@ -258,7 +259,7 @@ public sealed partial class MainForm
             {
                 HideLoadingOverlay();
                 _isLoading = false;
-                _inputTextBox.Enabled = true;
+                SetInputBarInteractiveEnabled(false);
                 _statusLabel.Text = "Load failed";
                 using var dlg = new DiagnosticsDialog("Failed to Load Game", ex.ToString());
                 dlg.ShowDialog(this);

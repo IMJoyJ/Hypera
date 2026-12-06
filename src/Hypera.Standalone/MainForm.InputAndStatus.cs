@@ -1,11 +1,491 @@
+using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
+using Hypera.Configuration;
+using Hypera.Input.Models;
+using Hypera.Input.State;
 using Hypera.Runtime;
+using Hypera.Views.WinForms;
 
 namespace Hypera.Standalone;
 
 public sealed partial class MainForm
 {
+    private void SetInputBarInteractiveEnabled(bool enabled)
+    {
+        _inputTextBox.Enabled = enabled;
+        _submitInputButton.Enabled = enabled;
+        UpdateOskButtonVisualState();
+    }
+
+    private void ApplyInputPreferencesToUi()
+    {
+        _skiaView.FocusOnMouseDown = _inputPref.KeyboardMode == KeyboardInputMode.Modern;
+        UpdateConfiguredMenuShortcuts();
+        UpdateInputBarControlsState();
+        SyncFocusForCurrentMode();
+    }
+
+    private void UpdateConfiguredMenuShortcuts()
+    {
+        EffectiveInputBindings effective = _skiaView.EffectiveInputBindings;
+
+        _undoMenuItem.ShortcutKeyDisplayString = WinFormsKeyMapper.FormatShortcutDisplay(effective, GameAction.Undo);
+        _saveStateNowMenuItem.ShortcutKeyDisplayString = WinFormsKeyMapper.FormatShortcutDisplay(effective, GameAction.SaveState);
+        _loadStateNowMenuItem.ShortcutKeyDisplayString = WinFormsKeyMapper.FormatShortcutDisplay(effective, GameAction.LoadState);
+        _prevSlotMenuItem.ShortcutKeyDisplayString = WinFormsKeyMapper.FormatShortcutDisplay(effective, GameAction.SaveSlotPrev);
+        _nextSlotMenuItem.ShortcutKeyDisplayString = WinFormsKeyMapper.FormatShortcutDisplay(effective, GameAction.SaveSlotNext);
+        _fullscreenMenuItem.ShortcutKeyDisplayString = WinFormsKeyMapper.FormatShortcutDisplay(effective, GameAction.ToggleFullscreen);
+        _scrollBottomMenuItem.ShortcutKeyDisplayString = WinFormsKeyMapper.FormatShortcutDisplay(effective, GameAction.ScrollToBottom);
+
+        string saveKey = FormatShortcutOrDash(effective, GameAction.SaveState);
+        string loadKey = FormatShortcutOrDash(effective, GameAction.LoadState);
+        string prevKey = FormatShortcutOrDash(effective, GameAction.SaveSlotPrev);
+        string nextKey = FormatShortcutOrDash(effective, GameAction.SaveSlotNext);
+        _saveStateToolTip.SetToolTip(
+            _saveSlotStatusLabel,
+            $"Active Save State Slot (Click: Next, Right-Click: Previous | {saveKey} Save, {loadKey} Load, {prevKey}/{nextKey} Switch)");
+    }
+
+    private static string FormatShortcutOrDash(EffectiveInputBindings effective, GameAction action)
+    {
+        string label = WinFormsKeyMapper.FormatShortcutDisplay(effective, action);
+        return string.IsNullOrEmpty(label) ? "--" : label;
+    }
+
+    private (bool Succeeded, string? ErrorMessage) ApplyAndPersistInputSettings(InputPreferences updatedPrefs, UndoPreference updatedUndo)
+    {
+        InputPreferences normalized = updatedPrefs.Clone().Normalize();
+        if (!InputPreferenceStore.TrySave(_windowPrefPath, normalized, updatedUndo, out string? error))
+        {
+            return (false, error);
+        }
+
+        _inputPref = normalized;
+        _undoPref = updatedUndo;
+
+        if (_session is { } session)
+        {
+            session.Engine.MaxUndoSteps = _undoPref.NormalizedMaxSteps;
+            UpdateUndoMenuState(session.Engine);
+        }
+
+        _skiaView.InputPreferences = _inputPref;
+        ApplyInputPreferencesToUi();
+        return (true, null);
+    }
+
+    private void OpenInputSettingsDialog()
+    {
+        if (IsDisposed || _isSettingsDialogOpen)
+        {
+            return;
+        }
+
+        _isSettingsDialogOpen = true;
+        _skiaView.NotifyFocusLost();
+        if (_session is not null)
+        {
+            _session.Engine.IsMouseSkip = false;
+        }
+
+        _skiaView.IsCapturingBinding = true;
+        try
+        {
+            using var dialog = new InputSettingsForm(
+                _inputPref,
+                _undoPref,
+                _skiaView,
+                ApplyAndPersistInputSettings);
+            dialog.ShowDialog(this);
+        }
+        finally
+        {
+            _skiaView.IsCapturingBinding = false;
+            _isSettingsDialogOpen = false;
+            if (!IsDisposed)
+            {
+                UpdateInputBarControlsState();
+                BeginInvoke(() => SyncFocusForCurrentMode());
+            }
+        }
+    }
+
+    private bool TryHandleConfiguredGlobalHotkey(ref Message msg, Keys keyData)
+    {
+        if (_skiaView.IsCapturingBinding || _isSettingsDialogOpen)
+        {
+            return false;
+        }
+
+        if (_inputTextBox.IsImeComposing || _skiaView.IsImeComposing || WinFormsKeyMapper.IsImeProcessKey(keyData))
+        {
+            return false;
+        }
+
+        long lp = msg.LParam.ToInt64();
+        bool isExtended = (lp & (1L << 24)) != 0;
+        bool isRepeat = (lp & (1L << 30)) != 0;
+
+        if (!WinFormsKeyMapper.TryMapToKeyChord(keyData, out KeyChord chord, isExtended))
+        {
+            return false;
+        }
+
+        EffectiveInputBindings effective = _skiaView.EffectiveInputBindings;
+        bool isSaveStateAction =
+            effective.MatchesKeyboard(GameAction.SaveState, chord) ||
+            effective.MatchesKeyboard(GameAction.LoadState, chord) ||
+            effective.MatchesKeyboard(GameAction.SaveSlotPrev, chord) ||
+            effective.MatchesKeyboard(GameAction.SaveSlotNext, chord);
+        bool isUndoAction = effective.MatchesKeyboard(GameAction.Undo, chord);
+        bool isFullscreenAction = effective.MatchesKeyboard(GameAction.ToggleFullscreen, chord);
+        bool isScrollBottomAction = effective.MatchesKeyboard(GameAction.ScrollToBottom, chord);
+
+        if (!isSaveStateAction && !isUndoAction && !isFullscreenAction && !isScrollBottomAction)
+        {
+            return false;
+        }
+
+        if (ShouldYieldGlobalHotkeyToTextBox(chord))
+        {
+            return false;
+        }
+
+        if (isScrollBottomAction)
+        {
+            if (_isLoading || _session is null)
+            {
+                return false;
+            }
+
+            DismissOpenMenuDropdowns();
+            _skiaView.ScrollToBottom();
+            return true;
+        }
+
+        if (isSaveStateAction || isUndoAction)
+        {
+            if (_isLoading)
+            {
+                return true;
+            }
+
+            if (_session is null)
+            {
+                return false;
+            }
+        }
+
+        DismissOpenMenuDropdowns();
+        _skiaView.SyncInputBuffer(_inputTextBox.Text);
+        return _skiaView.HandleExternalKeyDown(chord, isComposing: false, isRepeat: isRepeat);
+    }
+
+    private void OnSkiaHostActionRequested(object? sender, InputCommand cmd)
+    {
+        if (IsDisposed || _isSettingsDialogOpen)
+        {
+            return;
+        }
+
+        switch (cmd.Kind)
+        {
+            case InputCommandKind.Undo:
+                PerformManualUndo();
+                break;
+
+            case InputCommandKind.SaveState:
+                _ = PerformSaveStateAsync();
+                break;
+
+            case InputCommandKind.LoadState:
+                _ = PerformLoadStateAsync();
+                break;
+
+            case InputCommandKind.SaveSlotPrev:
+                SwitchSaveStateSlot(delta: -1);
+                break;
+
+            case InputCommandKind.SaveSlotNext:
+                SwitchSaveStateSlot(delta: +1);
+                break;
+
+            case InputCommandKind.ToggleFullscreen:
+                ToggleFullscreen();
+                break;
+
+            case InputCommandKind.SubmitInputBuffer:
+                SubmitCurrentInputTextBox();
+                break;
+
+            case InputCommandKind.FocusTextInput:
+            case InputCommandKind.OpenNativeIme:
+                SyncFocusForCurrentMode(forceInputBox: true);
+                break;
+
+            case InputCommandKind.ClearInput:
+                _historyCursor = -1;
+                SetInputTextBoxFromController(string.Empty);
+                break;
+
+            case InputCommandKind.BackspaceInput:
+            case InputCommandKind.SetInputText:
+            case InputCommandKind.AppendInputText:
+                // HyperaSkiaControl already updated PendingInputText and engine.TextBoxText before raising this event.
+                SetInputTextBoxFromController(_skiaView.PendingInputText);
+                break;
+        }
+    }
+
+    private void OnSkiaInputStateChanged()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        UpdateInputBarControlsState();
+        SyncFocusForCurrentMode();
+    }
+
+    private void UpdateInputBarControlsState()
+    {
+        bool showBadge =
+            _inputPref.KeyboardMode == KeyboardInputMode.Modern ||
+            _skiaView.LastInputDevice == LastInputDevice.Gamepad;
+
+        string badgeToken = _skiaView.ActiveBadgeText;
+        (string key, string tooltipKey, Color fg, Color bg, Color border) = badgeToken switch
+        {
+            "PAD" => (
+                "settings.input.badge.pad",
+                "settings.input.badge.padTooltip",
+                Color.FromArgb(251, 191, 36),
+                Color.FromArgb(42, 34, 16),
+                Color.FromArgb(180, 128, 30)),
+            "NAV" => (
+                "settings.input.badge.nav",
+                "settings.input.badge.navTooltip",
+                Color.FromArgb(45, 212, 191),
+                Color.FromArgb(15, 36, 38),
+                Color.FromArgb(20, 184, 166)),
+            _ => (
+                "settings.input.badge.input",
+                "settings.input.badge.inputTooltip",
+                Color.FromArgb(147, 197, 253),
+                Color.FromArgb(20, 32, 50),
+                Color.FromArgb(59, 130, 246)),
+        };
+
+        string badgeLabel = StandaloneInputLocalization.Get(key);
+        bool textChanged = !string.Equals(_inputModeBadgeLabel.Text, badgeLabel, StringComparison.Ordinal);
+        if (textChanged)
+        {
+            _inputModeBadgeLabel.Text = badgeLabel;
+        }
+
+        if (_inputModeBadgeLabel.ForeColor != fg) _inputModeBadgeLabel.ForeColor = fg;
+        if (_inputModeBadgeLabel.BackColor != bg) _inputModeBadgeLabel.BackColor = bg;
+        if (_inputModeBadgeBorder != border)
+        {
+            _inputModeBadgeBorder = border;
+            _inputModeBadgeLabel.Invalidate();
+        }
+
+        string tooltipText = StandaloneInputLocalization.Get(tooltipKey);
+        if (!string.Equals(_inputBarToolTip.GetToolTip(_inputModeBadgeLabel), tooltipText, StringComparison.Ordinal))
+        {
+            _inputBarToolTip.SetToolTip(_inputModeBadgeLabel, tooltipText);
+        }
+
+        _inputModeBadgeLabel.Visible = showBadge;
+
+        if (textChanged && showBadge)
+        {
+            UpdateInputBarHeight();
+        }
+
+        UpdateOskButtonVisualState();
+    }
+
+    private void UpdateOskButtonVisualState()
+    {
+        bool isButtonOnly =
+            _session?.Engine is { Status: EngineStepStatus.WaitingInput, PendingInputRequest.IsButtonOnly: true };
+        bool canUseOsk = _session is not null && !_isLoading && !isButtonOnly;
+        _toggleOskButton.Enabled = canUseOsk;
+
+        bool oskOpen = _skiaView.IsOskOpen;
+        _toggleOskButton.BackColor = oskOpen
+            ? Color.FromArgb(15, 118, 110)
+            : Color.FromArgb(26, 30, 38);
+        _toggleOskButton.ForeColor = oskOpen
+            ? Color.White
+            : canUseOsk ? Color.FromArgb(210, 220, 234) : Color.FromArgb(96, 106, 122);
+        _toggleOskButton.FlatAppearance.BorderColor = oskOpen
+            ? Color.FromArgb(45, 212, 191)
+            : Color.FromArgb(52, 62, 78);
+    }
+
+    private void OnInputModeBadgePaint(object? sender, PaintEventArgs e)
+    {
+        using var borderPen = new Pen(_inputModeBadgeBorder, 1f);
+        e.Graphics.DrawRectangle(borderPen, 0, 0, _inputModeBadgeLabel.Width - 1, _inputModeBadgeLabel.Height - 1);
+    }
+
+    private void OnSubmitInputButtonClick(object? sender, EventArgs e)
+    {
+        if (_session is null || _isLoading || _skiaView.IsCapturingBinding)
+        {
+            return;
+        }
+
+        _skiaView.SyncInputBuffer(_inputTextBox.Text);
+        _skiaView.NotifySubmitButtonClicked();
+    }
+
+    private void OnToggleOskButtonClick(object? sender, EventArgs e)
+    {
+        if (_session is null || _isLoading || _skiaView.IsCapturingBinding)
+        {
+            return;
+        }
+
+        _skiaView.SyncInputBuffer(_inputTextBox.Text);
+        _skiaView.ToggleOsk();
+    }
+
+    private void SyncFocusForCurrentMode(bool forceInputBox = false)
+    {
+        if (IsDisposed || !Visible || _isLoading || _isMenuOpen || _isSettingsDialogOpen || _skiaView.IsCapturingBinding)
+        {
+            return;
+        }
+
+        if (ActiveForm != this)
+        {
+            return;
+        }
+
+        if (_inputPref.KeyboardMode == KeyboardInputMode.Legacy)
+        {
+            if (_inputTextBox.ImeMode != ImeMode.Inherit)
+            {
+                _inputTextBox.ImeMode = ImeMode.Inherit;
+            }
+
+            if (_inputTextBox.Enabled && _inputTextBox.Visible && !_inputTextBox.Focused)
+            {
+                _inputTextBox.Focus();
+            }
+
+            return;
+        }
+
+        // Modern mode: SceneFocus drives focus placement and IME state.
+        InputRequest? pending = _session?.Engine is { Status: EngineStepStatus.WaitingInput } eng
+            ? eng.PendingInputRequest
+            : null;
+        bool isButtonOnly = pending is { IsButtonOnly: true };
+        bool isNumericPrompt = pending is { Kind: InputRequestKind.IntValue or InputRequestKind.OneInt };
+
+        if (_skiaView.IsOskOpen)
+        {
+            if (_skiaView.ImeMode != ImeMode.Disable)
+            {
+                _skiaView.ImeMode = ImeMode.Disable;
+            }
+
+            if (_skiaView.CanFocus && !_skiaView.Focused)
+            {
+                _skiaView.Focus();
+            }
+
+            return;
+        }
+
+        bool wantInputBox = !isButtonOnly && (forceInputBox || _skiaView.SceneFocus.Kind == SceneFocusKind.InputBox);
+        if (wantInputBox)
+        {
+            ImeMode desiredIme = isNumericPrompt ? ImeMode.Disable : ImeMode.Inherit;
+            if (_inputTextBox.ImeMode != desiredIme)
+            {
+                _inputTextBox.ImeMode = desiredIme;
+            }
+
+            if (_inputTextBox.Enabled && _inputTextBox.Visible && !_inputTextBox.Focused)
+            {
+                _inputTextBox.Focus();
+            }
+        }
+        else
+        {
+            if (_skiaView.ImeMode != ImeMode.Disable)
+            {
+                _skiaView.ImeMode = ImeMode.Disable;
+            }
+
+            if (_skiaView.CanFocus && !_skiaView.Focused)
+            {
+                _skiaView.Focus();
+            }
+        }
+    }
+
+    private void SetInputTextBoxFromController(string text)
+    {
+        if (string.Equals(_inputTextBox.Text, text, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _syncingTextBox = true;
+        try
+        {
+            _inputTextBox.Text = text;
+            _inputTextBox.SelectionStart = _inputTextBox.Text.Length;
+        }
+        finally
+        {
+            _syncingTextBox = false;
+        }
+    }
+
+    private void SubmitCurrentInputTextBox()
+    {
+        if (_session is null || _isLoading)
+        {
+            return;
+        }
+
+        string submitted = _inputTextBox.Text;
+        if (!string.IsNullOrEmpty(submitted) &&
+            (_inputHistory.Count == 0 || !string.Equals(_inputHistory[^1], submitted, StringComparison.Ordinal)))
+        {
+            _inputHistory.Add(submitted);
+            if (_inputHistory.Count > 200)
+            {
+                _inputHistory.RemoveAt(0);
+            }
+        }
+
+        _historyCursor = -1;
+        _syncingTextBox = true;
+        try
+        {
+            _inputTextBox.Clear();
+            _session.Engine.TextBoxText = string.Empty;
+        }
+        finally
+        {
+            _syncingTextBox = false;
+        }
+
+        _skiaView.SyncInputBuffer(string.Empty);
+        _skiaView.SubmitLineInput(submitted);
+    }
+
     private void OnEngineContentUpdated()
     {
         if (_session is null)
@@ -22,23 +502,16 @@ public sealed partial class MainForm
             Text = title;
         }
 
-        // Sync SETTEXTBOX / CLEARTEXTBOX from engine into the WinForms TextBox
+        // Sync SETTEXTBOX / CLEARTEXTBOX from engine into the WinForms TextBox and shared controller buffer
         if (!string.Equals(_inputTextBox.Text, engine.TextBoxText, StringComparison.Ordinal))
         {
-            _syncingTextBox = true;
-            try
-            {
-                _inputTextBox.Text = engine.TextBoxText;
-                _inputTextBox.SelectionStart = _inputTextBox.Text.Length;
-            }
-            finally
-            {
-                _syncingTextBox = false;
-            }
+            SetInputTextBoxFromController(engine.TextBoxText ?? string.Empty);
+            _skiaView.SyncInputBuffer(_inputTextBox.Text);
         }
 
         SyncScrollBarFromView();
         UpdateStatusBadge(engine);
+        UpdateInputBarControlsState();
     }
 
     private void UpdateStatusBadge(EmueraEngine engine)
@@ -145,12 +618,27 @@ public sealed partial class MainForm
 
     private void OnInputTextBoxTextChanged(object? sender, EventArgs e)
     {
-        if (_syncingTextBox || _session is null)
+        if (_syncingTextBox)
         {
             return;
         }
 
-        _session.Engine.TextBoxText = _inputTextBox.Text;
+        _skiaView.SyncInputBuffer(_inputTextBox.Text);
+        if (_session is not null)
+        {
+            _session.Engine.TextBoxText = _inputTextBox.Text;
+        }
+    }
+
+    private void OnInputTextBoxMouseDown(object? sender, MouseEventArgs e)
+    {
+        if (_session is null || _isLoading || _skiaView.IsCapturingBinding || e.Button != MouseButtons.Left)
+        {
+            return;
+        }
+
+        _skiaView.SyncInputBuffer(_inputTextBox.Text);
+        _skiaView.NotifyInputBoxClicked(isTouch: false);
     }
 
     private void OnInputTextBoxMouseWheel(object? sender, MouseEventArgs e)
@@ -175,37 +663,67 @@ public sealed partial class MainForm
 
     private void OnInputTextBoxKeyDown(object? sender, KeyEventArgs e)
     {
-        if (_session is null)
+        _inputTextBox.ConsumeLastKeyDownFlags(out bool isExtended, out bool isRepeat);
+
+        if (_session is null || _skiaView.IsCapturingBinding || _isSettingsDialogOpen)
         {
             return;
         }
 
-        switch (e.KeyCode)
+        // IME composition guard: pass all keys straight to the active system IME.
+        if (_inputTextBox.IsImeComposing || WinFormsKeyMapper.IsImeProcessKey(e.KeyCode))
         {
-            case Keys.Enter:
+            return;
+        }
+
+        _skiaView.SyncInputBuffer(_inputTextBox.Text);
+
+        if (WinFormsKeyMapper.TryMapToKeyChord(e, out KeyChord chord, isExtended))
+        {
+            bool yieldGlobalHotkey = !_skiaView.IsOskOpen && ShouldYieldGlobalHotkeyToTextBox(chord, fromInputTextBox: true);
+            if (!yieldGlobalHotkey && _skiaView.HandleExternalKeyDown(chord, isComposing: false, isRepeat: isRepeat))
             {
-                string submitted = _inputTextBox.Text;
-                if (!string.IsNullOrEmpty(submitted) &&
-                    (_inputHistory.Count == 0 || !string.Equals(_inputHistory[^1], submitted, StringComparison.Ordinal)))
-                {
-                    _inputHistory.Add(submitted);
-                    if (_inputHistory.Count > 200)
-                    {
-                        _inputHistory.RemoveAt(0);
-                    }
-                }
-
-                _historyCursor = -1;
-                _syncingTextBox = true;
-                _inputTextBox.Clear();
-                _session.Engine.TextBoxText = string.Empty;
-                _syncingTextBox = false;
-
-                _skiaView.SubmitLineInput(submitted);
                 e.SuppressKeyPress = true;
                 e.Handled = true;
                 return;
             }
+
+            // In Legacy mode, still honor re-bound ScrollUp/ScrollDown when non-bare-printable.
+            if (_inputPref.KeyboardMode == KeyboardInputMode.Legacy && !chord.IsBarePrintableKey)
+            {
+                EffectiveInputBindings effective = _skiaView.EffectiveInputBindings;
+                if (effective.MatchesKeyboard(GameAction.ScrollUp, chord))
+                {
+                    _skiaView.ScrollBy(_inputPref.ScrollLinesPerStep);
+                    e.SuppressKeyPress = true;
+                    e.Handled = true;
+                    return;
+                }
+
+                if (effective.MatchesKeyboard(GameAction.ScrollDown, chord))
+                {
+                    _skiaView.ScrollBy(-_inputPref.ScrollLinesPerStep);
+                    e.SuppressKeyPress = true;
+                    e.Handled = true;
+                    return;
+                }
+            }
+        }
+
+        // In Modern mode, Submit/Clear/Up/Down/Scroll/Wait are already handled by InteractiveInputController above.
+        if (_inputPref.KeyboardMode == KeyboardInputMode.Modern)
+        {
+            return;
+        }
+
+        // Legacy keyboard behavior (100% preserved default).
+        switch (e.KeyCode)
+        {
+            case Keys.Enter:
+                SubmitCurrentInputTextBox();
+                e.SuppressKeyPress = true;
+                e.Handled = true;
+                return;
 
             case Keys.Escape:
                 _inputTextBox.Clear();
@@ -236,22 +754,16 @@ public sealed partial class MainForm
 
                 e.Handled = true;
                 return;
-
-            case Keys.PageUp:
-                _skiaView.ScrollBy(5);
-                e.Handled = true;
-                return;
-
-            case Keys.PageDown:
-                _skiaView.ScrollBy(-5);
-                e.Handled = true;
-                return;
         }
 
         if (_inputTextBox.TextLength == 0 &&
             _session.Engine is { Status: EngineStepStatus.WaitingInput, PendingInputRequest.Kind: InputRequestKind.AnyKey or InputRequestKind.MouseClick } &&
             e.Modifiers == Keys.None &&
-            e.KeyCode is not (Keys.ControlKey or Keys.ShiftKey or Keys.Menu or Keys.F2 or Keys.F4 or Keys.F6 or Keys.F7 or Keys.F11 or Keys.F12))
+            !WinFormsKeyMapper.IsModifierKey(e.KeyCode) &&
+            e.KeyCode != Keys.F12 &&
+            !(WinFormsKeyMapper.TryMapToKeyChord(e, out KeyChord immediateChord, isExtended) &&
+              IsConfiguredGlobalHotkey(immediateChord) &&
+              !ShouldYieldGlobalHotkeyToTextBox(immediateChord, fromInputTextBox: true)))
         {
             if (_skiaView.TrySubmitImmediateKey(e.KeyCode))
             {
@@ -261,10 +773,34 @@ public sealed partial class MainForm
         }
     }
 
+    private void OnInputTextBoxKeyUp(object? sender, KeyEventArgs e)
+    {
+        bool isExtended = _inputTextBox.ConsumeLastKeyUpExtended();
+        if (!_skiaView.IsCapturingBinding && WinFormsKeyMapper.TryMapToKeyChord(e, out KeyChord chord, isExtended))
+        {
+            _skiaView.HandleExternalKeyUp(chord);
+        }
+    }
+
     private void OnInputTextBoxKeyPress(object? sender, KeyPressEventArgs e)
     {
-        if (char.IsControl(e.KeyChar) || _session is null)
+        if (e.Handled || _skiaView.IsCapturingBinding || _inputTextBox.IsImeComposing || char.IsControl(e.KeyChar) || _session is null)
         {
+            return;
+        }
+
+        if (_skiaView.IsOskOpen)
+        {
+            _skiaView.CloseOsk(focusInputBox: true);
+            e.Handled = true;
+            return;
+        }
+
+        if (_inputPref.KeyboardMode == KeyboardInputMode.Modern &&
+            _skiaView.SceneFocus.Kind == SceneFocusKind.ConsoleButton &&
+            _session.Engine is { Status: EngineStepStatus.WaitingInput, PendingInputRequest.Kind: InputRequestKind.IntValue or InputRequestKind.OneInt or InputRequestKind.StringValue or InputRequestKind.OneString })
+        {
+            e.Handled = true;
             return;
         }
 
@@ -278,31 +814,75 @@ public sealed partial class MainForm
         }
     }
 
+    private bool ShouldYieldGlobalHotkeyToTextBox(KeyChord chord, bool fromInputTextBox = false)
+    {
+        EffectiveInputBindings effective = _skiaView.EffectiveInputBindings;
+        bool isUndo = effective.MatchesKeyboard(GameAction.Undo, chord);
+        bool isGlobalOrScrollBottom =
+            isUndo ||
+            effective.MatchesKeyboard(GameAction.SaveState, chord) ||
+            effective.MatchesKeyboard(GameAction.LoadState, chord) ||
+            effective.MatchesKeyboard(GameAction.SaveSlotPrev, chord) ||
+            effective.MatchesKeyboard(GameAction.SaveSlotNext, chord) ||
+            effective.MatchesKeyboard(GameAction.ToggleFullscreen, chord) ||
+            effective.MatchesKeyboard(GameAction.ScrollToBottom, chord);
+        if (!isGlobalOrScrollBottom)
+        {
+            return false;
+        }
+
+        bool textBoxActive = fromInputTextBox || _inputTextBox.Focused;
+        bool isEditingText =
+            _skiaView.IsOskOpen ||
+            _skiaView.SceneFocus.Kind == SceneFocusKind.InputBox ||
+            (textBoxActive && _inputPref.KeyboardMode == KeyboardInputMode.Legacy);
+        if (chord.IsBarePrintableKey && isEditingText)
+        {
+            return true;
+        }
+
+        // Ctrl+Z special rule: allow native TextBox undo when editing a non-empty input box with OSK closed.
+        // Alt+ArrowLeft always triggers game Undo.
+        return isUndo &&
+               chord.Modifiers == KeyModifiers.Ctrl &&
+               string.Equals(chord.Code, "KeyZ", StringComparison.Ordinal) &&
+               !_skiaView.IsOskOpen &&
+               _inputTextBox.TextLength > 0 &&
+               (_skiaView.SceneFocus.Kind == SceneFocusKind.InputBox ||
+                (_inputPref.KeyboardMode == KeyboardInputMode.Legacy && textBoxActive));
+    }
+
+    private bool IsConfiguredGlobalHotkey(KeyChord chord)
+    {
+        EffectiveInputBindings effective = _skiaView.EffectiveInputBindings;
+        return effective.MatchesKeyboard(GameAction.Undo, chord) ||
+               effective.MatchesKeyboard(GameAction.SaveState, chord) ||
+               effective.MatchesKeyboard(GameAction.LoadState, chord) ||
+               effective.MatchesKeyboard(GameAction.SaveSlotPrev, chord) ||
+               effective.MatchesKeyboard(GameAction.SaveSlotNext, chord) ||
+               effective.MatchesKeyboard(GameAction.ToggleFullscreen, chord);
+    }
+
     private void OnGlobalKeyDown(object? sender, KeyEventArgs e)
     {
-        if (IsSaveStateHotkey(e.KeyData))
+        if (_skiaView.IsCapturingBinding || _isSettingsDialogOpen)
         {
-            e.Handled = true;
-            e.SuppressKeyPress = true;
             return;
         }
 
-        if (e.Modifiers == Keys.Control &&
-            e.KeyCode == Keys.Z &&
-            !_isLoading &&
-            !(_inputTextBox.Focused && _inputTextBox.TextLength > 0) &&
-            _session?.Engine.CanUndo == true)
+        if (WinFormsKeyMapper.TryMapToKeyChord(e, out KeyChord chord) &&
+            !chord.IsBarePrintableKey &&
+            IsConfiguredGlobalHotkey(chord))
         {
-            e.Handled = true;
-            e.SuppressKeyPress = true;
-            PerformManualUndo();
             return;
         }
 
         _session?.Engine.SetKeyState((int)e.KeyCode, true);
 
-        // If user starts typing while the Skia canvas has focus, route smoothly to the Emuera input box
-        if (!_inputTextBox.Focused &&
+        // Legacy mode only: if user starts typing while the Skia canvas has focus, route smoothly to the input box.
+        if (_inputPref.KeyboardMode == KeyboardInputMode.Legacy &&
+            !_skiaView.IsOskOpen &&
+            !_inputTextBox.Focused &&
             e.Modifiers == Keys.None &&
             _session?.Engine is { Status: EngineStepStatus.WaitingInput, PendingInputRequest.Kind: InputRequestKind.IntValue or InputRequestKind.StringValue } &&
             ((e.KeyCode >= Keys.D0 && e.KeyCode <= Keys.D9) ||
@@ -316,12 +896,18 @@ public sealed partial class MainForm
 
     private void OnGlobalKeyUp(object? sender, KeyEventArgs e)
     {
-        if (IsSaveStateHotkey(e.KeyData))
+        if (_skiaView.IsCapturingBinding || _isSettingsDialogOpen)
         {
             return;
         }
 
         _session?.Engine.SetKeyState((int)e.KeyCode, false);
+
+        // Ensure releasing CancelOrSkip/FastForwardSkip always clears latches even when focus shifted away from _skiaView.
+        if (!_skiaView.Focused && !_inputTextBox.Focused && WinFormsKeyMapper.TryMapToKeyChord(e, out KeyChord chord))
+        {
+            _skiaView.HandleExternalKeyUp(chord);
+        }
     }
 
     private void OnUndoLastInputClick(object? sender, EventArgs e) => PerformManualUndo();
@@ -335,8 +921,11 @@ public sealed partial class MainForm
 
         if (_skiaView.TryUndoEngine())
         {
-            _inputTextBox.Clear();
-            FocusInputTextBox();
+            _historyCursor = -1;
+            SetInputTextBoxFromController(_session.Engine.TextBoxText ?? string.Empty);
+            _skiaView.SyncInputBuffer(_inputTextBox.Text);
+            UpdateInputBarControlsState();
+            SyncFocusForCurrentMode();
         }
     }
 
@@ -361,7 +950,8 @@ public sealed partial class MainForm
 
             if (autoRollback && _skiaView.TryUndoEngine())
             {
-                _inputTextBox.Clear();
+                SetInputTextBoxFromController(engine.TextBoxText ?? string.Empty);
+                _skiaView.SyncInputBuffer(_inputTextBox.Text);
                 string banner = "[Auto-Rollback] Engine state has been restored to before your last input. Close this dialog to continue.\r\n\r\n";
                 using var dlg = new DiagnosticsDialog(
                     "Hypera Runtime Fault (Auto-Rolled Back)",
@@ -373,7 +963,7 @@ public sealed partial class MainForm
                 }
                 else
                 {
-                    FocusInputTextBox();
+                    SyncFocusForCurrentMode();
                 }
 
                 return;
@@ -394,5 +984,95 @@ public sealed partial class MainForm
                 PerformManualUndo();
             }
         });
+    }
+
+    /// <summary>
+    /// <see cref="TextBox"/> subclass tracking Win32 IME composition (<c>WM_IME_STARTCOMPOSITION</c> /
+    /// <c>WM_IME_ENDCOMPOSITION</c>) and <c>lParam</c> extended/repeat flags without P/Invoke.
+    /// </summary>
+    private sealed class ImeAwareTextBox : TextBox
+    {
+        private const int WmKeyDown = 0x0100;
+        private const int WmKeyUp = 0x0101;
+        private const int WmSysKeyDown = 0x0104;
+        private const int WmSysKeyUp = 0x0105;
+        private const int WmImeStartComposition = 0x010D;
+        private const int WmImeEndComposition = 0x010E;
+
+        private bool _lastKeyDownExtended;
+        private bool _lastKeyDownRepeat;
+        private bool _lastKeyUpExtended;
+
+        public bool IsImeComposing { get; private set; }
+
+        public void ConsumeLastKeyDownFlags(out bool isExtended, out bool isRepeat)
+        {
+            isExtended = _lastKeyDownExtended;
+            isRepeat = _lastKeyDownRepeat;
+            _lastKeyDownExtended = false;
+            _lastKeyDownRepeat = false;
+        }
+
+        public bool ConsumeLastKeyUpExtended()
+        {
+            bool ext = _lastKeyUpExtended;
+            _lastKeyUpExtended = false;
+            return ext;
+        }
+
+        protected override bool IsInputKey(Keys keyData) =>
+            (keyData & Keys.KeyCode) is Keys.Up or Keys.Down or Keys.Escape or Keys.Enter or Keys.Return
+                || base.IsInputKey(keyData);
+
+        protected override void WndProc(ref Message m)
+        {
+            switch (m.Msg)
+            {
+                case WmImeStartComposition:
+                    IsImeComposing = true;
+                    break;
+                case WmImeEndComposition:
+                    IsImeComposing = false;
+                    break;
+                case WmKeyDown:
+                case WmSysKeyDown:
+                {
+                    long lp = m.LParam.ToInt64();
+                    _lastKeyDownExtended = (lp & (1L << 24)) != 0;
+                    _lastKeyDownRepeat = (lp & (1L << 30)) != 0;
+                    break;
+                }
+                case WmKeyUp:
+                case WmSysKeyUp:
+                    _lastKeyUpExtended = (m.LParam.ToInt64() & (1L << 24)) != 0;
+                    break;
+            }
+
+            base.WndProc(ref m);
+        }
+
+        protected override void OnLostFocus(EventArgs e)
+        {
+            base.OnLostFocus(e);
+            IsImeComposing = false;
+        }
+
+        protected override void OnHandleDestroyed(EventArgs e)
+        {
+            IsImeComposing = false;
+            base.OnHandleDestroyed(e);
+        }
+    }
+
+    /// <summary>
+    /// Mouse/touch-only compact button excluded from keyboard tab order and focus stealing.
+    /// </summary>
+    private sealed class NonSelectableButton : Button
+    {
+        public NonSelectableButton()
+        {
+            SetStyle(ControlStyles.Selectable, false);
+            TabStop = false;
+        }
     }
 }

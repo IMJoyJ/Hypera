@@ -44,7 +44,13 @@ public sealed partial class MainForm
 
     private void OnFormResize(object? sender, EventArgs e)
     {
-        if (!_isWindowShown || _isApplyingWindowSettings || _isFullscreen || WindowState == FormWindowState.Minimized)
+        if (WindowState == FormWindowState.Minimized)
+        {
+            _skiaView.NotifyFocusLost();
+            return;
+        }
+
+        if (!_isWindowShown || _isApplyingWindowSettings || _isFullscreen)
         {
             return;
         }
@@ -183,6 +189,13 @@ public sealed partial class MainForm
         _undoPref = sessionConfig.Undo ?? UndoPreference.Default;
         session.Engine.MaxUndoSteps = _undoPref.NormalizedMaxSteps;
 
+        _inputPref = InputPreferenceStore.Load(_windowPrefPath);
+        _skiaView.OskOverrideDirectories = InputPreferenceStore.ResolveOskOverrideDirectories(
+            session.Target.SaveDirectory,
+            AppContext.BaseDirectory);
+        _skiaView.InputPreferences = _inputPref;
+        ApplyInputPreferencesToUi();
+
         if (!_isFullscreen)
         {
             _isApplyingWindowSettings = true;
@@ -261,6 +274,29 @@ public sealed partial class MainForm
         }
 
         UpdateSaveSlotStatusWidth(dpiScale);
+
+        int actionBtnW = Math.Max(26, (int)MathF.Round(30f * dpiScale));
+        if (_submitInputButton.Width != actionBtnW)
+        {
+            _submitInputButton.Width = actionBtnW;
+        }
+
+        if (_toggleOskButton.Width != actionBtnW)
+        {
+            _toggleOskButton.Width = actionBtnW;
+        }
+
+        int badgeMinW = Math.Max(46, (int)MathF.Round(52f * dpiScale));
+        Size badgeTextSize = TextRenderer.MeasureText(
+            _inputModeBadgeLabel.Text,
+            _inputModeBadgeLabel.Font,
+            new Size(int.MaxValue, int.MaxValue),
+            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        int badgeW = Math.Max(badgeMinW, badgeTextSize.Width + (int)MathF.Round(12f * dpiScale));
+        if (_inputModeBadgeLabel.Width != badgeW)
+        {
+            _inputModeBadgeLabel.Width = badgeW;
+        }
 
         int padX = Math.Max(4, (int)MathF.Round(4f * dpiScale));
         int padY = Math.Max(3, (int)MathF.Round(3f * dpiScale));

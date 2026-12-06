@@ -31,25 +31,21 @@ public sealed partial class MainForm
 
         _saveStateNowMenuItem = new ToolStripMenuItem("&Save State", null, OnSaveStateMenuClick)
         {
-            ShortcutKeyDisplayString = "F2",
             ShowShortcutKeys = true,
             Enabled = false,
         };
         _loadStateNowMenuItem = new ToolStripMenuItem("&Load State", null, OnLoadStateMenuClick)
         {
-            ShortcutKeyDisplayString = "F4",
             ShowShortcutKeys = true,
             Enabled = false,
         };
         _prevSlotMenuItem = new ToolStripMenuItem("&Previous Slot", null, OnPreviousSaveSlotClick)
         {
-            ShortcutKeyDisplayString = "F6",
             ShowShortcutKeys = true,
             Enabled = false,
         };
         _nextSlotMenuItem = new ToolStripMenuItem("&Next Slot", null, OnNextSaveSlotClick)
         {
-            ShortcutKeyDisplayString = "F7",
             ShowShortcutKeys = true,
             Enabled = false,
         };
@@ -174,12 +170,9 @@ public sealed partial class MainForm
         UpdateSaveStateMenuAvailability();
     }
 
-    private static bool IsSaveStateHotkey(Keys keyData) =>
-        keyData is Keys.F2 or Keys.F4 or Keys.F6 or Keys.F7;
-
     protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
     {
-        if (TryHandleSaveStateHotkey(keyData))
+        if (TryHandleConfiguredGlobalHotkey(ref msg, keyData))
         {
             return true;
         }
@@ -187,58 +180,23 @@ public sealed partial class MainForm
         return base.ProcessCmdKey(ref msg, keyData);
     }
 
-    private bool TryHandleSaveStateHotkey(Keys keyData)
+    private void DismissOpenMenuDropdowns()
     {
-        if (!IsSaveStateHotkey(keyData))
+        if (!_isMenuOpen)
         {
-            return false;
+            return;
         }
 
-        if (_isLoading)
+        foreach (ToolStripItem item in _menuStrip.Items)
         {
-            return true;
-        }
-
-        if (_session is null)
-        {
-            return false;
-        }
-
-        if (_isMenuOpen)
-        {
-            foreach (ToolStripItem item in _menuStrip.Items)
+            if (item is ToolStripDropDownItem dropDown && dropDown.DropDown.Visible)
             {
-                if (item is ToolStripDropDownItem dropDown && dropDown.DropDown.Visible)
-                {
-                    dropDown.HideDropDown();
-                }
+                dropDown.HideDropDown();
             }
-
-            _menuStrip.Capture = false;
-            _isMenuOpen = false;
         }
 
-        switch (keyData)
-        {
-            case Keys.F2:
-                _ = PerformSaveStateAsync();
-                return true;
-
-            case Keys.F4:
-                _ = PerformLoadStateAsync();
-                return true;
-
-            case Keys.F6:
-                SwitchSaveStateSlot(delta: -1);
-                return true;
-
-            case Keys.F7:
-                SwitchSaveStateSlot(delta: +1);
-                return true;
-
-            default:
-                return false;
-        }
+        _menuStrip.Capture = false;
+        _isMenuOpen = false;
     }
 
     private void OnSaveStateMenuOpening(object? sender, EventArgs e)
@@ -289,7 +247,7 @@ public sealed partial class MainForm
             }
         }
 
-        FocusInputTextBox();
+        SyncFocusForCurrentMode();
     }
 
     private void SwitchSaveStateSlot(int delta)
@@ -330,7 +288,7 @@ public sealed partial class MainForm
         }
 
         ShowSaveStateToast(toastMessage, result.Status);
-        FocusInputTextBox();
+        SyncFocusForCurrentMode();
         _ = RefreshSaveStateMenuSlotsAsync(session);
     }
 
@@ -354,7 +312,7 @@ public sealed partial class MainForm
             UpdateSaveStateSlotBadge();
             ShowSaveStateToast(result.Message, result.Status);
             _ = RefreshSaveStateMenuSlotsAsync(session);
-            FocusInputTextBox();
+            SyncFocusForCurrentMode();
         }
         catch (Exception ex)
         {
@@ -405,7 +363,7 @@ public sealed partial class MainForm
                 ShowSaveStateToast(result.Message, result.Status);
             }
 
-            FocusInputTextBox();
+            SyncFocusForCurrentMode();
         }
         catch (Exception ex)
         {
@@ -579,7 +537,7 @@ public sealed partial class MainForm
     private void OnSaveStateToastDismiss(object? sender, MouseEventArgs e)
     {
         HideSaveStateToast();
-        FocusInputTextBox();
+        SyncFocusForCurrentMode();
     }
 
     private void OnSaveSlotBadgePaint(object? sender, PaintEventArgs e)
