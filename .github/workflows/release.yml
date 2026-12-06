@@ -88,6 +88,7 @@ jobs:
       - name: Run full Linux test suite
         run: |
           dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
+          dotnet test tests/Hypera.Input.Tests/Hypera.Input.Tests.csproj -c Release
           dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
           dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
           dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release
@@ -111,6 +112,7 @@ jobs:
       - name: Run full Windows test suite
         run: |
           dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
+          dotnet test tests/Hypera.Input.Tests/Hypera.Input.Tests.csproj -c Release
           dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
           dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
           dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
@@ -199,7 +201,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item LICENSE, README.md, README.ja.md -Destination publish/cli/
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/cli/
           Compress-Archive -Path publish/cli/* -DestinationPath "dist/hypera-cli-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.zip" -Force
 
       - name: Package archive (Unix)
@@ -209,7 +211,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           chmod +x publish/cli/hypera
-          cp LICENSE README.md README.ja.md publish/cli/
+          cp LICENSE THIRD-PARTY-NOTICES.txt README.md README.ja.md publish/cli/
           tar -czf "dist/hypera-cli-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.tar.gz" -C publish/cli .
 
       - name: Upload CLI artifact
@@ -270,7 +272,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item LICENSE, README.md, README.ja.md -Destination publish/standalone/
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/standalone/
           Compress-Archive -Path publish/standalone/* -DestinationPath "dist/hypera-standalone-${{ needs.prepare.outputs.tag }}-win-x64.zip" -Force
 
       - name: Upload Standalone artifact
@@ -364,7 +366,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item LICENSE, README.md, README.ja.md -Destination publish/packager/
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/packager/
           Compress-Archive -Path publish/packager/* -DestinationPath "dist/hypera-packager-${{ needs.prepare.outputs.tag }}-win-x64.zip" -Force
 
       - name: Upload Packager artifact
@@ -468,7 +470,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item LICENSE, README.md, README.ja.md -Destination publish/server/
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/server/
           Compress-Archive -Path publish/server/* -DestinationPath "dist/hypera-server-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.zip" -Force
 
       - name: Package archive (Unix)
@@ -478,7 +480,7 @@ jobs:
           set -euo pipefail
           mkdir -p dist
           chmod +x publish/server/Hypera.Server
-          cp LICENSE README.md README.ja.md publish/server/
+          cp LICENSE THIRD-PARTY-NOTICES.txt README.md README.ja.md publish/server/
           tar -czf "dist/hypera-server-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.tar.gz" -C publish/server .
 
       - name: Upload Server artifact
@@ -526,7 +528,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Copy-Item LICENSE, README.md, README.ja.md -Destination publish/maui-win/
+          Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/maui-win/
           Compress-Archive -Path publish/maui-win/* -DestinationPath "dist/hypera-maui-${{ needs.prepare.outputs.tag }}-win-x64.zip" -Force
 
       - name: Upload MAUI Windows artifact

@@ -61,6 +61,9 @@ jobs:
       - name: Test Hypera.Core submodule
         run: dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release --verbosity normal
 
+      - name: Test Hypera.Input.Tests
+        run: dotnet test tests/Hypera.Input.Tests/Hypera.Input.Tests.csproj -c Release --verbosity normal
+
       - name: Test Hypera.Tests
         run: dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release --verbosity normal
 

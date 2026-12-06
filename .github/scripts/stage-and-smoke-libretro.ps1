@@ -64,7 +64,7 @@ if (-not [string]::IsNullOrWhiteSpace($ExpectedVersion)) {
 
 if ($IncludeRootDocs) {
     Copy-Item -LiteralPath (Join-Path $repoRoot "src\Hypera.Libretro\README.md") -Destination (Join-Path $stageFull "README.libretro.md") -Force
-    foreach ($doc in @("LICENSE", "README.md", "README.ja.md")) {
+    foreach ($doc in @("LICENSE", "THIRD-PARTY-NOTICES.txt", "README.md", "README.ja.md")) {
         Copy-Item -LiteralPath (Join-Path $repoRoot $doc) -Destination (Join-Path $stageFull $doc) -Force
     }
 }
