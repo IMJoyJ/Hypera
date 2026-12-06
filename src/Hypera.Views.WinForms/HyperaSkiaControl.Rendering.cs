@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Windows.Forms;
+using Hypera.Input.Models;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using SkiaSharp;
@@ -61,33 +62,41 @@ public partial class HyperaSkiaControl
                 if (_pendingHoverRefresh && engine.Status == EngineStepStatus.WaitingInput && engine.Options.UseMouse)
                 {
                     _pendingHoverRefresh = false;
-                    Point clientPt = PointToClient(MousePosition);
-                    if (ClientRectangle.Contains(clientPt))
+                    if (_inputController.LastInputDevice != LastInputDevice.Gamepad && !_inputController.Osk.IsOpen)
                     {
-                        LogicalPoint logicalPt = MapScreenToLogical(clientPt.X, clientPt.Y, out bool inside);
-                        if (inside)
+                        Point clientPt = PointToClient(MousePosition);
+                        if (ClientRectangle.Contains(clientPt))
                         {
-                            ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(
-                                scene,
-                                logicalPt.X,
-                                logicalPt.Y,
-                                engine.Graphics,
-                                engine.Sprites);
-                            _hoveredButton = hit.ActiveButton;
-                            _hoveredCbgButtonValue = hit.ActiveCbgButton?.ButtonValue;
-                            engine.HoveredButtonValue = _hoveredButton is not null
-                                ? _hoveredButton.StringValue
-                                : _hoveredCbgButtonValue.HasValue
-                                    ? _hoveredCbgButtonValue.Value.ToString(CultureInfo.InvariantCulture)
-                                    : string.Empty;
-                            bool interactive = hit.HasActiveButton || hit.ActiveCbgButton is not null || hit.HasCbgButtonMapHit || hit.HasSrcMapHit;
-                            Cursor = interactive ? Cursors.Hand : Cursors.Default;
-                            scene = scene with
+                            LogicalPoint logicalPt = MapScreenToLogical(clientPt.X, clientPt.Y, out bool inside);
+                            if (inside)
                             {
-                                HoveredButton = _hoveredButton,
-                                HoveredCbgButtonValue = _hoveredCbgButtonValue,
-                            };
-                            _lastRenderedScene = scene;
+                                ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(
+                                    scene,
+                                    logicalPt.X,
+                                    logicalPt.Y,
+                                    engine.Graphics,
+                                    engine.Sprites);
+                                bool interactive = hit.HasActiveButton || hit.ActiveCbgButton is not null || hit.HasCbgButtonMapHit || hit.HasSrcMapHit;
+                                if (!_isFocusDrivenHover || hit.HasActiveButton || hit.ActiveCbgButton is not null)
+                                {
+                                    _hoveredButton = hit.ActiveButton;
+                                    _hoveredCbgButtonValue = hit.ActiveCbgButton?.ButtonValue;
+                                    _isFocusDrivenHover = false;
+                                    engine.HoveredButtonValue = _hoveredButton is not null
+                                        ? _hoveredButton.StringValue
+                                        : _hoveredCbgButtonValue.HasValue
+                                            ? _hoveredCbgButtonValue.Value.ToString(CultureInfo.InvariantCulture)
+                                            : string.Empty;
+                                    scene = scene with
+                                    {
+                                        HoveredButton = _hoveredButton,
+                                        HoveredCbgButtonValue = _hoveredCbgButtonValue,
+                                    };
+                                    _lastRenderedScene = scene;
+                                }
+
+                                Cursor = interactive ? Cursors.Hand : Cursors.Default;
+                            }
                         }
                     }
                 }
@@ -101,6 +110,7 @@ public partial class HyperaSkiaControl
                 scene,
                 engine.Graphics,
                 engine.Sprites);
+            RenderInputOverlays(e.Surface.Canvas, e.Info.Width, e.Info.Height, scene.Viewport, engine);
             if (_loopRequested && !_isTicking && engine.CurrentRedrawMode != 0 && !_frameTimer.Enabled &&
                 scene.ContainsAnimatedSprites(engine.Sprites))
             {
@@ -118,6 +128,7 @@ public partial class HyperaSkiaControl
 
         DisplaySnapshot renderTarget = ApplyScrollbackOffset(_currentSnapshot, _scrollbackOffset);
         _fallbackCompositor.RenderSnapshot(e.Surface.Canvas, e.Info.Width, e.Info.Height, renderTarget);
+        RenderInputOverlays(e.Surface.Canvas, e.Info.Width, e.Info.Height, renderTarget.Viewport, engine: null);
     }
 
     private static DisplaySnapshot ApplyScrollbackOffset(DisplaySnapshot snapshot, int scrollbackLines)

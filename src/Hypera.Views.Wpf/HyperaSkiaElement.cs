@@ -36,6 +36,9 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
     private DisplaySnapshot? _currentSnapshot;
     private ConsoleScene? _lastRenderedScene;
     private ConsoleScene? _frozenRedrawScene;
+    private HtmlButtonContext? _hoveredButton;
+    private int? _hoveredCbgButtonValue;
+    private bool _pendingHoverRefresh;
     private int _scrollbackOffset;
     private long _trackedGenerationId = -1;
     private long _lastObservedFlushSeq = -1;
@@ -60,6 +63,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
         };
         _frameTimer.Tick += OnFrameTimerTick;
         Unloaded += OnUnloaded;
+        InitializeInteractiveInput();
     }
 
     public EmueraEngine? Engine
@@ -84,6 +88,9 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
             _engine = value;
             _lastRenderedScene = null;
             _frozenRedrawScene = null;
+            _hoveredButton = null;
+            _hoveredCbgButtonValue = null;
+            _pendingHoverRefresh = false;
             _trackedGenerationId = -1;
             _lastObservedFlushSeq = _engine?.RedrawFlushSequence ?? -1;
             _timeoutDeadlineTimestamp = 0;
@@ -111,6 +118,8 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
                 }
             }
 
+            Cursor = null;
+            ResetInputControllerForEngineChange();
             UpdateFrameTimerState();
             InvalidateVisual();
         }
@@ -173,16 +182,14 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
     public void StartLoop()
     {
         _loopRequested = true;
+        EnsureDefaultGamepadProviderIfNeeded();
         UpdateFrameTimerState();
     }
 
     public void StopLoop()
     {
         _loopRequested = false;
-        if (_frameTimer.IsEnabled)
-        {
-            _frameTimer.Stop();
-        }
+        UpdateFrameTimerState();
     }
 
     public void ScrollBy(int deltaLines) => ScrollbackOffset += deltaLines;
@@ -212,6 +219,11 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
         }
 
         _inputBuffer.Clear();
+        _lastObservedEngineTextBoxText = engine.TextBoxText ?? string.Empty;
+        _inputBuffer.Append(_lastObservedEngineTextBoxText);
+        _lastSubmitWasTimeout = false;
+        _isFocusDrivenHover = false;
+        InvalidateTargetCache();
         _trackedGenerationId = -1;
         _hasTimeoutDeadline = false;
         _timeoutDeadlineTimestamp = 0;
@@ -221,6 +233,9 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
         _scrollbackOffset = 0;
         engine.ConsoleBuffer.ScrollOffsetLines = 0;
         _lastObservedFlushSeq = engine.RedrawFlushSequence;
+        ClearHoverState();
+        _pendingHoverRefresh = true;
+        SyncInputControllerPrompt(engine, allowPaintInvalidation: false);
         UpdateFrameTimerState();
         InvalidateVisual();
         return true;
@@ -237,6 +252,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
 
         _disposed = true;
         _loopRequested = false;
+        DisposeInteractiveInput();
         if (_engine is not null)
         {
             _engine.FrameReady -= OnEngineFrameReady;

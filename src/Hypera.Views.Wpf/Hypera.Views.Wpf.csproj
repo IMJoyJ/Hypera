@@ -6,6 +6,7 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
+    <ProjectReference Include="..\Hypera.Input\Hypera.Input.csproj" />
     <PackageReference Include="SkiaSharp.Views.WPF" />
   </ItemGroup>
 </Project>

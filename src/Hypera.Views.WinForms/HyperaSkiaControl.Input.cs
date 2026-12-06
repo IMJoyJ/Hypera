@@ -1,5 +1,7 @@
 using System.Globalization;
 using System.Windows.Forms;
+using Hypera.Input.Models;
+using Hypera.Input.State;
 using Hypera.Rendering;
 using Hypera.Runtime;
 
@@ -23,9 +25,9 @@ public partial class HyperaSkiaControl
                         engine.PendingInputRequest?.GenerationId != req.GenerationId;
         if (accepted)
         {
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
+            _inputBuffer.Clear();
+            SyncEngineTextBoxFromBuffer();
+            OnUserInputAccepted(allowPump: true);
         }
         else
         {
@@ -51,18 +53,28 @@ public partial class HyperaSkiaControl
         {
             string single = keyChar.ToString();
             SubmitResponseForKind(engine, req, single);
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
+            bool accepted = engine.Status != EngineStepStatus.WaitingInput ||
+                            engine.PendingInputRequest?.GenerationId != req.GenerationId;
+            if (accepted)
+            {
+                _inputBuffer.Clear();
+                SyncEngineTextBoxFromBuffer();
+                OnUserInputAccepted(allowPump: true);
+            }
+            else
+            {
+                ClearHoverState();
+                ScrollToBottom();
+                PumpEngineSlice(fromUserInput: true);
+            }
+
             return true;
         }
 
         if (req.Kind is InputRequestKind.AnyKey or InputRequestKind.MouseClick)
         {
             engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: keyChar, StringValue: keyChar.ToString()));
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
+            OnUserInputAccepted(allowPump: true);
             return true;
         }
 
@@ -82,18 +94,14 @@ public partial class HyperaSkiaControl
         if (req.Kind == InputRequestKind.MouseClick)
         {
             engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: (int)keyCode, StringValue: keyCode.ToString()));
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
+            OnUserInputAccepted(allowPump: true);
             return true;
         }
 
         if (req.Kind == InputRequestKind.AnyKey)
         {
             engine.SubmitInput(new InputResponse(req.GenerationId, StringValue: keyCode.ToString()));
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
+            OnUserInputAccepted(allowPump: true);
             return true;
         }
 
@@ -104,9 +112,18 @@ public partial class HyperaSkiaControl
     {
         base.OnMouseMove(e);
         LogicalPoint pt = MapScreenToLogical(e.X, e.Y, out bool inside);
+
+        if (TryHandleOskMouseMove(pt, inside))
+        {
+            LogicalPointerMoved?.Invoke(this, new LogicalPointerEventArgs(pt, inside, e.Button));
+            return;
+        }
+
         if (_engine is { } engine)
         {
+            _isFocusDrivenHover = false;
             UpdateHoverState(engine, pt, inside);
+            NotifyControllerPointerMove(pt, inside);
         }
 
         LogicalPointerMoved?.Invoke(this, new LogicalPointerEventArgs(pt, inside, e.Button));
@@ -115,7 +132,7 @@ public partial class HyperaSkiaControl
     protected override void OnMouseLeave(EventArgs e)
     {
         base.OnMouseLeave(e);
-        if (ClearHoverState())
+        if (!_isFocusDrivenHover && ClearHoverState())
         {
             Invalidate();
         }
@@ -132,17 +149,35 @@ public partial class HyperaSkiaControl
         LogicalPoint pt = MapScreenToLogical(e.X, e.Y, out bool inside);
         LogicalPointerDown?.Invoke(this, new LogicalPointerEventArgs(pt, inside, e.Button));
 
+        if (IsCapturingBinding)
+        {
+            return;
+        }
+
+        if (TryHandleOskMouseDown(pt, inside, e.Button))
+        {
+            return;
+        }
+
         if (_engine is { } engine)
         {
             bool rightDown = e.Button == MouseButtons.Right;
             if (rightDown)
             {
+                _inputCommandScratch.Clear();
+                _inputController.HandlePointerClickGameArea(pt.X, pt.Y, isRightClick: true, BuildPromptSnapshot(engine), _inputCommandScratch);
+                _inputCommandScratch.Clear();
                 engine.IsMouseSkip = true;
+                NotifyInputStateChangedIfNeeded();
+            }
+            else
+            {
+                NotifyControllerPointerMove(pt, inside);
             }
 
             if (_autoSubmitEngineInput)
             {
-                if (!TrySubmitPointerToEngine(engine, pt, inside, e.Button) && rightDown)
+                if (!TrySubmitPointerToEngine(engine, pt, inside, e.Button, allowPump: true) && rightDown)
                 {
                     // Right-click held while running/awaiting: immediately accelerate current slice without waiting for next timer tick.
                     PumpEngineSlice(fromUserInput: true);
@@ -158,9 +193,15 @@ public partial class HyperaSkiaControl
     protected override void OnMouseUp(MouseEventArgs e)
     {
         base.OnMouseUp(e);
-        if (_engine is { } engine && e.Button == MouseButtons.Right)
+        if (e.Button == MouseButtons.Right)
         {
-            engine.IsMouseSkip = false;
+            _inputCommandScratch.Clear();
+            _inputController.HandlePointerRightButtonUp(_inputCommandScratch);
+            ExecuteInputCommands(_inputCommandScratch, allowPump: false, out _);
+            if (_engine is { } engine && !_inputController.IsMessageSkipActive)
+            {
+                engine.IsMouseSkip = false;
+            }
         }
 
         LogicalPoint pt = MapScreenToLogical(e.X, e.Y, out bool inside);
@@ -181,13 +222,88 @@ public partial class HyperaSkiaControl
         LogicalPointerWheel?.Invoke(this, new LogicalPointerEventArgs(pt, inside, e.Button, e.Delta));
     }
 
-    protected override bool IsInputKey(Keys keyData) =>
-        keyData is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.PageUp or Keys.PageDown or Keys.Enter or Keys.Return
-            || base.IsInputKey(keyData);
+    protected override bool IsInputKey(Keys keyData)
+    {
+        if (keyData is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.PageUp or Keys.PageDown or Keys.Enter or Keys.Return)
+        {
+            return true;
+        }
+
+        Keys bare = keyData & Keys.KeyCode;
+        if ((_inputController.Preferences.KeyboardMode == KeyboardInputMode.Modern || _inputController.Osk.IsOpen) &&
+            bare is Keys.Up or Keys.Down or Keys.Left or Keys.Right or Keys.PageUp or Keys.PageDown or Keys.Enter or Keys.Return or Keys.Escape or Keys.Home or Keys.End)
+        {
+            return true;
+        }
+
+        if (keyData == (Keys.Alt | Keys.Left) || keyData == (Keys.Control | Keys.End))
+        {
+            return true;
+        }
+
+        return base.IsInputKey(keyData);
+    }
 
     protected override void OnKeyDown(KeyEventArgs e)
     {
+        bool isExtended = _lastKeyDownExtended;
+        bool isRepeat = _lastKeyDownRepeat;
+        _lastKeyDownExtended = false;
+        _lastKeyDownRepeat = false;
+
         base.OnKeyDown(e);
+
+        if (e.Handled || IsCapturingBinding)
+        {
+            return;
+        }
+
+        if (_isImeComposing || WinFormsKeyMapper.IsImeProcessKey(e.KeyCode))
+        {
+            return;
+        }
+
+        if (WinFormsKeyMapper.TryMapToKeyChord(e, out KeyChord chord, isExtended))
+        {
+            if (_engine is { } engine)
+            {
+                SyncInputControllerPrompt(engine, allowPaintInvalidation: false);
+            }
+
+            InputPromptSnapshot prompt = BuildPromptSnapshot(_engine);
+            _inputCommandScratch.Clear();
+            bool consumed = _inputController.HandleKeyDown(
+                chord,
+                prompt,
+                _inputCommandScratch,
+                isComposing: false,
+                isRepeat: isRepeat);
+
+            if (consumed)
+            {
+                bool isUnsubscribedGlobalHotkey =
+                    HostActionRequested is null &&
+                    IsGlobalNonUndoKeyboardChord(chord);
+
+                bool anyDispatched = ExecuteInputCommands(_inputCommandScratch, allowPump: !_isTicking, out bool needsRepaint);
+                if (needsRepaint)
+                {
+                    Invalidate();
+                }
+
+                NotifyInputStateChangedIfNeeded();
+                if (anyDispatched || !isUnsubscribedGlobalHotkey)
+                {
+                    e.Handled = true;
+                    e.SuppressKeyPress = true;
+                    return;
+                }
+            }
+            else
+            {
+                NotifyInputStateChangedIfNeeded();
+            }
+        }
 
         switch (e.KeyCode)
         {
@@ -204,12 +320,14 @@ public partial class HyperaSkiaControl
                 e.Handled = true;
                 return;
             case Keys.Back when _inputBuffer.Length > 0:
-                _inputBuffer.Length--;
+                RemoveLastInputChar();
+                SyncEngineTextBoxFromBuffer();
                 e.Handled = true;
                 return;
             case Keys.Enter:
                 string line = _inputBuffer.ToString();
                 _inputBuffer.Clear();
+                SyncEngineTextBoxFromBuffer();
                 SubmitTextOrKeyInput(e.KeyCode, line);
                 e.Handled = true;
                 return;
@@ -222,11 +340,39 @@ public partial class HyperaSkiaControl
         }
     }
 
+    protected override void OnKeyUp(KeyEventArgs e)
+    {
+        bool isExtended = _lastKeyUpExtended;
+        _lastKeyUpExtended = false;
+
+        base.OnKeyUp(e);
+
+        if (!IsCapturingBinding && WinFormsKeyMapper.TryMapToKeyChord(e, out KeyChord chord, isExtended))
+        {
+            HandleExternalKeyUp(chord);
+        }
+    }
+
     protected override void OnKeyPress(KeyPressEventArgs e)
     {
         base.OnKeyPress(e);
-        if (char.IsControl(e.KeyChar))
+        if (e.Handled || IsCapturingBinding || _isImeComposing || char.IsControl(e.KeyChar))
         {
+            return;
+        }
+
+        if (_inputController.Osk.IsOpen)
+        {
+            CloseOsk(focusInputBox: true);
+            e.Handled = true;
+            return;
+        }
+
+        if (_inputController.Preferences.KeyboardMode == KeyboardInputMode.Modern &&
+            _inputController.SceneFocus.Kind == SceneFocusKind.ConsoleButton &&
+            _engine is { Status: EngineStepStatus.WaitingInput, PendingInputRequest.Kind: InputRequestKind.IntValue or InputRequestKind.OneInt or InputRequestKind.StringValue or InputRequestKind.OneString })
+        {
+            e.Handled = true;
             return;
         }
 
@@ -238,6 +384,17 @@ public partial class HyperaSkiaControl
         }
 
         _inputBuffer.Append(e.KeyChar);
+        SyncEngineTextBoxFromBuffer();
+    }
+
+    private bool IsGlobalNonUndoKeyboardChord(KeyChord chord)
+    {
+        EffectiveInputBindings effective = _inputController.EffectiveBindings;
+        return effective.MatchesKeyboard(GameAction.SaveState, chord) ||
+               effective.MatchesKeyboard(GameAction.LoadState, chord) ||
+               effective.MatchesKeyboard(GameAction.SaveSlotPrev, chord) ||
+               effective.MatchesKeyboard(GameAction.SaveSlotNext, chord) ||
+               effective.MatchesKeyboard(GameAction.ToggleFullscreen, chord);
     }
 
     private void UpdateHoverState(EmueraEngine engine, LogicalPoint pt, bool inside)
@@ -368,7 +525,7 @@ public partial class HyperaSkiaControl
         }
     }
 
-    private bool TrySubmitPointerToEngine(EmueraEngine engine, LogicalPoint pt, bool inside, MouseButtons button)
+    private bool TrySubmitPointerToEngine(EmueraEngine engine, LogicalPoint pt, bool inside, MouseButtons button, bool allowPump = true)
     {
         if (engine.Status != EngineStepStatus.WaitingInput || engine.PendingInputRequest is not { } req)
         {
@@ -397,9 +554,7 @@ public partial class HyperaSkiaControl
                 engine.SubmitInput(new InputResponse(
                     req.GenerationId,
                     IsTimeout: req.Kind == InputRequestKind.TimedWait));
-                ClearHoverState();
-                ScrollToBottom();
-                PumpEngineSlice(fromUserInput: true);
+                OnUserInputAccepted(allowPump);
                 return true;
             }
 
@@ -423,13 +578,12 @@ public partial class HyperaSkiaControl
         {
             long? intVal = hit.HasActiveButton && hit.ActiveButton!.IsInteger
                 ? hit.ActiveButton.IntValue
-                : hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : null;
+                : hit.ActiveCbgButton is { IsButton: true } cbg
+                    ? cbg.ButtonValue
+                    : hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : null;
             string? strVal = hit.HasActiveButton ? hit.ActiveButton!.StringValue : null;
             engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: intVal, StringValue: strVal, HitTest: hitSlots));
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
-            return true;
+            return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
         if (req.Kind == InputRequestKind.AnyKey ||
@@ -439,10 +593,7 @@ public partial class HyperaSkiaControl
                 req.GenerationId,
                 IsTimeout: req.Kind == InputRequestKind.TimedWait,
                 HitTest: hitSlots));
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
-            return true;
+            return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
         if (button != MouseButtons.Left || !req.AllowMouseHitTest)
@@ -456,28 +607,25 @@ public partial class HyperaSkiaControl
                 ? new InputResponse(req.GenerationId, IntValue: activeBtn.IntValue, StringValue: activeBtn.StringValue, HitTest: hitSlots)
                 : new InputResponse(req.GenerationId, StringValue: activeBtn.StringValue, HitTest: hitSlots);
             engine.SubmitInput(resp);
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
-            return true;
+            return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
+        }
+
+        if (hit.ActiveCbgButton is { IsButton: true } activeCbg)
+        {
+            engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: activeCbg.ButtonValue, HitTest: hitSlots));
+            return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
         if (hit.HasCbgButtonMapHit)
         {
             engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: hit.CbgButtonMapColor, HitTest: hitSlots));
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
-            return true;
+            return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
         if (hit.HasSrcMapHit)
         {
             engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: hit.SrcMapColor, HitTest: hitSlots));
-            ClearHoverState();
-            ScrollToBottom();
-            PumpEngineSlice(fromUserInput: true);
-            return true;
+            return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
         if (req.ActiveButtons is not null)
@@ -490,14 +638,26 @@ public partial class HyperaSkiaControl
                         ? new InputResponse(req.GenerationId, IntValue: btn.IntValue, HitTest: hitSlots)
                         : new InputResponse(req.GenerationId, StringValue: btn.StringValue, HitTest: hitSlots);
                     engine.SubmitInput(resp);
-                    ClearHoverState();
-                    ScrollToBottom();
-                    PumpEngineSlice(fromUserInput: true);
-                    return true;
+                    return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
                 }
             }
         }
 
         return false;
+    }
+
+    private bool FinalizePointerSubmission(EmueraEngine engine, long generationId, bool allowPump)
+    {
+        bool accepted = engine.Status != EngineStepStatus.WaitingInput ||
+                        engine.PendingInputRequest?.GenerationId != generationId;
+        if (!accepted)
+        {
+            Invalidate();
+            ContentUpdated?.Invoke(this, EventArgs.Empty);
+            return false;
+        }
+
+        OnUserInputAccepted(allowPump);
+        return true;
     }
 }

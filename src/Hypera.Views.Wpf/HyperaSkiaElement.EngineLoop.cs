@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Windows.Input;
 using Hypera.Rendering;
 using Hypera.Runtime;
 
@@ -6,8 +7,26 @@ namespace Hypera.Views.Wpf;
 
 public partial class HyperaSkiaElement
 {
-    private void OnFrameTimerTick(object? sender, EventArgs e) =>
+    private void OnFrameTimerTick(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_engine is null || !_loopRequested)
+        {
+            if (IsCapturingBinding)
+            {
+                PollGamepadSlice(allowPump: false);
+            }
+
+            UpdateFrameTimerState();
+            return;
+        }
+
         PumpEngineSlice(fromUserInput: false);
+    }
 
     private void PumpEngineSlice(bool fromUserInput)
     {
@@ -23,6 +42,29 @@ public partial class HyperaSkiaElement
             long elapsedMs = _animationStopwatch.ElapsedMilliseconds;
             engine.ElapsedAnimationMs = elapsedMs;
 
+            bool needsRepaint = false;
+
+            // Safety guard: release right-mouse skip if released outside our control (preserving keyboard/gamepad skip).
+            if (!fromUserInput && Mouse.RightButton != MouseButtonState.Pressed)
+            {
+                _inputCommandScratch.Clear();
+                _inputController.HandlePointerRightButtonUp(_inputCommandScratch);
+                if (_inputCommandScratch.Count > 0)
+                {
+                    ExecuteInputCommands(_inputCommandScratch, allowPump: false, out _);
+                }
+
+                if (engine.IsMouseSkip && !_inputController.IsMessageSkipActive)
+                {
+                    engine.IsMouseSkip = false;
+                }
+            }
+
+            if (!fromUserInput && PollGamepadSlice(allowPump: false))
+            {
+                needsRepaint = true;
+            }
+
             bool skipActive = engine.IsMouseSkip || engine.IsMessageSkip;
             if (fromUserInput || skipActive)
             {
@@ -33,7 +75,6 @@ public partial class HyperaSkiaElement
                 _awaitResumeTimestamp = 0;
             }
 
-            bool needsRepaint = false;
             bool stepped = false;
 
             if (_awaitResumeTimestamp == 0)
@@ -61,6 +102,7 @@ public partial class HyperaSkiaElement
                             _timeoutDeadlineTimestamp = 0;
                             _hasTimeoutDeadline = false;
                             _trackedGenerationId = -1;
+                            _lastSubmitWasTimeout = true;
                             engine.SubmitInput(new InputResponse(pendingReq.GenerationId, IsTimeout: true));
                             stepped = true;
                         }
@@ -71,6 +113,7 @@ public partial class HyperaSkiaElement
                             _timeoutDeadlineTimestamp = 0;
                             _hasTimeoutDeadline = false;
                             _trackedGenerationId = -1;
+                            _lastSubmitWasTimeout = true;
                             engine.SubmitInput(new InputResponse(pendingReq.GenerationId, IsTimeout: true));
                             stepped = true;
                         }
@@ -128,10 +171,17 @@ public partial class HyperaSkiaElement
                                      engine.Status is EngineStepStatus.WaitingInput or EngineStepStatus.Faulted or EngineStepStatus.Completed;
                 if (redrawAllowed)
                 {
+                    _isFocusDrivenHover = false;
+                    InvalidateTargetCache();
+                    ClearHoverState();
                     _lastObservedFlushSeq = engine.RedrawFlushSequence;
                     _frozenRedrawScene = null;
                     _lastRenderedScene = null;
                     needsRepaint = true;
+                    if (engine.Status == EngineStepStatus.WaitingInput)
+                    {
+                        _pendingHoverRefresh = true;
+                    }
                 }
                 else
                 {
@@ -139,10 +189,21 @@ public partial class HyperaSkiaElement
                 }
             }
 
-            if (SyncWaitingInputDeadline(engine, out bool newlyTracked) && newlyTracked)
+            if (SyncWaitingInputDeadline(engine, out bool newlyTracked))
             {
-                _frozenRedrawScene = null;
-                _lastObservedFlushSeq = engine.RedrawFlushSequence;
+                if (newlyTracked)
+                {
+                    _frozenRedrawScene = null;
+                    _lastRenderedScene = null;
+                    InvalidateTargetCache();
+                    _lastObservedFlushSeq = engine.RedrawFlushSequence;
+                    _pendingHoverRefresh = true;
+                    _ = SyncInputControllerPrompt(engine, allowPaintInvalidation: false, consumeTimeoutFlag: true);
+                    needsRepaint = true;
+                }
+            }
+            else if (stepped && SyncInputControllerPrompt(engine, allowPaintInvalidation: false))
+            {
                 needsRepaint = true;
             }
 
@@ -204,7 +265,11 @@ public partial class HyperaSkiaElement
             _awaitResumeTimestamp = 0;
         }
 
-        SyncWaitingInputDeadline(engine, out bool newlyTracked);
+        bool isWaiting = SyncWaitingInputDeadline(engine, out bool newlyTracked);
+        if (isWaiting && newlyTracked)
+        {
+            _pendingHoverRefresh = true;
+        }
 
         if (newlyTracked ||
             notification.RedrawMode != 0 ||
@@ -217,7 +282,9 @@ public partial class HyperaSkiaElement
         {
             _frozenRedrawScene = null;
             _lastRenderedScene = null;
+            InvalidateTargetCache();
             _lastObservedFlushSeq = notification.FlushSequence;
+            _ = SyncInputControllerPrompt(engine, allowPaintInvalidation: false, consumeTimeoutFlag: newlyTracked);
             InvalidateVisual();
         }
 
@@ -253,7 +320,7 @@ public partial class HyperaSkiaElement
 
     private void UpdateFrameTimerState()
     {
-        if (_disposed || !_loopRequested || _engine is not { } engine)
+        if (_disposed)
         {
             if (_frameTimer.IsEnabled)
             {
@@ -263,7 +330,9 @@ public partial class HyperaSkiaElement
             return;
         }
 
-        TimeSpan desiredInterval = ComputeDesiredTimerInterval(engine);
+        TimeSpan desiredInterval = (!_loopRequested || _engine is not { } engine)
+            ? (IsCapturingBinding ? TimeSpan.FromMilliseconds(ComputeDesiredGamepadTimerIntervalMs()) : TimeSpan.Zero)
+            : ComputeDesiredTimerInterval(engine);
         if (desiredInterval <= TimeSpan.Zero)
         {
             if (_frameTimer.IsEnabled)
@@ -320,6 +389,12 @@ public partial class HyperaSkiaElement
         {
             long animeInterval = Math.Max(33L, engine.AnimeTimerIntervalMs);
             desiredMs = Math.Min(desiredMs, animeInterval);
+        }
+
+        long gamepadInterval = ComputeDesiredGamepadTimerIntervalMs();
+        if (gamepadInterval > 0L)
+        {
+            desiredMs = Math.Min(desiredMs, gamepadInterval);
         }
 
         return desiredMs == long.MaxValue

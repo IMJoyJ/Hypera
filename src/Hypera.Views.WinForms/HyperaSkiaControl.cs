@@ -70,6 +70,7 @@ public partial class HyperaSkiaControl : SKControl
 
         _frameTimer = new System.Windows.Forms.Timer { Interval = _frameIntervalMs };
         _frameTimer.Tick += OnFrameTimerTick;
+        _lastNotifiedUiState = CaptureInputUiState();
     }
 
     [Browsable(false)]
@@ -134,6 +135,7 @@ public partial class HyperaSkiaControl : SKControl
             }
 
             Cursor = Cursors.Default;
+            ResetInputControllerForEngineChange();
             UpdateFrameTimerState();
             Invalidate();
             ContentUpdated?.Invoke(this, EventArgs.Empty);
@@ -279,16 +281,14 @@ public partial class HyperaSkiaControl : SKControl
     public void StartLoop()
     {
         _loopRequested = true;
+        EnsureDefaultGamepadProviderIfNeeded();
         UpdateFrameTimerState();
     }
 
     public void StopLoop()
     {
         _loopRequested = false;
-        if (_frameTimer.Enabled)
-        {
-            _frameTimer.Stop();
-        }
+        UpdateFrameTimerState();
     }
 
     public void ScrollBy(int deltaLines) => ScrollbackOffset += deltaLines;
@@ -328,8 +328,15 @@ public partial class HyperaSkiaControl : SKControl
         _scrollbackOffset = 0;
         engine.ConsoleBuffer.ScrollOffsetLines = 0;
         _lastObservedFlushSeq = engine.RedrawFlushSequence;
+        _inputBuffer.Clear();
+        _lastObservedEngineTextBoxText = engine.TextBoxText ?? string.Empty;
+        _inputBuffer.Append(_lastObservedEngineTextBoxText);
+        _lastSubmitWasTimeout = false;
+        _isFocusDrivenHover = false;
+        InvalidateTargetCache();
         ClearHoverState();
         _pendingHoverRefresh = true;
+        SyncInputControllerPrompt(engine, allowPaintInvalidation: false);
         UpdateFrameTimerState();
         Invalidate();
         ContentUpdated?.Invoke(this, EventArgs.Empty);
@@ -341,6 +348,7 @@ public partial class HyperaSkiaControl : SKControl
         if (disposing)
         {
             _loopRequested = false;
+            DisposeInteractiveInput();
             if (_engine is not null)
             {
                 _engine.FrameReady -= OnEngineFrameReady;
