@@ -381,9 +381,15 @@ public sealed class McpProtocolEndToEndTests
                 Assert.True(
                     turnOutputs[0].Contains("LOADED_NOTE=TAG=BRANCH_A;VAL=111", StringComparison.Ordinal),
                     $"Unexpected turnOutputs[0]:\n{turnOutputs[0]}");
-                Assert.Contains("SAVEINFO=MCP_SAVE_111", turnOutputs[0]);
-                Assert.Contains("LOADED_NOTE=TAG=BRANCH_B;VAL=222", turnOutputs[1]);
-                Assert.Contains("SAVEINFO=MCP_SAVE_222", turnOutputs[1]);
+                Assert.True(
+                    turnOutputs[0].Contains("SAVEINFO=MCP_SAVE_111", StringComparison.Ordinal),
+                    $"Missing SAVEINFO=MCP_SAVE_111 in turnOutputs[0]:\n{turnOutputs[0]}");
+                Assert.True(
+                    turnOutputs[1].Contains("LOADED_NOTE=TAG=BRANCH_B;VAL=222", StringComparison.Ordinal),
+                    $"Unexpected turnOutputs[1]:\n{turnOutputs[1]}");
+                Assert.True(
+                    turnOutputs[1].Contains("SAVEINFO=MCP_SAVE_222", StringComparison.Ordinal),
+                    $"Missing SAVEINFO=MCP_SAVE_222 in turnOutputs[1]:\n{turnOutputs[1]}");
 
                 // Verify CoW files can be listed & exported independently per session.
                 string filesA = await McpStdioTestHarness.CallToolTextAsync(

@@ -381,4 +381,44 @@ public sealed class DisplayAndAnimationTests
         Assert.StartsWith("[screen_redrawn]", redrawn.FormattedOutput);
         Assert.Contains("REDRAWN_FRESH_SCREEN", redrawn.FormattedOutput);
     }
+
+    [Fact]
+    public async Task DisplayFormatter_RejoinsSoftWrappedLines_WhilePreservingExplicitBr()
+    {
+        const string longPayload = "LOADED_NOTE=TAG=BRANCH_A;VAL=111 | CHKDATA1=0 | SAVEINFO=MCP_SAVE_111";
+        const string literalBrPayload = "LITERAL_<br>_WRAP_CHECK_0123456789_ABCDEFGHIJ_KLMNOPQRST";
+        const string script = """
+            @SYSTEM_TITLE
+            PRINTL LOADED_NOTE=TAG=BRANCH_A;VAL=111 | CHKDATA1=0 | SAVEINFO=MCP_SAVE_111
+            PRINTL LITERAL_<br>_WRAP_CHECK_0123456789_ABCDEFGHIJ_KLMNOPQRST
+            HTML_PRINT "EXPLICIT_BR_TOP<br>EXPLICIT_BR_BOTTOM"
+            INPUT
+            """;
+
+        using var tmp = new TempTestDir();
+        var extra = new Dictionary<string, byte[]>
+        {
+            ["emuera.config"] = System.Text.Encoding.UTF8.GetBytes(
+                "ウィンドウ幅:240\nウィンドウ高さ:600\nフォントサイズ:18\n一行の高さ:22\n"),
+        };
+        string gameDir = SyntheticGameBuilder.CreateGameDirectory(tmp, "softwrap", script, extraFiles: extra);
+        await using var manager = new McpSessionManager();
+
+        McpTurnResult boot = await manager.LoadGameAsync(new McpLoadGameOptions { Path = gameDir });
+        McpScreenResult fullScreen = await manager.GetScreenAsync(boot.SessionId);
+
+        // Narrow 240px viewport must genuinely soft-wrap the 3 logical lines into > 5 physical ConsoleLines.
+        Assert.True(
+            fullScreen.TotalVisibleLines >= 6,
+            $"Expected narrow viewport soft-wrap (>=6 physical lines), got {fullScreen.TotalVisibleLines}.");
+
+        Assert.Contains(longPayload, boot.FormattedOutput, StringComparison.Ordinal);
+        Assert.Contains(longPayload, fullScreen.FormattedScreen, StringComparison.Ordinal);
+        Assert.Contains(literalBrPayload, boot.FormattedOutput, StringComparison.Ordinal);
+        Assert.Contains(literalBrPayload, fullScreen.FormattedScreen, StringComparison.Ordinal);
+
+        Assert.DoesNotContain("EXPLICIT_BR_TOPEXPLICIT_BR_BOTTOM", boot.FormattedOutput, StringComparison.Ordinal);
+        string normalized = boot.FormattedOutput.Replace("\r\n", "\n", StringComparison.Ordinal);
+        Assert.Contains("EXPLICIT_BR_TOP\nEXPLICIT_BR_BOTTOM", normalized, StringComparison.Ordinal);
+    }
 }

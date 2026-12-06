@@ -339,11 +339,103 @@ public sealed class McpDisplayFormatter
 
     private static void AppendRenderedLines(StringBuilder sb, IReadOnlyList<ConsoleLine> lines, SpriteRegistry sprites)
     {
+        long currentLogicalId = -1;
+        bool currentLogicalHasExplicitBr = false;
+        bool prevHadDiv = false;
+
         for (int i = 0; i < lines.Count; i++)
         {
-            string rendered = RenderConsoleLine(lines[i], sprites);
-            sb.AppendLine(rendered);
+            ConsoleLine line = lines[i];
+            string rendered = RenderConsoleLine(line, sprites);
+            bool currHasDiv = ContainsDivPart(line);
+
+            // Rejoin viewport soft-wrapped physical continuation lines belonging to the same logical line
+            // so host OS fallback font widths never split words/tokens/SAVEINFO mid-string for MCP clients.
+            // Explicit HTML <br> tags and <div> blocks preserve physical line breaks.
+            bool isSoftWrapContinuation =
+                i > 0 &&
+                !line.IsLogicalLine &&
+                line.LogicalLineId > 0 &&
+                line.LogicalLineId == currentLogicalId &&
+                !currentLogicalHasExplicitBr &&
+                !prevHadDiv &&
+                !currHasDiv;
+
+            if (isSoftWrapContinuation)
+            {
+                sb.Append(rendered);
+            }
+            else
+            {
+                if (i > 0)
+                {
+                    sb.AppendLine();
+                }
+
+                sb.Append(rendered);
+            }
+
+            if (line.IsLogicalLine)
+            {
+                currentLogicalId = line.LogicalLineId;
+                currentLogicalHasExplicitBr = ContainsExplicitBrTag(line.RawHtml);
+            }
+            else if (line.LogicalLineId != currentLogicalId)
+            {
+                // Window started mid-logical-line (e.g., truncated by maxLines); conservatively preserve breaks.
+                currentLogicalId = line.LogicalLineId;
+                currentLogicalHasExplicitBr = true;
+            }
+
+            prevHadDiv = currHasDiv;
         }
+
+        if (lines.Count > 0)
+        {
+            sb.AppendLine();
+        }
+    }
+
+    private static bool ContainsExplicitBrTag(string? rawHtml)
+    {
+        if (string.IsNullOrEmpty(rawHtml))
+        {
+            return false;
+        }
+
+        ReadOnlySpan<char> span = rawHtml.AsSpan();
+        int idx = 0;
+        while (idx < span.Length)
+        {
+            int rel = span[idx..].IndexOf("<br", StringComparison.OrdinalIgnoreCase);
+            if (rel < 0)
+            {
+                return false;
+            }
+
+            int after = idx + rel + 3;
+            if (after < span.Length && (span[after] == '>' || span[after] == '/' || char.IsWhiteSpace(span[after])))
+            {
+                return true;
+            }
+
+            idx = after;
+        }
+
+        return false;
+    }
+
+    private static bool ContainsDivPart(ConsoleLine line)
+    {
+        for (int i = 0; i < line.Parts.Count; i++)
+        {
+            if (line.Parts[i].Kind == ConsolePartKind.Div)
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     internal static string RenderConsoleLine(ConsoleLine line, SpriteRegistry? sprites)
