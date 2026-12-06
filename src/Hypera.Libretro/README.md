@@ -2,16 +2,23 @@
 
 Experimental `.NET 10` NativeAOT `libretro` core for running Emuera / eramaker games inside RetroArch using `.hep` packages, precompiled `.heb` bytecode, or `.zip` archives as ROM images.
 
-## Building (Windows x64 NativeAOT)
+## Installing from GitHub Releases or Building (Windows x64 NativeAOT)
+
+Prebuilt archives are published on GitHub Releases as `hypera-libretro-<ver>-win-x64.zip` — extract directly into your `<RetroArch>/` root directory (already includes `cores/`, `info/`, and `config/Hypera/Hypera.cfg`).
+
+To build from source (requires .NET 10 SDK and MSVC C++ linker):
 
 ```powershell
-dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj -c Release -r win-x64 -o publish/libretro
+dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj -c Release -r win-x64 -o publish/libretro-raw
 ```
 
 Install into a RetroArch directory (keeping companion DLLs isolated under `cores/hypera/` so RetroArch's core scanner stays clean; flat placement inside `cores/` also works):
 
 ```text
 <RetroArch>/
+├── config/
+│   └── Hypera/
+│       └── Hypera.cfg    # Recommended override: rewind_enable = "false"
 ├── cores/
 │   ├── hypera_libretro.dll
 │   └── hypera/

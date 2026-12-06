@@ -4,10 +4,10 @@
 
 **Hypera** は、`.NET 10` 上でゼロから設計された、クロスプラットフォームかつ完全インスタンス分離の Emuera（eramaker / EM+EE / Emuera.NET 派生スクリプト）静的コンパイラ、レジスタ仮想マシン（Register VM）、Skia 描画コンポジタおよびリソースパッケージングツールチェーンです。
 
-デスクトップ実行クライアント（`Hypera.Standalone` / WinForms / WPF / MAUI）やターミナル（`hypera` CLI）のスタンドアロン実行エンジンとしてはもちろん、高並列マルチテナント Web ホスト（`Hypera.Server` / CloudEmuera）向けのノンブロッキング組込みランタイムとしても動作します。
+デスクトップ実行クライアント（`Hypera.Standalone` / WinForms / WPF / MAUI）、RetroArch コア（`Hypera.Libretro` NativeAOT）、ターミナル（`hypera` CLI）のスタンドアロン実行エンジンとしてはもちろん、高並列マルチテナント Web ホスト（`Hypera.Server` / CloudEmuera）や自動 QA 用 MCP サーバー（`Hypera.Mcp`）向けのノンブロッキング組込みランタイムとしても動作します。
 
 > [!NOTE]
-> **中立エンジンに関する注意**：本リポジトリおよび GitHub Releases で配布されるバイナリは、中立なコンパイラ・パッケージャ・各種実行クライアントおよび Web ホスト基盤のみを含みます。**特定のサードパーティ製ゲームスクリプトやゲームアセットは一切同梱・配布していません。** ご自身で適法に入手・管理されているゲームディレクトリ、`.hep` パッケージ、`.heb` バイトコード、または `.zip` アーカイブを読み込んでご利用ください。
+> **中立エンジンに関する注意**：本リポジトリおよび GitHub Releases で配布されるバイナリは、中立なコンパイラ・パッケージャ・各種実行クライアント（Libretro コアを含む）および Web ホスト基盤のみを含みます。**特定のサードパーティ製ゲームスクリプトやゲームアセットは一切同梱・配布していません。** ご自身で適法に入手・管理されているゲームディレクトリ、`.hep` パッケージ、`.heb` バイトコード、または `.zip` アーカイブを読み込んでご利用ください。
 
 ---
 
@@ -19,13 +19,16 @@
   - 全命令を固定 16 バイトの blittable な `Instruction` 構造体として配置し、`long[]` / `string[]` の型分離レジスタファイルによってボクシングゼロで実行します。
   - `ForInit`/`ForStep`、`RepeatInit`/`RepeatStep` などのループスーパー命令と `Span<T>` / `Vector<long>` SIMD 配列演算を内蔵し、**100 万回のタイトループを Release ビルドで約 ~25 ms** で処理します。
   - **スタックレス・コルーチン中断**：`INPUT` / `ONEINPUT` / `TINPUT` / `BINPUT` / `INPUTMOUSEKEY` / `WAIT` / `AWAIT` 実行時に OS スレッドを一切ブロックせず、即座に `EngineStepStatus.WaitingInput` または `Yielded` を返却。世代 ID（`GenerationId`）による検証で遅延・期限切れ入力を安全に破棄します。
-  - **遅延メモリ確保（Lazy Materialization）**：変数ストア、キャラクター配列、シンボルテーブル、スプライトデコードを必要時まで遅延確保し、有界 LRU キャッシュと組み合わせて大規模スクリプトのメモリ使用量と起動時間を大幅に削減します。
+  - **遅延メモリ確保（Lazy Materialization）と CoW アンドゥ**：変数ストア、キャラクター配列、シンボルテーブル、スプライトデコードを必要時まで遅延確保し、有界 LRU キャッシュと組み合わせて大規模スクリプトのメモリ使用量と起動時間を大幅に削減。ターン単位のコピーオンライト（CoW）巻き戻し（`TryUndo()`）にも対応します。
 - **論理ビューポート基準の Skia + HarfBuzz 合成レンダリング**：
   - インスタンス単位の VFS から `font/*.ttf` を読み込み、ドット絵タイルフォント向けに `SKFontEdging.Alias`、整数ピクセル整列、`LineHeight == FontSize` の隙間ゼロ描画を行います。
-  - `SKCodec` による静止画・アニメーション **WebP** / PNG / BMP / GIF デコードに対応。`GCREATE` / `GDRAWG`（5×5 ColorMatrix）/ `GDRAWGWITHMASK` / `GROTATE` / `HTML_PRINT`（任意の `<div depth>`・`HTML_PRINT_ISLAND` 対応）/ `CBGSETBMAPG` および `<img srcm>` の色ピック当たり判定（`RESULT:3/4/6`）を完全実装しています。
-- **読み取り専用 VFS と互換セーブデータ永続化**：
-  - `IVirtualFileSystem` により、展開済みディレクトリ（`PhysicalDirectoryVfs`）、単一ファイル索引アーカイブ `.hep` v2（`HepArchiveVfs` / `HepPackageWriter`、Zstd＋自動学習辞書、Manifest JSON、CNSA 2.0 SHA-512／任意 ML-DSA-87 署名対応、v1 読み取り後方互換）、`.zip`（`ZipArchiveVfs`）を統一的にマウント可能。さらに外部ディレクトリによる実行時 Overlay 上書きに対応します。
+  - `SKCodec` による静止画・アニメーション **WebP** / PNG / BMP / GIF デコードに対応。`GCREATE` / `GDRAWG`（5×5 ColorMatrix）/ `GDRAWGWITHMASK` / `GROTATE` / `HTML_PRINT`（任意の `<div depth>`・角丸／マイター枠線と既定枠線色フォールバック・`HTML_PRINT_ISLAND` 対応）/ `CBGSETBMAPG` および `<img srcm>` の色ピック当たり判定（`RESULT:3/4/6`）を完全実装しています。
+  - **ステートレス空間フォーカス移動（`ConsoleButtonNavigator`）**：`ConsoleScene` に基づくプラットフォーム非依存のフォーカス探索器。ネスト `<div>` クリッピング、遮蔽判定、`HTML_PRINT_ISLAND`、同行ラップ、および `CBGSETBMAPG` ボタン領域プローブに対応し、ゲームパッドや方向キー操作で共通利用できます。
+- **統一ステートセーブ（`.hss`）・読み取り専用 VFS・互換セーブ永続化**：
+  - `IVirtualFileSystem` により、展開済みディレクトリ（`PhysicalDirectoryVfs`）、単一ファイル索引アーカイブ `.hep` v2（`HepArchiveVfs` / `HepPackageWriter`、80 バイトヘッダ、Zstd＋自動学習辞書、Manifest JSON、CNSA 2.0 SHA-512／任意 ML-DSA-87 署名対応、v1 読み取り後方互換）、`.zip`（`ZipArchiveVfs`）を統一的にマウント可能。さらに外部ディレクトリによる実行時 Overlay 上書きに対応します。
+  - **2 層 `.hss` ステートセーブ（`EngineSaveState` / `SaveStateCodec`）**：統一 `"HSS1"` バイナリ形式（平文 JSON メタデータ＋CRC-32＋Zstd 圧縮セクション）を採用し、`Hypera.Standalone`（10 スロット `F2`/`F4`/`F6`/`F7`）、`Hypera.Web.UI` / `Hypera.Maui`（10 スロット IndexedDB / ローカル保存）、`Hypera.Server` バイナリ HTTP エンドポイント、`Hypera.Libretro`（RetroArch `.state`）、`Hypera.Mcp` 間で相互互換です。
   - 従来のテキスト `.sav`、バイナリ `.sav`（Ebdb RLE 圧縮）、GZip 圧縮バイナリ `.sav` に対応し、キャラクターデータ、`#DIM SAVEDATA`/`CHARADATA`、`DataTable` / `XML` / `MAP` の VarExt コンテナを分離された書き込み用ストレージに保存します。
+- **NativeAOT 対応とエコシステム**：Manifest および設定ストアに `System.Text.Json` ソース生成（Source Generation）を採用。Windows x64 NativeAOT 版 **Libretro コア**（`Hypera.Libretro`）、独立 WPF **HEP パッケージャ**（`Hypera.Packager`）、AI エージェント／自動 QA 向け stdio **MCP サーバー**（`Hypera.Mcp`）を備えます。
 - **旧 `CALLSHARP` プラグインのバイナリ互換**：`Hypera.LegacyPluginShim`（出力 `Emuera.dll`）はアンロード可能な `AssemblyLoadContext` と `AsyncLocal` エンジンスコープを用い、既存 C# プラグインをマルチインスタンス環境下でも混線ゼロで動作させます。
 
 ---
@@ -36,7 +39,9 @@
 
 | 配布アーカイブ | 対応プラットフォーム | 内容・用途 |
 | --- | --- | --- |
-| `hypera-standalone-<ver>-win-x64.zip` | Windows x64 | スタンドアロンデスクトップ実行クライアント `Hypera.Standalone.exe`。展開後すぐに `.hep` / `.heb` / `.zip` やゲームフォルダを起動可能。`hypera bundle --host` のホストテンプレートとしても利用可能 |
+| `hypera-standalone-<ver>-win-x64.zip` | Windows x64 | スタンドアロンデスクトップ実行クライアント `Hypera.Standalone.exe`。展開後すぐに `.hep` / `.heb` / `.zip` やゲームフォルダを起動可能（10 スロット `.hss` ステートセーブ対応）。`hypera bundle --host` のホストテンプレートとしても利用可能 |
+| `hypera-packager-<ver>-win-x64.zip` | Windows x64 | 独立 WPF デスクトップ `.hep` パッケージャ `Hypera.Packager.exe`（単一ファイル自己完結型）。フォルダのドラッグ＆ドロップ / `%1` 自動パックおよびヘッドレス `--cli-pack` に対応 |
+| `hypera-libretro-<ver>-win-x64.zip` | Windows x64 | RetroArch 用 NativeAOT `libretro` コア（RetroArch ルートフォルダへそのまま展開して使用可能。`cores/hypera_libretro.dll`、`cores/hypera/` 依存 DLL、`info/hypera_libretro.info`、`config/Hypera/Hypera.cfg` を同梱） |
 | `hypera-cli-<ver>-<rid>.zip` / `.tar.gz` | Windows (`x64`/`arm64`)、Linux (`x64`/`arm64`)、macOS (`arm64`/`x64`) | `hypera` CLI コンパイラ、`.hep` パッケージャ、単一実行ファイル `HYPRBNDL` バンドラ、24-bit TrueColor ANSI コンソール実行器 |
 | `hypera-server-<ver>-<rid>.zip` / `.tar.gz` | Windows (`x64`)、Linux (`x64`/`arm64`)、macOS (`arm64`) | `Hypera.Server` マルチユーザー Web ホストサーバー（既定待受 `0.0.0.0:5080`、SQLite 永続化） |
 | `hypera-maui-<ver>-win-x64.zip` | Windows x64 | `Hypera.Maui` ローカルデスクトップクライアント（Unpackaged 形式、ログイン不要のローカルライブラリ管理＆プレイ） |
@@ -53,7 +58,10 @@
 | [`extern/Hypera.Core/src/Hypera.Audio`](extern/Hypera.Core/src/Hypera.Audio) | `net10.0` (`Hypera.Audio.dll`) | クロスプラットフォーム 10ch 効果音（SE `0..9`）＋ 1ch ループ BGM ソフトウェアミキサー `CrossPlatformAudioMixer` |
 | [`extern/Hypera.Core/src/Hypera.LegacyPluginShim`](extern/Hypera.Core/src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | `MinorShift.Emuera.Runtime.Utils.PluginSystem` 互換の `CALLSHARP` プラグインシム（`ISharpPluginHost` 実装） |
 | [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | CLI ツール：24-bit TrueColor ANSI 対話実行、ヘッドレス PNG フレーム出力、`.heb` コンパイル、`.hep` パック、単一実行ファイル `HYPRBNDL` 生成 |
-| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立デスクトップ実行クライアント：ダブルクリック自動検出、ドラッグ＆ドロップ起動、外部リソース／設定の Overlay 上書き、`config.json` ウィンドウ状態保存、リアルタイム Debug コンソール |
+| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立デスクトップ実行クライアント：ダブルクリック自動検出、ドラッグ＆ドロップ起動、外部リソース／設定の Overlay 上書き、10 スロット `.hss` ステートセーブ、`config.json` ウィンドウ状態保存、リアルタイム Debug コンソール |
+| [`src/Hypera.Packager`](src/Hypera.Packager) | `net10.0-windows10.0.19041.0` (`Hypera.Packager.exe`) | Windows WPF `.hep` GUI パッケージャ：ドラッグ＆ドロップ / `%1` 自動ビルド、コンパイルオプション上書き、多言語診断出力、ヘッドレス `--cli-pack` モード |
+| [`src/Hypera.Libretro`](src/Hypera.Libretro) | `net10.0` (`hypera_libretro`, NativeAOT) | 実験的 `libretro` コア（標準 C ABI 25 エクスポート）：RetroPad 空間フォーカス＋仮想マウス、ポインタ／タッチ、UTF-32 キーボード、7 タブ Skia OSK＋任意 Win32 IME ダイアログ、MP3/OGG 音声デコード、`.hss` ステートセーブ |
+| [`src/Hypera.Mcp`](src/Hypera.Mcp) | `net10.0` (`hypera-mcp`) | ヘッドレス対話プレイおよび自動 QA 向け stdio MCP サーバー（セッション・スクリーンショット・変数検査・`.hss` スナップショット・ログ出力の 14 ツールを提供） |
 | [`src/Hypera.Views.WinForms`](src/Hypera.Views.WinForms) | `net10.0-windows10.0.19041.0` | 高 DPI 対応 WinForms ホストコントロール `HyperaSkiaControl` |
 | [`src/Hypera.Views.Wpf`](src/Hypera.Views.Wpf) | `net10.0-windows10.0.19041.0` | 高 DPI 対応 WPF ホストコントロール `HyperaSkiaElement` |
 | [`src/Hypera.Platform`](src/Hypera.Platform) | `net10.0` (`Hypera.Platform.dll`) | アプリカタログ、バージョン系列とアルゴリズム β 自動バージョン選択、並列 `.zip`→`.hep` コンパイル審査パイプライン、バイナリハッシュ評価、隔離セーブ管理、共有バイトコードセッション管理（EF Core SQLite） |
@@ -62,8 +70,11 @@
 | [`src/Hypera.Maui`](src/Hypera.Maui) | `net10.0-windows10.0.19041.0` / `net10.0-android` | `.NET MAUI Blazor Hybrid` クロスプラットフォーム単体クライアント（`Hypera.Web.UI` と `Hypera.Platform` を共有、ログイン不要のローカル管理者モード） |
 | [`tests/Hypera.Tests`](tests/Hypera.Tests) | `net10.0` (xUnit) | コンパイラ、多言語診断、VM ランタイム、Skia/WebP/ドットフォント描画、VFS/セーブ、オーディオ、プラグイン分離および E2E 統合テスト |
 | [`tests/Hypera.Platform.Tests`](tests/Hypera.Platform.Tests) | `net10.0` (xUnit) | プラットフォーム DB、認証・認可、並列ビルド審査、ハッシュ評価、バージョン解決、セッションおよび HTTP 統合テスト |
+| [`tests/Hypera.Packager.Tests`](tests/Hypera.Packager.Tests) | `net10.0-windows10.0.19041.0` (xUnit) | `Hypera.Packager` 引数解析、コンパイルオプション上書き、多言語診断フォーマットおよびヘッドレス `--cli-pack` 回帰テスト |
+| [`tests/Hypera.Mcp.Tests`](tests/Hypera.Mcp.Tests) | `net10.0` (xUnit) | `Hypera.Mcp` セッション管理、CoW 隔離ストレージ、14 MCP ツールおよび `.hss` スナップショット往復テスト |
+| [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 描画、ゲームパッド操作／仮想マウス、B 長押しスキップ、OSK／IME ダイアログ、音声および `.hss` シリアライズ回帰テスト |
 
-内部バイナリ形式（`.heb` / `.hep` レイアウト、命令エンコーディング、Z-order 描画パイプライン）の詳細は [`docs/architecture.md`](docs/architecture.md) を参照してください。
+内部バイナリ形式（`.heb` / `.hep` v1-v2 / `.hss` レイアウト、命令エンコーディング、Z-order 描画パイプライン）の詳細は [`docs/architecture.md`](docs/architecture.md) を参照してください。
 
 ---
 
@@ -85,6 +96,11 @@ dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
 dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
 dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
 dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
+dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release
+dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
+
+# Windows x64 NativeAOT libretro コアを発行（MSVC C++ リンカが必要）
+dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj -c Release -r win-x64 -o publish/libretro-raw
 
 # MAUI ワークロード導入済み環境でソリューション全体をビルド
 dotnet build Hypera.slnx -c Release
@@ -130,11 +146,40 @@ hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe
    - 引数なしで起動した場合、同フォルダ内を `<実行ファイル名>.hep` → `game.hep` → 単一の `*.hep` → 同順の `.heb` → 従来構成（`ERB/` または `CSV/`）の順に自動探索。
 2. **外部 Overlay 上書き**：`.hep` や `.zip` を展開することなく、同フォルダにカスタム `emuera.config` や `resources/` 配下の差分ファイルを置くだけで自動的に上書き適用されます（`--no-overlay` で無効化可能）。
 3. **設定・セーブデータ**：ウィンドウの最大化状態や位置・サイズは `config.json` に自動保存され、セーブデータは既定で同フォルダの `sav/` に書き出されます（`--save-dir <dir>` で変更可能）。
-4. **主なショートカットキー**：`F11` フルスクリーン切替、`F12` リアルタイム Debug コンソール、`Ctrl+O` パッケージを開く、`Ctrl+R` 再起動、`Ctrl+S` ログ出力、`Ctrl+M` ミュート、右クリック長押しで早送りスキップ。
+4. **主なショートカットキー**：`F2` ステートセーブ（`.hss`）、`F4` ステートロード、`F6` / `F7` 10 スロット切替、`F11` フルスクリーン切替、`F12` リアルタイム Debug コンソール、`Ctrl+O` パッケージを開く、`Ctrl+R` 再起動、`Ctrl+S` ログ出力、`Ctrl+M` ミュート、右クリック長押しで早送りスキップ。
 5. **ヘッドレス検証（CI・回帰テスト用）**：
    ```powershell
    Hypera.Standalone.exe <target> --headless-smoke output.png [--input 0] [--debug]
    ```
+
+---
+
+## `Hypera.Packager`・`Hypera.Libretro`・`Hypera.Mcp`
+
+### 1. `Hypera.Packager` 独立パッケージャ（Windows）
+
+Emuera/ERB ゲームフォルダを `.hep` v2 へコンパイル・パックする単一ファイル WPF アプリ（フォルダのドラッグ＆ドロップおよび `%1` 起動に対応）。CI 向けのヘッドレス CLI モードも備えています：
+
+```powershell
+Hypera.Packager.exe --cli-pack <game_dir> -o game.hep [--compiled-only|--no-compiled-only] [--no-compress] [--skia-real] [--reduce-arg-on-load no|once|yes] [--function-not-found ignore|later|once|display] [--lang ja|zh-CN|en]
+```
+
+### 2. `Hypera.Libretro` RetroArch コア（NativeAOT）
+
+`.hep` / `.heb` / `.zip` を ROM イメージとして直接起動できる実験的 `.NET 10` NativeAOT `libretro` コアです（依存 DLL は `cores/hypera/` に分離配置。大規模作品での Rewind 用 `.hss` 生成による短押し取りこぼしを防ぐため、`config/Hypera/Hypera.cfg` でコア別 `rewind_enable = "false"` を同梱。巻き戻しには **`X` キー（Undo）** を推奨します）。
+
+- **入力**：RetroPad 十字キー空間フォーカス移動（`ConsoleButtonNavigator`）＋左スティック仮想マウス、ポインタ／タッチジェスチャ、UTF-32 物理キーボード、7 タブ内蔵 Skia OSK、および任意の Win32 IME ダイアログ（システム IME・`Ctrl+V` 対応）。
+- **音声・セーブ**：純マネージド `NLayer`（MP3）＋`NVorbis`（OGG Vorbis）デコーダ内蔵。RetroArch ステートセーブは `.hss` コーデックおよび Epoch キャッシュを共有。
+- 配置構成・操作一覧・13 個のコアオプション詳細は [`src/Hypera.Libretro/README.md`](src/Hypera.Libretro/README.md) を参照してください。
+
+### 3. `Hypera.Mcp` ヘッドレス自動 QA サーバー（stdio MCP）
+
+```powershell
+dotnet run --project src/Hypera.Mcp -c Release -- [--max-sessions 4]
+```
+
+- 標準 stdio JSON-RPC で動作（`stdout` はプロトコルフレーム専用、全ログは `stderr` 出力）。環境変数 `HYPERA_MCP_MAX_SESSIONS` にも対応します。
+- **14 個の MCP ツール**を提供：セッション・操作（`load_hep`、`input`、`get_screen`、`screenshot`、`list_sessions`、`end_session`）、状態検査・スナップショット出力（`inspect_vars`、`snapshot`、`restore`、`export_snapshot`、`import_snapshot`、`export_transcript`、`list_session_files`、`export_session_file`）。
 
 ---
 
@@ -230,7 +275,7 @@ dotnet run --project src/Hypera.Server -c Release
 
 - **ホストモード**：`PlatformHostMode.MultiUserServer`。SQLite WAL（`data/hypera.db`）および HTTP-only Cookie 認証（`/api/auth/register`、`/api/auth/login`、`/api/auth/logout`）を使用します。
 - **初回ユーザー自動管理者化**：空データベースで最初に登録されたユーザーは自動的に `Admin` 権限が付与されます。一般ユーザーがアップロードした `.zip` は並列コンパイル後 `PendingReview` 審査キューへ入り、管理者が承認すると公開プールに反映されます。内包バイナリ（`.dll`/`.exe` 等）の `(SHA-256, ByteSize)` 信頼ステータス管理も備えています。
-- **ストリーミングダウンロード**：`/api/downloads/source/{submissionId}` は `AllowSourceDownload` 権限を厳密に検証し、`/api/downloads/saves/{appId}/zip` は当該アプリのユーザーセーブ一式を ZIP でエクスポートします。
+- **ストリーミングダウンロード・ステートセーブ API**：`/api/downloads/source/{submissionId}` は `AllowSourceDownload` 権限を厳密に検証し、`/api/downloads/saves/{appId}/zip` は当該アプリのユーザーセーブ一式を ZIP でエクスポートします。また `GET` / `POST /api/sessions/{sessionId}/savestate`（上限 64 MiB）で `.hss` バイナリの入出力を提供し、`Hypera.Web.UI` の 10 スロット IndexedDB / MAUI ローカルステートセーブ UI と連携します。
 
 ### 2. `Hypera.Maui`（Windows / Android ローカルクライアント）
 

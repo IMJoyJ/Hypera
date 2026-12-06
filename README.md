@@ -4,10 +4,10 @@
 
 **Hypera** 是从零设计的 `.NET 10` 跨平台、100% 实例隔离的 Emuera（eramaker / EM+EE / Emuera.NET 派生脚本）静态编译器、寄存器虚拟机、Skia 渲染合成器与资源打包工具链。
 
-它既可作为桌面端（`Hypera.Standalone` / WinForms / WPF / MAUI）与终端（`hypera` CLI）的独立执行内核，也可作为高并发多租户 Web 宿主（`Hypera.Server` / CloudEmuera）的无阻塞嵌入式引擎。
+它既可作为桌面端（`Hypera.Standalone` / WinForms / WPF / MAUI）、RetroArch 核心（`Hypera.Libretro` NativeAOT）与终端（`hypera` CLI）的独立执行内核，也可作为高并发多租户 Web 宿主（`Hypera.Server` / CloudEmuera）及自动化测试 MCP 服务（`Hypera.Mcp`）的无阻塞嵌入式引擎。
 
 > [!NOTE]
-> **中立引擎声明**：本仓库及 GitHub Releases 仅提供中立的编译器、打包工具、桌面/移动/命令行执行器与 Web 托管框架，**不包含、不打包、也不分发任何第三方游戏脚本或游戏资产**。请使用您合法持有的游戏脚本目录、`.hep` 资源包、`.heb` 字节码或 `.zip` 压缩包配合本引擎运行。
+> **中立引擎声明**：本仓库及 GitHub Releases 仅提供中立的编译器、打包工具、桌面/移动/命令行/Libretro 执行器与 Web 托管框架，**不包含、不打包、也不分发任何第三方游戏脚本或游戏资产**。请使用您合法持有的游戏脚本目录、`.hep` 资源包、`.heb` 字节码或 `.zip` 压缩包配合本引擎运行。
 
 ---
 
@@ -19,13 +19,16 @@
   - 所有字节码采用固定 16 字节 blittable `Instruction` 布局，配合 `long[]` / `string[]` 双类型分离寄存器组实现零装箱执行。
   - 内置 `ForInit`/`ForStep`、`RepeatInit`/`RepeatStep` 循环超指令与 `Span<T>` / `Vector<long>` SIMD 数组运算：**1,000,000 次紧密循环在 Release 下约 ~25 ms**。
   - **无栈协程挂起**：执行 `INPUT` / `ONEINPUT` / `TINPUT` / `BINPUT` / `INPUTMOUSEKEY` / `WAIT` / `AWAIT` 时零阻塞 OS 线程，立即返回 `EngineStepStatus.WaitingInput` 或 `Yielded`，并通过代数校验（`GenerationId`）安全过滤过期输入。
-  - **惰性内存分配**：变量表、角色数组、符号表与精灵解码均按需惰性物化，配合有界 LRU 缓存，大幅降低大型工程的内存占用与冷启动耗时。
+  - **惰性内存分配与写时复制撤销（CoW Undo）**：变量表、角色数组、符号表与精灵解码均按需惰性物化，配合有界 LRU 缓存降低大型工程内存占用与冷启动耗时；支持回合级写时复制快照回退（`TryUndo()`）。
 - **权威逻辑视口与 Skia + HarfBuzz 合成渲染**：
   - 实例级 VFS `font/*.ttf` 加载，针对像素瓦片字体启用 `SKFontEdging.Alias`、整数像素对齐与 `LineHeight == FontSize` 零像素接缝渲染。
-  - 原生 `SKCodec` 静态与多帧动画 **WebP** / PNG / BMP / GIF 解码；完整实现 `GCREATE` / `GDRAWG`（5×5 ColorMatrix）/ `GDRAWGWITHMASK` / `GROTATE` / `HTML_PRINT`（含任意 `<div depth>`、`HTML_PRINT_ISLAND`）/ `CBGSETBMAPG` 与 `<img srcm>` 拾色命中测试（`RESULT:3/4/6`）。
-- **只读虚拟文件系统与兼容存档持久化**：
-  - 统一通过 `IVirtualFileSystem` 挂载散装目录（`PhysicalDirectoryVfs`）、单文件索引资源包 `.hep` v2（`HepArchiveVfs` / `HepPackageWriter`，默认 Zstd + 自动字典、Manifest JSON、CNSA 2.0 SHA-512 与可选 ML-DSA-87 签名，并向下兼容读取 `.hep` v1）以及 `.zip`（`ZipArchiveVfs`），并支持运行期外部目录 Overlay 覆盖。
+  - 原生 `SKCodec` 静态与多帧动画 **WebP** / PNG / BMP / GIF 解码；完整实现 `GCREATE` / `GDRAWG`（5×5 ColorMatrix）/ `GDRAWGWITHMASK` / `GROTATE` / `HTML_PRINT`（含任意 `<div depth>`、圆角/斜接边框与默认边框色回退、`HTML_PRINT_ISLAND`）/ `CBGSETBMAPG` 与 `<img srcm>` 拾色命中测试（`RESULT:3/4/6`）。
+  - **无状态空间焦点导航（`ConsoleButtonNavigator`）**：基于 `ConsoleScene` 的无平台依赖纯逻辑焦点遍历器，支持嵌套 `<div>` 裁剪、遮挡过滤、`HTML_PRINT_ISLAND`、同行回绕与 `CBGSETBMAPG` 按钮区域探测，供手柄与方向键导航复用。
+- **统一即时存档（`.hss`）、只读 VFS 与兼容存档持久化**：
+  - 统一通过 `IVirtualFileSystem` 挂载散装目录（`PhysicalDirectoryVfs`）、单文件索引资源包 `.hep` v2（`HepArchiveVfs` / `HepPackageWriter`，80 字节头、默认 Zstd + 自动字典、Manifest JSON、CNSA 2.0 SHA-512 与可选 ML-DSA-87 签名，向下兼容读取 `.hep` v1）以及 `.zip`（`ZipArchiveVfs`），并支持运行期外部目录 Overlay 覆盖。
+  - **两级 `.hss` 即时存档（`EngineSaveState` / `SaveStateCodec`）**：统一 `"HSS1"` 二进制格式（明文 JSON 元数据头 + CRC-32 + Zstd 压缩区段），在 `Hypera.Standalone`（10 槽位 `F2`/`F4`/`F6`/`F7`）、`Hypera.Web.UI` / `Hypera.Maui`（10 槽位 IndexedDB / 本地磁盘）、`Hypera.Server` 二进制 HTTP 端点、`Hypera.Libretro`（RetroArch `.state`）与 `Hypera.Mcp` 间完全互通。
   - 支持传统文本 `.sav`、二进制 `.sav`（Ebdb RLE 压缩）与 GZip 压缩二进制 `.sav`（完整持久化角色表、`#DIM SAVEDATA`/`CHARADATA` 以及 `DataTable` / `XML` / `MAP` VarExt 容器），写入隔离的可写用户存储目录。
+- **NativeAOT 就绪与多形态生态**：Manifest 与配置存储全面采用 `System.Text.Json` 源生成（Source Generation）；提供 Windows x64 NativeAOT **Libretro 核心**（`Hypera.Libretro`）、独立 WPF **HEP 打包工具**（`Hypera.Packager`）与面向 AI 代理/自动化 QA 的 stdio **MCP 服务器**（`Hypera.Mcp`）。
 - **旧版 `CALLSHARP` 插件二进制兼容**：`Hypera.LegacyPluginShim`（输出 `Emuera.dll`）通过可回收 `AssemblyLoadContext` 与 `AsyncLocal` 引擎作用域，确保旧版 C# 插件在多实例并发下零串扰运行并支持卸载。
 
 ---
@@ -36,7 +39,9 @@
 
 | 发布包 | 适用平台 | 包含内容与用途 |
 | --- | --- | --- |
-| `hypera-standalone-<ver>-win-x64.zip` | Windows x64 | 独立桌面执行器 `Hypera.Standalone.exe`，解压即用，支持直接运行 `.hep` / `.heb` / `.zip` 或散装游戏目录，也可作为 `hypera bundle --host` 模板 |
+| `hypera-standalone-<ver>-win-x64.zip` | Windows x64 | 独立桌面执行器 `Hypera.Standalone.exe`，解压即用，支持直接运行 `.hep` / `.heb` / `.zip` 或散装游戏目录、10 槽位 `.hss` 即时存档，也可作为 `hypera bundle --host` 模板 |
+| `hypera-packager-<ver>-win-x64.zip` | Windows x64 | 独立 WPF 桌面 `.hep` 打包工具 `Hypera.Packager.exe`（单文件自包含），支持拖拽目录 / `%1` 自动编译打包与无头 `--cli-pack` |
+| `hypera-libretro-<ver>-win-x64.zip` | Windows x64 | RetroArch NativeAOT `libretro` 核心（解压至 RetroArch 根目录即可使用，含 `cores/hypera_libretro.dll`、`cores/hypera/` 伴生库、`info/hypera_libretro.info` 与 `config/Hypera/Hypera.cfg`） |
 | `hypera-cli-<ver>-<rid>.zip` / `.tar.gz` | Windows (`x64`/`arm64`)、Linux (`x64`/`arm64`)、macOS (`arm64`/`x64`) | `hypera` 命令行编译器、`.hep` 资源打包器、单文件 `HYPRBNDL` 封装器与 24-bit TrueColor ANSI 终端运行器 |
 | `hypera-server-<ver>-<rid>.zip` / `.tar.gz` | Windows (`x64`)、Linux (`x64`/`arm64`)、macOS (`arm64`) | `Hypera.Server` 多用户 Web 托管服务端（默认监听 `0.0.0.0:5080`，SQLite 持久化） |
 | `hypera-maui-<ver>-win-x64.zip` | Windows x64 | `Hypera.Maui` 本地跨平台桌面客户端（Unpackaged，免登录本地库管理与游玩） |
@@ -53,7 +58,10 @@
 | [`extern/Hypera.Core/src/Hypera.Audio`](extern/Hypera.Core/src/Hypera.Audio) | `net10.0` (`Hypera.Audio.dll`) | 跨平台 10 路音效（SE `0..9`）+ 1 路循环 BGM 软件混音器 `CrossPlatformAudioMixer` |
 | [`extern/Hypera.Core/src/Hypera.LegacyPluginShim`](extern/Hypera.Core/src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | 兼容 `MinorShift.Emuera.Runtime.Utils.PluginSystem` 的 `CALLSHARP` 插件垫片（实现 `ISharpPluginHost`） |
 | [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | 命令行工具：交互式 24-bit TrueColor ANSI 终端运行、无头 PNG 帧导出、`.heb` 编译、`.hep` 打包与单文件 `HYPRBNDL` 封装 |
-| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立桌面执行器：双击自动发现 `.hep`/`.heb`/目录、拖放加载、外部资源与配置 Overlay 覆盖、`config.json` 窗口状态持久化、实时 Debug 控制台 |
+| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立桌面执行器：双击自动发现 `.hep`/`.heb`/目录、拖放加载、外部资源与配置 Overlay 覆盖、10 槽位 `.hss` 即时存档、`config.json` 窗口状态持久化、实时 Debug 控制台 |
+| [`src/Hypera.Packager`](src/Hypera.Packager) | `net10.0-windows10.0.19041.0` (`Hypera.Packager.exe`) | Windows WPF `.hep` 图形化打包工具：拖拽目录 / `%1` 自动编译打包、编译选项覆盖、多语言诊断输出与无头 `--cli-pack` 模式 |
+| [`src/Hypera.Libretro`](src/Hypera.Libretro) | `net10.0` (`hypera_libretro`, NativeAOT) | 实验性 `libretro` 核心（25 个标准 C ABI 导出）：RetroPad 空间导航 + 虚拟鼠标、指针/触控、UTF-32 键盘、7 标签 Skia OSK + 可选 Win32 IME 弹窗、MP3/OGG 音频解码与 `.hss` 即时存档 |
+| [`src/Hypera.Mcp`](src/Hypera.Mcp) | `net10.0` (`hypera-mcp`) | 面向无头交互游玩与自动化 QA 的 stdio MCP 服务器（提供 14 个会话、截图、变量检查、`.hss` 快照与日志导出工具） |
 | [`src/Hypera.Views.WinForms`](src/Hypera.Views.WinForms) | `net10.0-windows10.0.19041.0` | DPI 感知 WinForms `HyperaSkiaControl` 宿主控件 |
 | [`src/Hypera.Views.Wpf`](src/Hypera.Views.Wpf) | `net10.0-windows10.0.19041.0` | DPI 感知 WPF `HyperaSkiaElement` 宿主控件 |
 | [`src/Hypera.Platform`](src/Hypera.Platform) | `net10.0` (`Hypera.Platform.dll`) | 应用目录、版本链与算法 β 智能选版、并行 `.zip`→`.hep` 编译审核流水线、二进制哈希信誉、隔离存档库与共享字节码会话管理器（EF Core SQLite） |
@@ -62,8 +70,11 @@
 | [`src/Hypera.Maui`](src/Hypera.Maui) | `net10.0-windows10.0.19041.0` / `net10.0-android` | 跨平台 `.NET MAUI Blazor Hybrid` 桌面与移动本地单人客户端（复用 `Hypera.Web.UI` 与 `Hypera.Platform`，免登录本地管理员模式） |
 | [`tests/Hypera.Tests`](tests/Hypera.Tests) | `net10.0` (xUnit) | 编译器、多语言诊断、VM 运行时、Skia/WebP/瓦片字体渲染、VFS/存档、音频、插件隔离与端到端集成测试 |
 | [`tests/Hypera.Platform.Tests`](tests/Hypera.Platform.Tests) | `net10.0` (xUnit) | 平台数据库、认证授权、并行编译审核、哈希信誉、版本解析、会话与 HTTP 全栈集成测试 |
+| [`tests/Hypera.Packager.Tests`](tests/Hypera.Packager.Tests) | `net10.0-windows10.0.19041.0` (xUnit) | `Hypera.Packager` 参数解析、编译选项覆盖、多语言诊断格式化与无头 `--cli-pack` 回归测试 |
+| [`tests/Hypera.Mcp.Tests`](tests/Hypera.Mcp.Tests) | `net10.0` (xUnit) | `Hypera.Mcp` 会话生命周期、CoW 隔离存储、14 个 MCP 工具与 `.hss` 快照往返测试 |
+| [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 帧渲染、手柄导航/虚拟鼠标、B 键长按跳过、OSK/IME 弹窗、音频与 `.hss` 序列化回归测试 |
 
-详细内部格式（`.heb` / `.hep` 字节布局、指令编码与 Z-order 渲染管线）请参阅 [`docs/architecture.md`](docs/architecture.md)。
+详细内部格式（`.heb` / `.hep` v1-v2 / `.hss` 字节布局、指令编码与 Z-order 渲染管线）请参阅 [`docs/architecture.md`](docs/architecture.md)。
 
 ---
 
@@ -85,6 +96,11 @@ dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
 dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
 dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
 dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
+dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release
+dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
+
+# 发布 Windows x64 NativeAOT libretro 核心（需 MSVC C++ 链接器）
+dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj -c Release -r win-x64 -o publish/libretro-raw
 
 # 已安装 MAUI workload 时，编译整个解决方案
 dotnet build Hypera.slnx -c Release
@@ -130,11 +146,40 @@ hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe
    - 无参数启动时，自动扫描同目录：`<ExeName>.hep` → `game.hep` → 唯一 `*.hep` → 同序 `.heb` → 经典 `ERB/` 或 `CSV/` 目录。
 2. **外部 Overlay 覆盖**：挂载 `.hep` 或 `.zip` 时无需解包，直接在同目录放置自定义 `emuera.config` 或 `resources/` 差分文件即可自动覆盖合并（可通过 `--no-overlay` 关闭）。
 3. **宿主配置与存档**：窗口最大化状态与尺寸自动持久化到 `config.json`；存档默认保存在同目录 `sav/`（支持 `--save-dir <dir>` 自定义）。
-4. **常用快捷键**：`F11` 全屏、`F12` 实时 Debug 控制台、`Ctrl+O` 打开游戏包、`Ctrl+R` 重启、`Ctrl+S` 导出日志、`Ctrl+M` 静音、按住鼠标右键快进。
+4. **常用快捷键**：`F2` 即时存档（`.hss`）、`F4` 即时读档、`F6` / `F7` 切换 10 个即时存档槽位、`F11` 全屏、`F12` 实时 Debug 控制台、`Ctrl+O` 打开游戏包、`Ctrl+R` 重启、`Ctrl+S` 导出日志、`Ctrl+M` 静音、按住鼠标右键快进。
 5. **无头烟雾验帧（CI / 回归测试）**：
    ```powershell
    Hypera.Standalone.exe <target> --headless-smoke output.png [--input 0] [--debug]
    ```
+
+---
+
+## `Hypera.Packager`、`Hypera.Libretro` 与 `Hypera.Mcp`
+
+### 1. `Hypera.Packager` 独立打包工具（Windows）
+
+单文件 WPF 桌面应用，用于将 Emuera/ERB 游戏目录编译打包为 `.hep` v2（支持拖拽文件夹与 `%1` 右键/快捷方式传入），同时提供适用于 CI 的无头 CLI 模式：
+
+```powershell
+Hypera.Packager.exe --cli-pack <game_dir> -o game.hep [--compiled-only|--no-compiled-only] [--no-compress] [--skia-real] [--reduce-arg-on-load no|once|yes] [--function-not-found ignore|later|once|display] [--lang ja|zh-CN|en]
+```
+
+### 2. `Hypera.Libretro` RetroArch 核心（NativeAOT）
+
+实验性 `.NET 10` NativeAOT `libretro` 核心，直接以 `.hep` / `.heb` / `.zip` 作为 ROM 运行游戏（伴生库隔离在 `cores/hypera/` 中，默认附带 `config/Hypera/Hypera.cfg` 禁用全局 Rewind 以免大型作品 `.hss` 抓取导致手柄短按丢帧，推荐使用 `X` 键回合撤销）。
+
+- **输入**：RetroPad 十字键空间焦点导航（`ConsoleButtonNavigator`）+ 左摇杆虚拟鼠标、指针/触控手势、完整 UTF-32 物理键盘、7 标签内置 Skia 软键盘与可选原生 Win32 IME 弹窗（支持系统输入法与 `Ctrl+V`）。
+- **音频与存档**：内置纯托管 `NLayer`（MP3）+ `NVorbis`（OGG Vorbis）解码器；RetroArch 即时存档复用 `.hss` 编解码器与 Epoch 缓存。
+- 完整安装目录结构、按键映射与 13 项核心选项请参阅 [`src/Hypera.Libretro/README.md`](src/Hypera.Libretro/README.md)。
+
+### 3. `Hypera.Mcp` 无头自动化 QA 服务器（stdio MCP）
+
+```powershell
+dotnet run --project src/Hypera.Mcp -c Release -- [--max-sessions 4]
+```
+
+- 通过标准 stdio JSON-RPC 提供服务（`stdout` 严格保留给协议帧，全部日志输出至 `stderr`），也支持环境变量 `HYPERA_MCP_MAX_SESSIONS`。
+- 提供 **14 个 MCP 工具**：会话与交互（`load_hep`、`input`、`get_screen`、`screenshot`、`list_sessions`、`end_session`）、状态检查与快照导出（`inspect_vars`、`snapshot`、`restore`、`export_snapshot`、`import_snapshot`、`export_transcript`、`list_session_files`、`export_session_file`）。
 
 ---
 
@@ -230,7 +275,7 @@ dotnet run --project src/Hypera.Server -c Release
 
 - **主机模式**：`PlatformHostMode.MultiUserServer`，采用 SQLite WAL（`data/hypera.db`）与 HTTP-only Cookie 鉴权（`/api/auth/register`、`/api/auth/login`、`/api/auth/logout`）。
 - **首位自动管理员**：空库下注册的首位用户自动晋升为 `Admin`；普通用户上传的 `.zip` 经并行编译后进入 `PendingReview` 审核队列，管理员审核通过后进入公共池并可标记内含二进制（`.dll`/`.exe` 等）的 `(SHA-256, ByteSize)` 信誉状态。
-- **流式下载端点**：`/api/downloads/source/{submissionId}` 严格校验 `AllowSourceDownload` 权限；`/api/downloads/saves/{appId}/zip` 导出当前用户在该应用下的全部存档。
+- **流式下载与即时存档端点**：`/api/downloads/source/{submissionId}` 严格校验 `AllowSourceDownload` 权限；`/api/downloads/saves/{appId}/zip` 导出当前用户在该应用下的全部存档；`GET` / `POST /api/sessions/{sessionId}/savestate`（上限 64 MiB）提供 `.hss` 二进制即时存档导入导出（配合 `Hypera.Web.UI` 10 槽位 IndexedDB / MAUI 本地磁盘即时存档栏）。
 
 ### 2. `Hypera.Maui`（Windows / Android 本地跨平台客户端）
 
