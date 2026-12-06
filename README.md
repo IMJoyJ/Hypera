@@ -23,7 +23,12 @@
 - **权威逻辑视口与 Skia + HarfBuzz 合成渲染**：
   - 实例级 VFS `font/*.ttf` 加载，针对像素瓦片字体启用 `SKFontEdging.Alias`、整数像素对齐与 `LineHeight == FontSize` 零像素接缝渲染。
   - 原生 `SKCodec` 静态与多帧动画 **WebP** / PNG / BMP / GIF 解码；完整实现 `GCREATE` / `GDRAWG`（5×5 ColorMatrix）/ `GDRAWGWITHMASK` / `GROTATE` / `HTML_PRINT`（含任意 `<div depth>`、圆角/斜接边框与默认边框色回退、`HTML_PRINT_ISLAND`）/ `CBGSETBMAPG` 与 `<img srcm>` 拾色命中测试（`RESULT:3/4/6`）。
-  - **无状态空间焦点导航（`ConsoleButtonNavigator`）**：基于 `ConsoleScene` 的无平台依赖纯逻辑焦点遍历器，支持嵌套 `<div>` 裁剪、遮挡过滤、`HTML_PRINT_ISLAND`、同行回绕与 `CBGSETBMAPG` 按钮区域探测，供手柄与方向键导航复用。
+  - **无状态空间焦点导航（`ConsoleButtonNavigator`）**：基于 `ConsoleScene` 的无平台依赖纯逻辑焦点遍历器，支持嵌套 `<div>` 裁剪、遮挡过滤、`HTML_PRINT_ISLAND`、同行回绕与 `CBGSETBMAPG` 5×5 按钮区域探测，供全端手柄与方向键导航复用。
+- **全端统一手柄、双模式键盘与内嵌三语软键盘（`Hypera.Input`）**：
+  - 覆盖全部宿主：Windows 桌面（`Hypera.Standalone` / WinForms / WPF，零第三方依赖 Win32 **XInput**）、Web / MAUI（W3C Gamepad API + 零空闲 `rAF` 的 `hyperaInput.js`）、终端（`hypera` CLI 轻量方向键导航）与 RetroArch（`Hypera.Libretro` RetroPad）。
+  - **双键盘模式与 `InputBox` 一等焦点**：默认 `Legacy` 模式 100% 保持传统行为；`Modern` 模式提供 `↑↓←→` 导航 + `Z`/`Space`/`Enter` 确认 + `X`/`Esc` 取消/跳过，并将 `InputBox` 作为独立焦点节点（`INPUTS`/`ONEINPUTS`/`TINPUTS`/`TONEINPUTS` 直接打字，`↑` 跳至底部按钮；`BINPUT*` 严格仅按钮）。手柄在两种模式下均可用，并支持与键鼠（系统 IME）无损双向互切。
+  - **19 项可配置键位与平台默认值**：支持键盘 + 手柄（含 `Select+R1` 等组合键）录制、同作用域冲突检测与基于差分的持久化；即时存档默认快捷键按宿主区分（桌面 / MAUI 为 `F2`/`F4`/`F6`/`F7`，浏览器 Web 为 `Alt+Shift+S`/`L`/`[`/`]`）。
+  - **内嵌三语 CJK 软键盘（`.hime` 惰性词库）**：提供 `123` / `abc` / `ABC` / `#+=` / `拼` / `あ`（含 `Ro` 罗马音→汉字） / `ア` / `NAME` 标签（Libretro Windows 端保留原生 `IME` 弹窗按钮），内嵌 Zstd 压缩 `.hime` 词库（首次查询才惰性解压，总计约 1.76 MB，仅采用 Apache-2.0 / BSD-3-Clause 许可来源，详见 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)）并支持外部目录覆盖。
 - **统一即时存档（`.hss`）、只读 VFS 与兼容存档持久化**：
   - 统一通过 `IVirtualFileSystem` 挂载散装目录（`PhysicalDirectoryVfs`）、单文件索引资源包 `.hep` v2（`HepArchiveVfs` / `HepPackageWriter`，80 字节头、默认 Zstd + 自动字典、Manifest JSON、CNSA 2.0 SHA-512 与可选 ML-DSA-87 签名，向下兼容读取 `.hep` v1）以及 `.zip`（`ZipArchiveVfs`），并支持运行期外部目录 Overlay 覆盖。
   - **两级 `.hss` 即时存档（`EngineSaveState` / `SaveStateCodec`）**：统一 `"HSS1"` 二进制格式（明文 JSON 元数据头 + CRC-32 + Zstd 压缩区段），在 `Hypera.Standalone`（10 槽位 `F2`/`F4`/`F6`/`F7`）、`Hypera.Web.UI` / `Hypera.Maui`（10 槽位 IndexedDB / 本地磁盘）、`Hypera.Server` 二进制 HTTP 端点、`Hypera.Libretro`（RetroArch `.state`）与 `Hypera.Mcp` 间完全互通。
@@ -35,13 +40,13 @@
 
 ## 预编译发布包（GitHub Releases）
 
-在 [Releases](../../releases) 页面提供以下自包含（无需预装 .NET 10 运行时）的中立二进制产物与 `SHA256SUMS.txt` 校验清单：
+在 [Releases](../../releases) 页面提供以下自包含（无需预装 .NET 10 运行时）的中立二进制产物与 `SHA256SUMS.txt` 校验清单（各归档包均随附 `LICENSE` 与 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)）：
 
 | 发布包 | 适用平台 | 包含内容与用途 |
 | --- | --- | --- |
 | `hypera-standalone-<ver>-win-x64.zip` | Windows x64 | 独立桌面执行器 `Hypera.Standalone.exe`，解压即用，支持直接运行 `.hep` / `.heb` / `.zip` 或散装游戏目录、10 槽位 `.hss` 即时存档，也可作为 `hypera bundle --host` 模板 |
 | `hypera-packager-<ver>-win-x64.zip` | Windows x64 | 独立 WPF 桌面 `.hep` 打包工具 `Hypera.Packager.exe`（单文件自包含），支持拖拽目录 / `%1` 自动编译打包与无头 `--cli-pack` |
-| `hypera-libretro-<ver>-win-x64.zip` | Windows x64 | RetroArch NativeAOT `libretro` 核心（解压至 RetroArch 根目录即可使用，含 `cores/hypera_libretro.dll`、`cores/hypera/` 伴生库、`info/hypera_libretro.info` 与 `config/Hypera/Hypera.cfg`） |
+| `hypera-libretro-<ver>-win-x64.zip` | Windows x64 | RetroArch NativeAOT `libretro` 核心（解压至 RetroArch 根目录即可使用，含 `cores/hypera_libretro.dll`、`cores/hypera/` 伴生库、`info/hypera_libretro.info`、`config/Hypera/Hypera.cfg` 与 `THIRD-PARTY-NOTICES.txt`） |
 | `hypera-cli-<ver>-<rid>.zip` / `.tar.gz` | Windows (`x64`/`arm64`)、Linux (`x64`/`arm64`)、macOS (`arm64`/`x64`) | `hypera` 命令行编译器、`.hep` 资源打包器、单文件 `HYPRBNDL` 封装器与 24-bit TrueColor ANSI 终端运行器 |
 | `hypera-server-<ver>-<rid>.zip` / `.tar.gz` | Windows (`x64`)、Linux (`x64`/`arm64`)、macOS (`arm64`) | `Hypera.Server` 多用户 Web 托管服务端（默认监听 `0.0.0.0:5080`，SQLite 持久化） |
 | `hypera-maui-<ver>-win-x64.zip` | Windows x64 | `Hypera.Maui` 本地跨平台桌面客户端（Unpackaged，免登录本地库管理与游玩） |
@@ -57,22 +62,24 @@
 | [`extern/Hypera.Core/src/Hypera.Database.Sqlite`](extern/Hypera.Core/src/Hypera.Database.Sqlite) | `net10.0` (`Hypera.Database.Sqlite.dll`) | 安全加固的实例隔离 SQLite 后端（为 EE `SQL_*` 提供 `SqliteDatabaseBackendFactory`、PRAGMA 白名单与路径隔离） |
 | [`extern/Hypera.Core/src/Hypera.Audio`](extern/Hypera.Core/src/Hypera.Audio) | `net10.0` (`Hypera.Audio.dll`) | 跨平台 10 路音效（SE `0..9`）+ 1 路循环 BGM 软件混音器 `CrossPlatformAudioMixer` |
 | [`extern/Hypera.Core/src/Hypera.LegacyPluginShim`](extern/Hypera.Core/src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | 兼容 `MinorShift.Emuera.Runtime.Utils.PluginSystem` 的 `CALLSHARP` 插件垫片（实现 `ISharpPluginHost`） |
-| [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | 命令行工具：交互式 24-bit TrueColor ANSI 终端运行、无头 PNG 帧导出、`.heb` 编译、`.hep` 打包与单文件 `HYPRBNDL` 封装 |
-| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立桌面执行器：双击自动发现 `.hep`/`.heb`/目录、拖放加载、外部资源与配置 Overlay 覆盖、10 槽位 `.hss` 即时存档、`config.json` 窗口状态持久化、实时 Debug 控制台 |
+| [`src/Hypera.Input`](src/Hypera.Input) | `net10.0` (`Hypera.Input.dll`, `IsAotCompatible`) | 跨宿主共享输入与软键盘库：W3C 键位/手柄模型、STJ 源生成差分配置、时间驱动重复器与 `SceneFocus` 状态机、Win32 XInput 提供程序、Skia 叠加/OSK 渲染器与内嵌 Zstd `.hime` 中日词库 |
+| [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | 命令行工具：交互式 24-bit TrueColor ANSI 终端运行（含 `--input-mode <legacy|modern>` 轻量方向键导航）、无头 PNG 帧导出、`.heb` 编译、`.hep` 打包与单文件 `HYPRBNDL` 封装 |
+| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立桌面执行器：双击自动发现 `.hep`/`.heb`/目录、拖放加载、外部资源与配置 Overlay 覆盖、10 槽位 `.hss` 即时存档、XInput 手柄与 `编辑 → 设置...`（`Edit → Settings...`）键位配置、`config.json` 持久化、实时 Debug 控制台 |
 | [`src/Hypera.Packager`](src/Hypera.Packager) | `net10.0-windows10.0.19041.0` (`Hypera.Packager.exe`) | Windows WPF `.hep` 图形化打包工具：拖拽目录 / `%1` 自动编译打包、编译选项覆盖、多语言诊断输出与无头 `--cli-pack` 模式 |
-| [`src/Hypera.Libretro`](src/Hypera.Libretro) | `net10.0` (`hypera_libretro`, NativeAOT) | 实验性 `libretro` 核心（25 个标准 C ABI 导出）：RetroPad 空间导航 + 虚拟鼠标、指针/触控、UTF-32 键盘、7 标签 Skia OSK + 可选 Win32 IME 弹窗、MP3/OGG 音频解码与 `.hss` 即时存档 |
+| [`src/Hypera.Libretro`](src/Hypera.Libretro) | `net10.0` (`hypera_libretro`, NativeAOT) | 实验性 `libretro` 核心（25 个标准 C ABI 导出）：基于 `Hypera.Input` 的 RetroPad 空间导航 + 虚拟鼠标、指针/触控、UTF-32 键盘、8 标签三语 Skia OSK + 可选 Win32 IME 弹窗、MP3/OGG 音频解码与 `.hss` 即时存档 |
 | [`src/Hypera.Mcp`](src/Hypera.Mcp) | `net10.0` (`hypera-mcp`) | 面向无头交互游玩与自动化 QA 的 stdio MCP 服务器（提供 14 个会话、截图、变量检查、`.hss` 快照与日志导出工具） |
-| [`src/Hypera.Views.WinForms`](src/Hypera.Views.WinForms) | `net10.0-windows10.0.19041.0` | DPI 感知 WinForms `HyperaSkiaControl` 宿主控件 |
-| [`src/Hypera.Views.Wpf`](src/Hypera.Views.Wpf) | `net10.0-windows10.0.19041.0` | DPI 感知 WPF `HyperaSkiaElement` 宿主控件 |
-| [`src/Hypera.Platform`](src/Hypera.Platform) | `net10.0` (`Hypera.Platform.dll`) | 应用目录、版本链与算法 β 智能选版、并行 `.zip`→`.hep` 编译审核流水线、二进制哈希信誉、隔离存档库与共享字节码会话管理器（EF Core SQLite） |
-| [`src/Hypera.Web.UI`](src/Hypera.Web.UI) | `net10.0` (Razor Class Library) | 共享 MudBlazor 界面库（Slate & Teal 主题、多语言即时切换、锁定逻辑视口 `PlayStage`、WebAudio 1+10 通道同步与存档管理器） |
+| [`src/Hypera.Views.WinForms`](src/Hypera.Views.WinForms) | `net10.0-windows10.0.19041.0` | DPI 感知 WinForms `HyperaSkiaControl` 宿主控件（集成 `Hypera.Input`、Win32 XInput、IME 组合守卫与 Skia 焦点/OSK 叠加层） |
+| [`src/Hypera.Views.Wpf`](src/Hypera.Views.Wpf) | `net10.0-windows10.0.19041.0` | DPI 感知 WPF `HyperaSkiaElement` 宿主控件（集成 `Hypera.Input`、Win32 XInput、鼠标悬停命中与 Skia 焦点/OSK 叠加层） |
+| [`src/Hypera.Platform`](src/Hypera.Platform) | `net10.0` (`Hypera.Platform.dll`) | 应用目录、版本链与算法 β 智能选版、并行 `.zip`→`.hep` 编译审核流水线、二进制哈希信誉、隔离存档库、用户键位持久化、权威 `FocusableTargetDto` / `IOskCandidateEngine` 与共享字节码会话管理器（EF Core SQLite） |
+| [`src/Hypera.Web.UI`](src/Hypera.Web.UI) | `net10.0` (Razor Class Library) | 共享 MudBlazor 界面库（Slate & Teal 主题、多语言即时切换、锁定逻辑视口 `PlayStage`、`hyperaInput.js` 统一输入、DOM 三语 OSK、键位设置页/弹窗、WebAudio 1+10 通道同步与存档管理器） |
 | [`src/Hypera.Server`](src/Hypera.Server) | `net10.0` (ASP.NET Core Blazor Server) | 多用户联机与社区托管服务端，默认监听 `http://0.0.0.0:5080`，提供 Cookie 鉴权、后台审核与资源/存档流式下载端点 |
-| [`src/Hypera.Maui`](src/Hypera.Maui) | `net10.0-windows10.0.19041.0` / `net10.0-android` | 跨平台 `.NET MAUI Blazor Hybrid` 桌面与移动本地单人客户端（复用 `Hypera.Web.UI` 与 `Hypera.Platform`，免登录本地管理员模式） |
+| [`src/Hypera.Maui`](src/Hypera.Maui) | `net10.0-windows10.0.19041.0` / `net10.0-android` | 跨平台 `.NET MAUI Blazor Hybrid` 桌面与移动本地单人客户端（复用 `Hypera.Web.UI` 与 `Hypera.Platform`，免登录本地管理员模式，含 Android `BUTTON_B` / 返回键游玩态拦截） |
+| [`tests/Hypera.Input.Tests`](tests/Hypera.Input.Tests) | `net10.0` (xUnit) | `Hypera.Input` 键位解析/冲突校验、时间驱动重复器、径向死区、`SceneFocus` 状态机、三语 OSK、`.hime` 编解码与 C#/JS 焦点选择一致性测试 |
 | [`tests/Hypera.Tests`](tests/Hypera.Tests) | `net10.0` (xUnit) | 编译器、多语言诊断、VM 运行时、Skia/WebP/瓦片字体渲染、VFS/存档、音频、插件隔离与端到端集成测试 |
-| [`tests/Hypera.Platform.Tests`](tests/Hypera.Platform.Tests) | `net10.0` (xUnit) | 平台数据库、认证授权、并行编译审核、哈希信誉、版本解析、会话与 HTTP 全栈集成测试 |
+| [`tests/Hypera.Platform.Tests`](tests/Hypera.Platform.Tests) | `net10.0` (xUnit) | 平台数据库、认证授权、输入偏好迁移、`FocusableTargets` / 消息跳过、并行编译审核、哈希信誉、版本解析、会话与 HTTP 全栈集成测试 |
 | [`tests/Hypera.Packager.Tests`](tests/Hypera.Packager.Tests) | `net10.0-windows10.0.19041.0` (xUnit) | `Hypera.Packager` 参数解析、编译选项覆盖、多语言诊断格式化与无头 `--cli-pack` 回归测试 |
 | [`tests/Hypera.Mcp.Tests`](tests/Hypera.Mcp.Tests) | `net10.0` (xUnit) | `Hypera.Mcp` 会话生命周期、CoW 隔离存储、14 个 MCP 工具与 `.hss` 快照往返测试 |
-| [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 帧渲染、手柄导航/虚拟鼠标、B 键长按跳过、OSK/IME 弹窗、音频与 `.hss` 序列化回归测试 |
+| [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 帧渲染、手柄导航/虚拟鼠标、B 键长按跳过、三语 OSK/IME 弹窗、音频与 `.hss` 序列化回归测试 |
 
 详细内部格式（`.heb` / `.hep` v1-v2 / `.hss` 字节布局、指令编码与 Z-order 渲染管线）请参阅 [`docs/architecture.md`](docs/architecture.md)。
 
@@ -93,11 +100,12 @@ git submodule update --init --recursive
 ```powershell
 # 运行独立内核子模块测试 + 套件集成与平台全量测试（无需 MAUI workload）
 dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
+dotnet test tests/Hypera.Input.Tests/Hypera.Input.Tests.csproj -c Release
+dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
 dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
 dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
 dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
 dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release
-dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
 
 # 发布 Windows x64 NativeAOT libretro 核心（需 MSVC C++ 链接器）
 dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj -c Release -r win-x64 -o publish/libretro-raw
@@ -105,6 +113,33 @@ dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj -c Release -r win-x64 
 # 已安装 MAUI workload 时，编译整个解决方案
 dotnet build Hypera.slnx -c Release
 ```
+
+---
+
+## 统一输入、手柄与三语软键盘（`Hypera.Input`）
+
+所有交互式宿主共享纯托管、NativeAOT 兼容的 [`Hypera.Input`](src/Hypera.Input) 输入子系统：
+
+- **全端宿主后端**：
+  - `Hypera.Standalone` / `Hypera.Views.WinForms` / `Hypera.Views.Wpf`：零第三方依赖 Win32 **XInput**（`xinput1_4.dll` → `xinput1_3.dll` → `xinput9_1_0.dll` 回退，空槽退避探活，严格活动窗口门控）。
+  - `Hypera.Server`（Web）/ `Hypera.Maui`（Windows / Android）：浏览器 W3C Gamepad API + `hyperaInput.js`（仅连接手柄后启动 `requestAnimationFrame`，空闲零开销）。
+  - `Hypera.Cli`：终端轻量键盘导航（`--input-mode <legacy|modern>`，无 `Ctrl` 快进）。
+  - `Hypera.Libretro`：RetroArch RetroPad（复用 `Hypera.Input` 状态机与三语 Skia OSK，尊重 RetroArch 原生 `.rmp` 改键）。
+- **键盘双模式与无损互切**：
+  - **`Legacy`（默认）**：完全保持传统 Emuera 键盘行为；手柄与全局快捷键照常生效。
+  - **`Modern`**：`↑↓←→` 空间导航 + `Z` / `Space` / `Enter` 确认 + `X` / `Esc` 取消/长按跳过。将 `InputBox` 作为一等焦点节点：`INPUTS` / `ONEINPUTS` / `TINPUTS` / `TONEINPUTS` 与无按钮数字 `INPUT` 默认直接输入（按 `↑` 跳至底部按钮，`TINPUTS` 超时刷新保留已有按钮焦点）；带按钮数字 `INPUT` 默认进入按钮导航（敲 `0-9` / `-` 或 `X` / `Esc` 切入 `InputBox`）；`BINPUT*` 严格锁定为仅按钮。
+  - **手柄 ↔ 键鼠双向互切**：追踪最近使用的物理设备——手柄唤起内置软键盘，键鼠走系统输入法（亦可在设置中开启鼠标点击输入框自动弹软键盘）。软键盘开启时敲击任意物理键盘键会立即关闭软键盘、保留已上屏文本、切入 `InputBox` 并吞掉该首键。
+- **可配置键位与平台默认值**：
+  - 支持全部 19 项动作（导航、确认、取消/跳过、快进、`SaveState`、`LoadState`、`SaveSlotPrev`、`SaveSlotNext`、`Undo`、滚屏、全屏）的键盘与手柄（含双键组合）录制、`Xbox` / `Nintendo` 预设、可选 `Select + R1/L1/←/→` 存取档手柄组合预设与同作用域冲突检测。
+  - **默认即时存档快捷键因平台而异**：桌面端与 MAUI 默认 `F2` / `F4` / `F6` / `F7`；浏览器 Web 默认 `Alt+Shift+S` / `Alt+Shift+L` / `Alt+Shift+[` / `Alt+Shift+]`。配置仅以差分形式保存，避免同一 Web 账号在桌面与浏览器间互相覆盖默认值。
+  - 入口：Standalone 通过 **`编辑 → 设置...`（`Edit → Settings...`）** 写入 `config.json` 的 `"input"` 节点（保留 `"window"` 与 `"undo"`）；Web / MAUI 通过 **`设置 → 输入与键位`（`Settings → Input & Controls`）** 或游玩页工具栏齿轮按钮热修改，按用户持久化至 SQLite。
+- **内嵌三语 CJK 软键盘与外部词库覆盖**：
+  - 提供 8 个共享标签：`123`、`abc`、`ABC`、`#+=`、`拼`（拼音候选条）、`あ`（五十音 + `Ro` 罗马音→汉字候选条）、`ア`、`NAME`（预设），Libretro Windows 端另保留原生 `IME` 弹窗按钮；`L1`/`R1` 支持候选词翻页，`B` 键优先清除未上屏组合串再关闭软键盘。
+  - 内嵌 Zstd 压缩 `.hime` 词库（首次查询惰性解压；Web 端直查服务端单例 `IOskCandidateEngine`，首屏零下载）：`zh_pinyin.hime`（~337 KiB，源自 Apache-2.0 AOSP `PinyinIME`）与 `ja_kana.hime`（~1.36 MiB，源自 Apache-2.0 `SudachiDict` `small_lex.csv` [含 BSD-3-Clause UniDic 部分] 与 BSD-3-Clause `Mozc` `single_kanji.tsv`），由 [`tools/build-ime-dicts.py`](tools/build-ime-dicts.py) 离线构建，完整许可声明见 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)。
+  - 如需替换词库，可将自定义 `zh_pinyin.hime` / `ja_kana.hime` 放入对应外部覆盖目录（优先于内嵌资源加载）：
+    - Libretro：`<system_dir>/hypera/ime/`
+    - Standalone：`<saveDir>/ime/`，其次 `<appBaseDir>/ime/`
+    - Server / MAUI：`<dataRoot>/ime/`
 
 ---
 
@@ -117,7 +152,8 @@ dotnet build Hypera.slnx -c Release
 hypera --version
 
 # 1. 直接运行散装游戏目录、.heb 字节码、.hep 资源包或 .zip 压缩包
-hypera run <path> [--headless-frames <png_dir>] [--input <val>]
+#    --input-mode <legacy|modern> 可覆盖 config.json 中的键盘模式（亦支持 --input-mode=<val>）
+hypera run <path> [--headless-frames <png_dir>] [--input <val>] [--input-mode <legacy|modern>]
 
 # 2. 将 ERH/ERB 静态编译为 .heb 字节码（魔数 "HEBC"）
 #    默认排除 .git/.hg/.svn/.github/.vs/.vscode 等点号开头目录，必要时可加 --include-dot-dirs（别名 --include-vcs）
@@ -132,7 +168,7 @@ hypera pack <game_dir> -o game.hep [--no-compress] [--compiled-only] [--include-
 hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe
 ```
 
-> 从源码直接运行 CLI 时，可将上方 `hypera` 替换为 `dotnet run --project src/Hypera.Cli -c Release --`。
+> 交互式运行默认使用 `legacy` 模式（只读读取同目录/存档目录 `config.json` 中的 `"input"` 与 `"undo"` 节点，不改动文件）；切至 `modern` 后支持方向键 + `Z`/`Space`/`Enter` 确认 + `X`/`Esc` 切回文本输入（**不支持** `Ctrl` 快进）。从源码直接运行 CLI 时，可将上方 `hypera` 替换为 `dotnet run --project src/Hypera.Cli -c Release --`。
 
 ---
 
@@ -144,9 +180,9 @@ hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe
    - 若可执行文件末尾附带 `HYPRBNDL` 尾部载荷，直接挂载内嵌 `.hep`/`.heb`。
    - 若通过命令行传参或从文件资源管理器拖拽 `.hep` / `.heb` / `.zip` / 目录至窗口，直接加载该目标。
    - 无参数启动时，自动扫描同目录：`<ExeName>.hep` → `game.hep` → 唯一 `*.hep` → 同序 `.heb` → 经典 `ERB/` 或 `CSV/` 目录。
-2. **外部 Overlay 覆盖**：挂载 `.hep` 或 `.zip` 时无需解包，直接在同目录放置自定义 `emuera.config` 或 `resources/` 差分文件即可自动覆盖合并（可通过 `--no-overlay` 关闭）。
-3. **宿主配置与存档**：窗口最大化状态与尺寸自动持久化到 `config.json`；存档默认保存在同目录 `sav/`（支持 `--save-dir <dir>` 自定义）。
-4. **常用快捷键**：`F2` 即时存档（`.hss`）、`F4` 即时读档、`F6` / `F7` 切换 10 个即时存档槽位、`F11` 全屏、`F12` 实时 Debug 控制台、`Ctrl+O` 打开游戏包、`Ctrl+R` 重启、`Ctrl+S` 导出日志、`Ctrl+M` 静音、按住鼠标右键快进。
+2. **外部 Overlay 与词库覆盖**：挂载 `.hep` 或 `.zip` 时无需解包，直接在同目录放置自定义 `emuera.config` 或 `resources/` 差分文件即可自动覆盖合并（可通过 `--no-overlay` 关闭）；在 `<saveDir>/ime/` 或 `<appBaseDir>/ime/` 放置 `zh_pinyin.hime` / `ja_kana.hime` 可覆盖内置 OSK 词库。
+3. **宿主配置与存档**：`config.json` 统一持久化窗口状态（`"window"`）、撤销步数（`"undo"`）与输入偏好（`"input"`），互不覆盖；存档默认保存在同目录 `sav/`（支持 `--save-dir <dir>` 自定义）。
+4. **可配置快捷键与手柄设置**：通过菜单 **`编辑 → 设置...`（`Edit → Settings...`）** 切换 `Legacy`/`Modern` 键盘模式并自定义全部 19 项键盘与 Win32 XInput 手柄绑定（输入栏右侧附带紧凑 `↵` / `⌨` 按钮与 `NAV`/`INPUT`/`PAD` 徽标）。默认快捷键：`F2` 即时存档（`.hss`）、`F4` 即时读档、`F6` / `F7` 切换 10 个即时存档槽位、`Ctrl+Z` / `Alt+←` 回合撤销、`F11` 全屏、`F12` 实时 Debug 控制台、`Ctrl+O` 打开游戏包、`Ctrl+R` 重启、`Ctrl+S` 导出日志、`Ctrl+M` 静音、按住鼠标右键快进。
 5. **无头烟雾验帧（CI / 回归测试）**：
    ```powershell
    Hypera.Standalone.exe <target> --headless-smoke output.png [--input 0] [--debug]
@@ -168,7 +204,7 @@ Hypera.Packager.exe --cli-pack <game_dir> -o game.hep [--compiled-only|--no-comp
 
 实验性 `.NET 10` NativeAOT `libretro` 核心，直接以 `.hep` / `.heb` / `.zip` 作为 ROM 运行游戏（伴生库隔离在 `cores/hypera/` 中，默认附带 `config/Hypera/Hypera.cfg` 禁用全局 Rewind 以免大型作品 `.hss` 抓取导致手柄短按丢帧，推荐使用 `X` 键回合撤销）。
 
-- **输入**：RetroPad 十字键空间焦点导航（`ConsoleButtonNavigator`）+ 左摇杆虚拟鼠标、指针/触控手势、完整 UTF-32 物理键盘、7 标签内置 Skia 软键盘与可选原生 Win32 IME 弹窗（支持系统输入法与 `Ctrl+V`）。
+- **输入**：基于共享 `Hypera.Input` 的 RetroPad 十字键空间焦点导航（`ConsoleButtonNavigator`）+ 左摇杆虚拟鼠标、指针/触控手势、完整 UTF-32 物理键盘、8 标签三语内置 Skia 软键盘（`123`/`abc`/`ABC`/`#+=`/`拼`/`あ`+罗马音/`ア`/`NAME`，支持 `<system_dir>/hypera/ime/*.hime` 外部词库覆盖）与可选原生 Win32 `IME` 弹窗（支持系统输入法与 `Ctrl+V`）。
 - **音频与存档**：内置纯托管 `NLayer`（MP3）+ `NVorbis`（OGG Vorbis）解码器；RetroArch 即时存档复用 `.hss` 编解码器与 Epoch 缓存。
 - 完整安装目录结构、按键映射与 13 项核心选项请参阅 [`src/Hypera.Libretro/README.md`](src/Hypera.Libretro/README.md)。
 
@@ -284,12 +320,13 @@ dotnet run --project src/Hypera.Server -c Release
 dotnet run --project src/Hypera.Maui -f net10.0-windows10.0.19041.0 -c Release
 ```
 
-- 与 `Hypera.Server` 共享 100% 同一套 `Hypera.Web.UI` 与 `Hypera.Platform` 业务层，运行于 `PlatformHostMode.SingleUserLocalAdmin` 免登录本地管理员模式，上传的 `.zip` 并行编译后即时激活可玩。
+- 与 `Hypera.Server` 共享 100% 同一套 `Hypera.Web.UI` 与 `Hypera.Platform` 业务层，运行于 `PlatformHostMode.SingleUserLocalAdmin` 免登录本地管理员模式，上传的 `.zip` 并行编译后即时激活可玩；即时存档默认快捷键采用 `F2`/`F4`/`F6`/`F7`。
+- **Android 手柄与返回键保护**：`MainActivity` 通过 `IPlaySessionActiveTracker` 感知活动游玩会话，在游玩态拦截手柄 `Keycode.ButtonB`（透传给 WebView Gamepad API 并阻止系统合成 Back）、对控制器 `Keycode.Back` 去抖并注册 `OnBackPressedCallback`，避免按 `B` 或返回键误退应用。
 
 ### 3. `Hypera.Platform` 与 `Hypera.Web.UI`
 
-- **`Hypera.Platform`**：提供 `IAuthService`、`IAppCatalogService`（含原子化 `ForkAppWithPackageAsync` 与历史版本链重排）、`IPackagePipelineService`（启动自动拉起并行编译队列并恢复中断任务）、`IBinaryReputationService`、`IVersionResolutionService`（支持算法 β `KnownLanguagePriority`、`VersionPriority` 与 `AlwaysLastRun`）、`IUserSaveService`（按 `(UserId, AppId)` 跨版本共享并强制单应用配额）以及 `IRuntimeSessionManager`（多用户共享不可变 `BytecodeModule`、单会话互斥、步数/超时防死循环熔断）。
-- **`Hypera.Web.UI`**：基于 MudBlazor 的极简 Slate & Teal 界面库。`PlayStage.razor` 直连 `GetSessionRenderStateAsync`、`ReadSessionAssetAsync` 与 `HitTestAndClickAsync`，在锁定 `LogicalViewport` 舞台上原生注册 `font/*.ttf` `@font-face`、渲染精灵/动态 WebP/`g:<id>` 画布、同步 `WebAudioTracker`（1 路 BGM + 10 路 SE），并在点击 `CBGSETBMAPG` / `<img srcm>` 时精确回填 `RESULT:3/4/6`。
+- **`Hypera.Platform`**：提供 `IAuthService`（含按用户 SQLite 持久化的 `InputPreferencesJson`）、`IAppCatalogService`（含原子化 `ForkAppWithPackageAsync` 与历史版本链重排）、`IPackagePipelineService`（启动自动拉起并行编译队列并恢复中断任务）、`IBinaryReputationService`、`IVersionResolutionService`（支持算法 β `KnownLanguagePriority`、`VersionPriority` 与 `AlwaysLastRun`）、`IUserSaveService`（按 `(UserId, AppId)` 跨版本共享并强制单应用配额）、懒加载单例 `IOskCandidateEngine`（读取 `<dataRoot>/ime/` 外部 `.hime` 覆盖）以及 `IRuntimeSessionManager`（多用户共享不可变 `BytecodeModule`、服务端缓存 `FocusableTargetDto`、`SetSessionMessageSkipAsync` 断连自动清零、单会话互斥、步数/超时防死循环熔断）。
+- **`Hypera.Web.UI`**：基于 MudBlazor 的极简 Slate & Teal 界面库。`PlayStage.razor` 直连 `GetSessionRenderStateAsync`、`ReadSessionAssetAsync` 与 `HitTestAndClickAsync`，在锁定 `LogicalViewport` 舞台上原生注册 `font/*.ttf` `@font-face`、渲染精灵/动态 WebP/`g:<id>` 画布、同步 `WebAudioTracker`（1 路 BGM + 10 路 SE），并在点击 `CBGSETBMAPG` / `<img srcm>` 时精确回填 `RESULT:3/4/6`；集成 `hyperaInput.js` 统一输入、DOM 三语软键盘 `OskOverlay.razor`（零前端词库下载）、`设置 → 输入与键位` 页签与游玩页工具栏齿轮热改键弹窗（`InputSettingsDialog.razor`；浏览器默认即时存档键为 `Alt+Shift+S`/`L`/`[`/`]`）。
 
 ### 4. 热插拔社区语言包（`locales/*.json`）
 
@@ -314,4 +351,4 @@ dotnet run --project src/Hypera.Maui -f net10.0-windows10.0.19041.0 -c Release
 
 `Copyright (c) 2026 JoyJ. All rights reserved.`
 
-本项目当前采用 **All Rights Reserved**（保留所有权利），暂未授予任何开源复制、修改或再分发许可。详见 [`LICENSE`](LICENSE)。
+本项目当前采用 **All Rights Reserved**（保留所有权利），暂未授予任何开源复制、修改或再分发许可。详见 [`LICENSE`](LICENSE)。内嵌三语软键盘 `.hime` 词库所使用的第三方宽松许可数据资产（Apache-2.0 / BSD-3-Clause，不含 GPL 词库）归属与许可全文请参阅 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)。

@@ -4,7 +4,7 @@ Experimental `.NET 10` NativeAOT `libretro` core for running Emuera / eramaker g
 
 ## Installing from GitHub Releases or Building (Windows x64 NativeAOT)
 
-Prebuilt archives are published on GitHub Releases as `hypera-libretro-<ver>-win-x64.zip` — extract directly into your `<RetroArch>/` root directory (already includes `cores/`, `info/`, and `config/Hypera/Hypera.cfg`).
+Prebuilt archives are published on GitHub Releases as `hypera-libretro-<ver>-win-x64.zip` — extract directly into your `<RetroArch>/` root directory (already includes `cores/`, `info/`, `config/Hypera/Hypera.cfg`, `LICENSE`, and [`THIRD-PARTY-NOTICES.txt`](../../THIRD-PARTY-NOTICES.txt)).
 
 To build from source (requires .NET 10 SDK and MSVC C++ linker):
 
@@ -16,9 +16,10 @@ Install into a RetroArch directory (keeping companion DLLs isolated under `cores
 
 ```text
 <RetroArch>/
+├── THIRD-PARTY-NOTICES.txt   # Bundled Apache-2.0 / BSD-3-Clause OSK dictionary notices
 ├── config/
 │   └── Hypera/
-│       └── Hypera.cfg    # Recommended override: rewind_enable = "false"
+│       └── Hypera.cfg        # Recommended override: rewind_enable = "false"
 ├── cores/
 │   ├── hypera_libretro.dll
 │   └── hypera/
@@ -29,26 +30,38 @@ Install into a RetroArch directory (keeping companion DLLs isolated under `cores
 │   └── hypera_libretro.info
 └── system/
     └── hypera/
-        ├── fonts/        # Optional fallback .ttf/.otf/.ttc CJK fonts
-        └── presets.txt   # Optional UTF-8 preset names/phrases for OSK (1 per line, # comments)
+        ├── fonts/            # Optional fallback .ttf/.otf/.ttc CJK fonts
+        ├── ime/              # Optional external .hime dictionary overrides:
+        │   ├── zh_pinyin.hime
+        │   └── ja_kana.hime
+        └── presets.txt       # Optional UTF-8 preset names/phrases for OSK (1 per line, # comments)
 ```
 
 ## Controls (RetroPad + Pointer/Touch + Keyboard)
 
+Input handling is built on Hypera's shared NativeAOT-compatible [`Hypera.Input`](../Hypera.Input) foundation (`DirectionalRepeater`, `AnalogStickMath`, `PointerGestureTracker`, `InputOverlayRenderer`, `OskSession`, `SkiaOnScreenKeyboardRenderer`, and `EmbeddedOskCandidateEngine`), respecting `InputRequest.IsButtonOnly` (`BINPUT*` prompts disable the OSK) as well as RetroArch's native `.rmp` controller remaps and the core options below.
+
 | Input | Action |
 | --- | --- |
-| **D-Pad** | Spatial button focus navigation (`ConsoleButtonNavigator`) / OSK selection |
+| **D-Pad** | Spatial button focus navigation (`ConsoleButtonNavigator`) / OSK key & candidate selection |
 | **Left Analog Stick** | Seamless virtual mouse cursor (radial deadzone + quadratic curve; supports `CBGSETBMAPG` & `<img srcm>` color-pick maps) |
-| **Right Analog Stick Y / L1 / L2** | Scroll console history (`ScrollOffsetLines`) |
-| **A** | Confirm focused button / advance `WAIT` / left-click at virtual cursor / press OSK key |
-| **B** | Delete char / close OSK / exit cursor mode / hold to skip consecutive `WAIT`s & right-click (`right_click`, `cancel`, `undo`, `none`) |
-| **X** | Undo last turn (`TryUndo()`) |
+| **Right Analog Stick Y / L1 / L2** | Scroll console history (`ScrollOffsetLines`); **`L1` moves to previous OSK candidate page** while OSK is open |
+| **A** | Confirm focused button / advance `WAIT` / left-click at virtual cursor / press OSK key or commit selected candidate |
+| **B** | While OSK is open: **composition-first cancel** (clears uncommitted Pinyin/Kana/Romaji composition before closing OSK); otherwise delete char / exit cursor mode / hold to skip consecutive `WAIT`s & right-click (`right_click`, `cancel`, `undo`, `none`) |
+| **X** | Undo last turn (`TryUndo()`) (Backspace while OSK is open) |
 | **Y** | Toggle Focus ↔ Virtual Cursor mode (Backspace while OSK is open) |
-| **R1 / R2 (hold)** | Fast-forward message skip (`IsMouseSkip`) |
-| **Select** | Toggle On-Screen Keyboard (`Numpad`, `abc`, `ABC`, `#+=`, `あ`, `ア`, `NAME` presets, optional `IME`) |
-| **Start** | Submit pending input buffer (`Enter`) |
+| **R1 / R2 (hold)** | Fast-forward message skip (`IsMouseSkip`); **`R1` moves to next OSK candidate page** while OSK is open |
+| **Select** | Toggle 8-tab trilingual On-Screen Keyboard (`123`, `abc`, `ABC`, `#+=`, `拼`, `あ` + `Ro` Romaji→Kanji, `ア`, `NAME` presets, plus retained Windows `IME` dialog button) |
+| **Start** | Flush active OSK composition and submit pending input buffer (`Enter`) |
 | **Mouse / Touch (`POINTER`)** | Tap = click, vertical drag = scroll history, long-press = skip/tooltip/right-click, 2-finger tap = right-click; mouse wheel scrolls & right button skips |
 | **Physical Keyboard** | Full UTF-32 `retro_keyboard_event_t` ingestion (Unicode / CJK / Steam OSK); enable RetroArch **Game Focus** (`Scroll Lock`) to bypass hotkeys |
+
+## Embedded Trilingual CJK OSK & Dictionary Overrides
+
+- **8 shared tabs**: `123` (Numpad), `abc`, `ABC`, `#+=`, **`拼`** (Chinese Pinyin with paginated candidate strip), **`あ`** (Japanese Hiragana with voicing/small-kana toggles, **`Ro` Romaji mode toggle**, and Kanji candidate strip), **`ア`** (Katakana), and **`NAME`** (loaded from `system/hypera/presets.txt`), alongside the retained Windows native **`IME`** modal dialog button (`hypera_win32_ime_dialog`).
+- **Lazy-loaded Zstd `.hime` dictionaries**: `zh_pinyin.hime` (AOSP `PinyinIME`, Apache-2.0) and `ja_kana.hime` (`SudachiDict` `small_lex.csv`, Apache-2.0 incl. BSD-3-Clause UniDic portion + `Mozc` `single_kanji.tsv`, BSD-3-Clause) are embedded directly in the NativeAOT binary and decompressed lazily on first query (zero dictionary RAM when unused), with an in-memory MRU selection booster. Built offline via [`tools/build-ime-dicts.py`](../../tools/build-ime-dicts.py).
+- **External override path**: place custom dictionary files at `<system_dir>/hypera/ime/zh_pinyin.hime` and/or `<system_dir>/hypera/ime/ja_kana.hime` to override the embedded dictionaries without rebuilding (missing or corrupt files fall back safely).
+- **Third-party notices**: full attribution and license texts (no GPL or IPAdic dictionaries) are documented in [`THIRD-PARTY-NOTICES.txt`](../../THIRD-PARTY-NOTICES.txt) and bundled inside the `hypera-libretro-<ver>-win-x64.zip` release archive.
 
 ## Save Data & Save States
 

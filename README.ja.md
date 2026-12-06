@@ -23,7 +23,12 @@
 - **論理ビューポート基準の Skia + HarfBuzz 合成レンダリング**：
   - インスタンス単位の VFS から `font/*.ttf` を読み込み、ドット絵タイルフォント向けに `SKFontEdging.Alias`、整数ピクセル整列、`LineHeight == FontSize` の隙間ゼロ描画を行います。
   - `SKCodec` による静止画・アニメーション **WebP** / PNG / BMP / GIF デコードに対応。`GCREATE` / `GDRAWG`（5×5 ColorMatrix）/ `GDRAWGWITHMASK` / `GROTATE` / `HTML_PRINT`（任意の `<div depth>`・角丸／マイター枠線と既定枠線色フォールバック・`HTML_PRINT_ISLAND` 対応）/ `CBGSETBMAPG` および `<img srcm>` の色ピック当たり判定（`RESULT:3/4/6`）を完全実装しています。
-  - **ステートレス空間フォーカス移動（`ConsoleButtonNavigator`）**：`ConsoleScene` に基づくプラットフォーム非依存のフォーカス探索器。ネスト `<div>` クリッピング、遮蔽判定、`HTML_PRINT_ISLAND`、同行ラップ、および `CBGSETBMAPG` ボタン領域プローブに対応し、ゲームパッドや方向キー操作で共通利用できます。
+  - **ステートレス空間フォーカス移動（`ConsoleButtonNavigator`）**：`ConsoleScene` に基づくプラットフォーム非依存のフォーカス探索器。ネスト `<div>` クリッピング、遮蔽判定、`HTML_PRINT_ISLAND`、同行ラップ、および `CBGSETBMAPG` 5×5 ボタン領域プローブに対応し、全ホストのゲームパッド／方向キー操作で共通利用できます。
+- **全ホスト統一ゲームパッド・2 モードキーボード・内蔵 3 言語 OSK（`Hypera.Input`）**：
+  - 全ホストに対応：Windows デスクトップ（`Hypera.Standalone` / WinForms / WPF、外部依存ゼロの Win32 **XInput**）、Web / MAUI（W3C Gamepad API + アイドル時ゼロ `rAF` の `hyperaInput.js`）、ターミナル（`hypera` CLI の軽量キーボード移動）、RetroArch（`Hypera.Libretro` RetroPad）。
+  - **キーボード 2 モードと `InputBox` 第一級フォーカス**：既定の `Legacy` は従来挙動を 100% 維持。`Modern` では `↑↓←→` 移動＋`Z`/`Space`/`Enter` 決定＋`X`/`Esc` キャンセル／スキップを提供し、`InputBox` を独立したフォーカスノードとして扱います（`INPUTS`/`ONEINPUTS`/`TINPUTS`/`TONEINPUTS` は直接入力しつつ `↑` で最下部ボタンへ移動、`BINPUT*` はボタン専用）。ゲームパッドは両モードで動作し、キーボード／マウス（システム IME）とシームレスに双方向切替できます。
+  - **19 アクションのキーコンフィグとプラットフォーム既定値**：キーボードおよびゲームパッド（`Select+R1` 等の同時押し含む）の録音、同一スコープ競合チェック、差分ベース永続化に対応。ステートセーブ既定キーはホストごとに異なります（デスクトップ / MAUI：`F2`/`F4`/`F6`/`F7`、ブラウザ Web：`Alt+Shift+S`/`L`/`[`/`]`）。
+  - **内蔵 3 言語 CJK ソフトウェアキーボード（`.hime` 遅延展開辞書）**：`123` / `abc` / `ABC` / `#+=` / `拼` / `あ`（`Ro` ローマ字→漢字変換対応） / `ア` / `NAME` タブを備え（Libretro Windows 版はネイティブ `IME` ダイアログボタンも維持）、Zstd 圧縮 `.hime` 辞書を初回検索時に遅延展開します（埋め込み合計約 1.76 MB、Apache-2.0 / BSD-3-Clause のみ使用、詳細は [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)）。外部ディレクトリでの辞書上書きにも対応します。
 - **統一ステートセーブ（`.hss`）・読み取り専用 VFS・互換セーブ永続化**：
   - `IVirtualFileSystem` により、展開済みディレクトリ（`PhysicalDirectoryVfs`）、単一ファイル索引アーカイブ `.hep` v2（`HepArchiveVfs` / `HepPackageWriter`、80 バイトヘッダ、Zstd＋自動学習辞書、Manifest JSON、CNSA 2.0 SHA-512／任意 ML-DSA-87 署名対応、v1 読み取り後方互換）、`.zip`（`ZipArchiveVfs`）を統一的にマウント可能。さらに外部ディレクトリによる実行時 Overlay 上書きに対応します。
   - **2 層 `.hss` ステートセーブ（`EngineSaveState` / `SaveStateCodec`）**：統一 `"HSS1"` バイナリ形式（平文 JSON メタデータ＋CRC-32＋Zstd 圧縮セクション）を採用し、`Hypera.Standalone`（10 スロット `F2`/`F4`/`F6`/`F7`）、`Hypera.Web.UI` / `Hypera.Maui`（10 スロット IndexedDB / ローカル保存）、`Hypera.Server` バイナリ HTTP エンドポイント、`Hypera.Libretro`（RetroArch `.state`）、`Hypera.Mcp` 間で相互互換です。
@@ -35,13 +40,13 @@
 
 ## ビルド済みバイナリ（GitHub Releases）
 
-[Releases](../../releases) ページにて、.NET 10 ランタイムの事前インストール不要な自己完結型（Self-Contained）の中立バイナリと `SHA256SUMS.txt` を配布しています：
+[Releases](../../releases) ページにて、.NET 10 ランタイムの事前インストール不要な自己完結型（Self-Contained）の中立バイナリと `SHA256SUMS.txt` を配布しています（各アーカイブに `LICENSE` と [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) を同梱）：
 
 | 配布アーカイブ | 対応プラットフォーム | 内容・用途 |
 | --- | --- | --- |
 | `hypera-standalone-<ver>-win-x64.zip` | Windows x64 | スタンドアロンデスクトップ実行クライアント `Hypera.Standalone.exe`。展開後すぐに `.hep` / `.heb` / `.zip` やゲームフォルダを起動可能（10 スロット `.hss` ステートセーブ対応）。`hypera bundle --host` のホストテンプレートとしても利用可能 |
 | `hypera-packager-<ver>-win-x64.zip` | Windows x64 | 独立 WPF デスクトップ `.hep` パッケージャ `Hypera.Packager.exe`（単一ファイル自己完結型）。フォルダのドラッグ＆ドロップ / `%1` 自動パックおよびヘッドレス `--cli-pack` に対応 |
-| `hypera-libretro-<ver>-win-x64.zip` | Windows x64 | RetroArch 用 NativeAOT `libretro` コア（RetroArch ルートフォルダへそのまま展開して使用可能。`cores/hypera_libretro.dll`、`cores/hypera/` 依存 DLL、`info/hypera_libretro.info`、`config/Hypera/Hypera.cfg` を同梱） |
+| `hypera-libretro-<ver>-win-x64.zip` | Windows x64 | RetroArch 用 NativeAOT `libretro` コア（RetroArch ルートフォルダへそのまま展開して使用可能。`cores/hypera_libretro.dll`、`cores/hypera/` 依存 DLL、`info/hypera_libretro.info`、`config/Hypera/Hypera.cfg`、`THIRD-PARTY-NOTICES.txt` を同梱） |
 | `hypera-cli-<ver>-<rid>.zip` / `.tar.gz` | Windows (`x64`/`arm64`)、Linux (`x64`/`arm64`)、macOS (`arm64`/`x64`) | `hypera` CLI コンパイラ、`.hep` パッケージャ、単一実行ファイル `HYPRBNDL` バンドラ、24-bit TrueColor ANSI コンソール実行器 |
 | `hypera-server-<ver>-<rid>.zip` / `.tar.gz` | Windows (`x64`)、Linux (`x64`/`arm64`)、macOS (`arm64`) | `Hypera.Server` マルチユーザー Web ホストサーバー（既定待受 `0.0.0.0:5080`、SQLite 永続化） |
 | `hypera-maui-<ver>-win-x64.zip` | Windows x64 | `Hypera.Maui` ローカルデスクトップクライアント（Unpackaged 形式、ログイン不要のローカルライブラリ管理＆プレイ） |
@@ -57,22 +62,24 @@
 | [`extern/Hypera.Core/src/Hypera.Database.Sqlite`](extern/Hypera.Core/src/Hypera.Database.Sqlite) | `net10.0` (`Hypera.Database.Sqlite.dll`) | ハードニング済みインスタンス分離 SQLite プロバイダ（EE `SQL_*` 向け `SqliteDatabaseBackendFactory`・PRAGMA ホワイトリスト・パス隔離） |
 | [`extern/Hypera.Core/src/Hypera.Audio`](extern/Hypera.Core/src/Hypera.Audio) | `net10.0` (`Hypera.Audio.dll`) | クロスプラットフォーム 10ch 効果音（SE `0..9`）＋ 1ch ループ BGM ソフトウェアミキサー `CrossPlatformAudioMixer` |
 | [`extern/Hypera.Core/src/Hypera.LegacyPluginShim`](extern/Hypera.Core/src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | `MinorShift.Emuera.Runtime.Utils.PluginSystem` 互換の `CALLSHARP` プラグインシム（`ISharpPluginHost` 実装） |
-| [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | CLI ツール：24-bit TrueColor ANSI 対話実行、ヘッドレス PNG フレーム出力、`.heb` コンパイル、`.hep` パック、単一実行ファイル `HYPRBNDL` 生成 |
-| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立デスクトップ実行クライアント：ダブルクリック自動検出、ドラッグ＆ドロップ起動、外部リソース／設定の Overlay 上書き、10 スロット `.hss` ステートセーブ、`config.json` ウィンドウ状態保存、リアルタイム Debug コンソール |
+| [`src/Hypera.Input`](src/Hypera.Input) | `net10.0` (`Hypera.Input.dll`, `IsAotCompatible`) | 全ホスト共通の入力＆ OSK ライブラリ：W3C キー／ゲームパッド定義、STJ ソース生成による差分設定、時間駆動リピータと `SceneFocus` 状態機械、Win32 XInput プロバイダ、Skia オーバーレイ／OSK 描画、Zstd `.hime` 日中辞書 |
+| [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | CLI ツール：24-bit TrueColor ANSI 対話実行（`--input-mode <legacy|modern>` 軽量方向キー操作対応）、ヘッドレス PNG フレーム出力、`.heb` コンパイル、`.hep` パック、単一実行ファイル `HYPRBNDL` 生成 |
+| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立デスクトップ実行クライアント：ダブルクリック自動検出、ドラッグ＆ドロップ起動、外部リソース／設定の Overlay 上書き、10 スロット `.hss` ステートセーブ、XInput ゲームパッドと `編集 → 設定...`（`Edit → Settings...`）キー設定、`config.json` 永続化、リアルタイム Debug コンソール |
 | [`src/Hypera.Packager`](src/Hypera.Packager) | `net10.0-windows10.0.19041.0` (`Hypera.Packager.exe`) | Windows WPF `.hep` GUI パッケージャ：ドラッグ＆ドロップ / `%1` 自動ビルド、コンパイルオプション上書き、多言語診断出力、ヘッドレス `--cli-pack` モード |
-| [`src/Hypera.Libretro`](src/Hypera.Libretro) | `net10.0` (`hypera_libretro`, NativeAOT) | 実験的 `libretro` コア（標準 C ABI 25 エクスポート）：RetroPad 空間フォーカス＋仮想マウス、ポインタ／タッチ、UTF-32 キーボード、7 タブ Skia OSK＋任意 Win32 IME ダイアログ、MP3/OGG 音声デコード、`.hss` ステートセーブ |
+| [`src/Hypera.Libretro`](src/Hypera.Libretro) | `net10.0` (`hypera_libretro`, NativeAOT) | 実験的 `libretro` コア（標準 C ABI 25 エクスポート）：`Hypera.Input` ベースの RetroPad 空間フォーカス＋仮想マウス、ポインタ／タッチ、UTF-32 キーボード、8 タブ 3 言語 Skia OSK＋任意 Win32 IME ダイアログ、MP3/OGG 音声デコード、`.hss` ステートセーブ |
 | [`src/Hypera.Mcp`](src/Hypera.Mcp) | `net10.0` (`hypera-mcp`) | ヘッドレス対話プレイおよび自動 QA 向け stdio MCP サーバー（セッション・スクリーンショット・変数検査・`.hss` スナップショット・ログ出力の 14 ツールを提供） |
-| [`src/Hypera.Views.WinForms`](src/Hypera.Views.WinForms) | `net10.0-windows10.0.19041.0` | 高 DPI 対応 WinForms ホストコントロール `HyperaSkiaControl` |
-| [`src/Hypera.Views.Wpf`](src/Hypera.Views.Wpf) | `net10.0-windows10.0.19041.0` | 高 DPI 対応 WPF ホストコントロール `HyperaSkiaElement` |
-| [`src/Hypera.Platform`](src/Hypera.Platform) | `net10.0` (`Hypera.Platform.dll`) | アプリカタログ、バージョン系列とアルゴリズム β 自動バージョン選択、並列 `.zip`→`.hep` コンパイル審査パイプライン、バイナリハッシュ評価、隔離セーブ管理、共有バイトコードセッション管理（EF Core SQLite） |
-| [`src/Hypera.Web.UI`](src/Hypera.Web.UI) | `net10.0` (Razor Class Library) | 共通 MudBlazor UI ライブラリ（Slate & Teal テーマ、即時言語切替、論理ビューポート固定 `PlayStage`、WebAudio 1+10ch 同期、セーブデータ管理） |
+| [`src/Hypera.Views.WinForms`](src/Hypera.Views.WinForms) | `net10.0-windows10.0.19041.0` | 高 DPI 対応 WinForms ホストコントロール `HyperaSkiaControl`（`Hypera.Input`・Win32 XInput・IME 変換ガード・Skia フォーカス／OSK オーバーレイ統合） |
+| [`src/Hypera.Views.Wpf`](src/Hypera.Views.Wpf) | `net10.0-windows10.0.19041.0` | 高 DPI 対応 WPF ホストコントロール `HyperaSkiaElement`（`Hypera.Input`・Win32 XInput・マウスホバー判定・Skia フォーカス／OSK オーバーレイ統合） |
+| [`src/Hypera.Platform`](src/Hypera.Platform) | `net10.0` (`Hypera.Platform.dll`) | アプリカタログ、バージョン系列とアルゴリズム β 自動バージョン選択、並列 `.zip`→`.hep` コンパイル審査パイプライン、バイナリハッシュ評価、隔離セーブ管理、ユーザー入力設定永続化、正規 `FocusableTargetDto` / `IOskCandidateEngine`、共有バイトコードセッション管理（EF Core SQLite） |
+| [`src/Hypera.Web.UI`](src/Hypera.Web.UI) | `net10.0` (Razor Class Library) | 共通 MudBlazor UI ライブラリ（Slate & Teal テーマ、即時言語切替、論理ビューポート固定 `PlayStage`、`hyperaInput.js` 統一入力、DOM 3 言語 OSK、入力設定画面／ダイアログ、WebAudio 1+10ch 同期、セーブデータ管理） |
 | [`src/Hypera.Server`](src/Hypera.Server) | `net10.0` (ASP.NET Core Blazor Server) | マルチユーザー＆コミュニティ向けホストサーバー（既定 `http://0.0.0.0:5080`、Cookie 認証、審査キュー、ソース／セーブのストリーミングダウンロード） |
-| [`src/Hypera.Maui`](src/Hypera.Maui) | `net10.0-windows10.0.19041.0` / `net10.0-android` | `.NET MAUI Blazor Hybrid` クロスプラットフォーム単体クライアント（`Hypera.Web.UI` と `Hypera.Platform` を共有、ログイン不要のローカル管理者モード） |
+| [`src/Hypera.Maui`](src/Hypera.Maui) | `net10.0-windows10.0.19041.0` / `net10.0-android` | `.NET MAUI Blazor Hybrid` クロスプラットフォーム単体クライアント（`Hypera.Web.UI` と `Hypera.Platform` を共有、ログイン不要のローカル管理者モード、Android プレイ中の `BUTTON_B` / 戻るキー保護） |
+| [`tests/Hypera.Input.Tests`](tests/Hypera.Input.Tests) | `net10.0` (xUnit) | `Hypera.Input` キー解析／競合検証、時間駆動リピータ、円形デッドゾーン、`SceneFocus` 状態機械、3 言語 OSK、`.hime` コーデックおよび C#/JS フォーカス選択一致テスト |
 | [`tests/Hypera.Tests`](tests/Hypera.Tests) | `net10.0` (xUnit) | コンパイラ、多言語診断、VM ランタイム、Skia/WebP/ドットフォント描画、VFS/セーブ、オーディオ、プラグイン分離および E2E 統合テスト |
-| [`tests/Hypera.Platform.Tests`](tests/Hypera.Platform.Tests) | `net10.0` (xUnit) | プラットフォーム DB、認証・認可、並列ビルド審査、ハッシュ評価、バージョン解決、セッションおよび HTTP 統合テスト |
+| [`tests/Hypera.Platform.Tests`](tests/Hypera.Platform.Tests) | `net10.0` (xUnit) | プラットフォーム DB、認証・認可、入力設定マイグレーション、`FocusableTargets` / メッセージスキップ、並列ビルド審査、ハッシュ評価、バージョン解決、セッションおよび HTTP 統合テスト |
 | [`tests/Hypera.Packager.Tests`](tests/Hypera.Packager.Tests) | `net10.0-windows10.0.19041.0` (xUnit) | `Hypera.Packager` 引数解析、コンパイルオプション上書き、多言語診断フォーマットおよびヘッドレス `--cli-pack` 回帰テスト |
 | [`tests/Hypera.Mcp.Tests`](tests/Hypera.Mcp.Tests) | `net10.0` (xUnit) | `Hypera.Mcp` セッション管理、CoW 隔離ストレージ、14 MCP ツールおよび `.hss` スナップショット往復テスト |
-| [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 描画、ゲームパッド操作／仮想マウス、B 長押しスキップ、OSK／IME ダイアログ、音声および `.hss` シリアライズ回帰テスト |
+| [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 描画、ゲームパッド操作／仮想マウス、B 長押しスキップ、3 言語 OSK／IME ダイアログ、音声および `.hss` シリアライズ回帰テスト |
 
 内部バイナリ形式（`.heb` / `.hep` v1-v2 / `.hss` レイアウト、命令エンコーディング、Z-order 描画パイプライン）の詳細は [`docs/architecture.md`](docs/architecture.md) を参照してください。
 
@@ -93,11 +100,12 @@ git submodule update --init --recursive
 ```powershell
 # コアサブモジュールおよびスイート／プラットフォームのテストを実行（MAUI ワークロード不要）
 dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
+dotnet test tests/Hypera.Input.Tests/Hypera.Input.Tests.csproj -c Release
+dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
 dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
 dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
 dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
 dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release
-dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
 
 # Windows x64 NativeAOT libretro コアを発行（MSVC C++ リンカが必要）
 dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj -c Release -r win-x64 -o publish/libretro-raw
@@ -105,6 +113,33 @@ dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj -c Release -r win-x64 
 # MAUI ワークロード導入済み環境でソリューション全体をビルド
 dotnet build Hypera.slnx -c Release
 ```
+
+---
+
+## 統一入力・ゲームパッド・3 言語 OSK（`Hypera.Input`）
+
+すべての対話型ホストは、純マネージド・NativeAOT 対応の共通入力基盤 [`Hypera.Input`](src/Hypera.Input) を共有しています：
+
+- **ホスト別入力バックエンド**：
+  - `Hypera.Standalone` / `Hypera.Views.WinForms` / `Hypera.Views.Wpf`：サードパーティ依存なしの Win32 **XInput**（`xinput1_4.dll` → `xinput1_3.dll` → `xinput9_1_0.dll` フォールバック、空スロットのバックオフ探索、アクティブウィンドウ厳格ゲート）。
+  - `Hypera.Server`（Web）/ `Hypera.Maui`（Windows / Android）：ブラウザ W3C Gamepad API ＋ `hyperaInput.js`（ゲームパッド接続中のみ `requestAnimationFrame` を稼働し、待機時負荷ゼロ）。
+  - `Hypera.Cli`：ターミナル向け軽量キーボード操作（`--input-mode <legacy|modern>`、`Ctrl` 早送りなし）。
+  - `Hypera.Libretro`：RetroArch RetroPad（`Hypera.Input` 状態機械と 3 言語 Skia OSK を共有し、RetroArch 標準の `.rmp` リマップを尊重）。
+- **2 モードキーボードとシームレス切替**：
+  - **`Legacy`（既定）**：従来の Emuera キーボード挙動をそのまま維持します。ゲームパッドとグローバルショートカットは有効です。
+  - **`Modern`**：`↑↓←→` 空間移動＋`Z` / `Space` / `Enter` 決定＋`X` / `Esc` キャンセル／長押しスキップ。`InputBox` を第一級フォーカスノードとして分離し、`INPUTS` / `ONEINPUTS` / `TINPUTS` / `TONEINPUTS` とボタンなし数値 `INPUT` はそのまま文字入力可能（`↑` で最下部ボタンへ移動、`TINPUTS` タイムアウト更新時もボタンフォーカスを保持）。ボタン付き数値 `INPUT` はボタン移動から開始し、`0-9` / `-` または `X` / `Esc` で `InputBox` へ遷移します。`BINPUT*` はボタン専用です。
+  - **ゲームパッド ↔ キーボード／マウス双方向切替**：直近の物理入力デバイスを追跡し、ゲームパッド時は内蔵 OSK、キーボード／マウス時はシステム IME へ振り分けます（設定でマウスクリック時の OSK 自動表示も選択可）。OSK 表示中に物理キーボードの任意のキーを押すと、確定済みテキストを保持したまま即座に OSK を閉じ、`InputBox` へ切り替えて先頭キーを消費します。
+- **キーコンフィグとプラットフォーム既定値**：
+  - 全 19 アクション（移動、決定、キャンセル／スキップ、早送り、`SaveState`、`LoadState`、`SaveSlotPrev`、`SaveSlotNext`、`Undo`、スクロール、フルスクリーン）のキーボード＆ゲームパッド（同時押し含む）録音、`Xbox` / `Nintendo` プリセット、任意の `Select + R1/L1/←/→` ステートセーブ同時押しプリセット、同一スコープ競合チェックに対応。
+  - **ステートセーブ既定キーはプラットフォーム別**：デスクトップ / MAUI は `F2` / `F4` / `F6` / `F7`、ブラウザ Web は `Alt+Shift+S` / `Alt+Shift+L` / `Alt+Shift+[` / `Alt+Shift+]`。差分のみを保存するため、同一 Web アカウントをデスクトップとブラウザで併用しても既定値が汚染されません。
+  - 設定画面：Standalone は **`編集 → 設定...`（`Edit → Settings...`）** から `config.json` の `"input"` セクションへ保存（`"window"` と `"undo"` を保持）。Web / MAUI は **`設定 → 入力と操作`（`Settings → Input & Controls`）** またはプレイ画面ツールバーの歯車ボタンから即座に変更でき、ユーザー単位で SQLite に永続化されます。
+- **内蔵 3 言語 CJK ソフトウェアキーボードと外部辞書上書き**：
+  - 8 つの共通タブ：`123`、`abc`、`ABC`、`#+=`、`拼`（ピンイン変換候補バー）、`あ`（五十音＋`Ro` ローマ字→漢字変換候補バー）、`ア`、`NAME`（プリセット）。Libretro Windows 版ではネイティブ `IME` ダイアログボタンも利用可能。`L1`/`R1` で候補ページ送り、`B` は未確定の変換文字列を先にクリアしてから OSK を閉じます。
+  - Zstd 圧縮 `.hime` 辞書を内蔵（初回検索時に遅延展開。Web 版はサーバー側シングルトン `IOskCandidateEngine` を直接参照し初回ダウンロードゼロ）：`zh_pinyin.hime`（約 337 KiB、Apache-2.0 AOSP `PinyinIME` 由来）および `ja_kana.hime`（約 1.36 MiB、Apache-2.0 `SudachiDict` `small_lex.csv` [BSD-3-Clause の UniDic 収録分を含む] ＋ BSD-3-Clause `Mozc` `single_kanji.tsv` 由来）。[`tools/build-ime-dicts.py`](tools/build-ime-dicts.py) でオフライン生成され、権利表記は [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) に記載しています。
+  - カスタム `zh_pinyin.hime` / `ja_kana.hime` を以下の外部上書きディレクトリに配置すると内蔵辞書より優先読み込みされます：
+    - Libretro：`<system_dir>/hypera/ime/`
+    - Standalone：`<saveDir>/ime/`、次に `<appBaseDir>/ime/`
+    - Server / MAUI：`<dataRoot>/ime/`
 
 ---
 
@@ -117,7 +152,8 @@ dotnet build Hypera.slnx -c Release
 hypera --version
 
 # 1. ゲームフォルダ、.heb バイトコード、.hep パッケージ、または .zip を直接実行
-hypera run <path> [--headless-frames <png_dir>] [--input <val>]
+#    --input-mode <legacy|modern> で config.json のキーボードモードを上書き可能（--input-mode=<val> 形式にも対応）
+hypera run <path> [--headless-frames <png_dir>] [--input <val>] [--input-mode <legacy|modern>]
 
 # 2. ERH/ERB スクリプトを .heb バイトコード（マジック "HEBC"）へ静的コンパイル
 #    既定で .git/.hg/.svn/.github/.vs/.vscode 等のドット始まりフォルダを除外。必要時は --include-dot-dirs（別名 --include-vcs）を指定
@@ -132,7 +168,7 @@ hypera pack <game_dir> -o game.hep [--no-compress] [--compiled-only] [--include-
 hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe
 ```
 
-> ソースコードから直接実行する場合は、`hypera` を `dotnet run --project src/Hypera.Cli -c Release --` に置き換えてください。
+> 対話実行の既定は `legacy` モードです（対象／セーブディレクトリ配下の `config.json` から `"input"` および `"undo"` を読み取り専用でロードし、既存セクションは変更しません）。`modern` では方向キー＋`Z`/`Space`/`Enter` 決定＋`X`/`Esc` 入力欄切替が利用可能です（**`Ctrl` 早送りは非対応**）。ソースコードから直接実行する場合は、`hypera` を `dotnet run --project src/Hypera.Cli -c Release --` に置き換えてください。
 
 ---
 
@@ -144,9 +180,9 @@ hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe
    - 実行ファイル末尾に `HYPRBNDL` トレイラが埋め込まれている場合、内蔵 `.hep` / `.heb` を最優先でマウント。
    - コマンドライン引数、またはエクスプローラーからのドラッグ＆ドロップで `.hep` / `.heb` / `.zip` / フォルダを指定して起動。
    - 引数なしで起動した場合、同フォルダ内を `<実行ファイル名>.hep` → `game.hep` → 単一の `*.hep` → 同順の `.heb` → 従来構成（`ERB/` または `CSV/`）の順に自動探索。
-2. **外部 Overlay 上書き**：`.hep` や `.zip` を展開することなく、同フォルダにカスタム `emuera.config` や `resources/` 配下の差分ファイルを置くだけで自動的に上書き適用されます（`--no-overlay` で無効化可能）。
-3. **設定・セーブデータ**：ウィンドウの最大化状態や位置・サイズは `config.json` に自動保存され、セーブデータは既定で同フォルダの `sav/` に書き出されます（`--save-dir <dir>` で変更可能）。
-4. **主なショートカットキー**：`F2` ステートセーブ（`.hss`）、`F4` ステートロード、`F6` / `F7` 10 スロット切替、`F11` フルスクリーン切替、`F12` リアルタイム Debug コンソール、`Ctrl+O` パッケージを開く、`Ctrl+R` 再起動、`Ctrl+S` ログ出力、`Ctrl+M` ミュート、右クリック長押しで早送りスキップ。
+2. **外部 Overlay・辞書上書き**：`.hep` や `.zip` を展開することなく、同フォルダにカスタム `emuera.config` や `resources/` 配下の差分ファイルを置くだけで自動的に上書き適用されます（`--no-overlay` で無効化可能）。また `<saveDir>/ime/` または `<appBaseDir>/ime/` に `zh_pinyin.hime` / `ja_kana.hime` を配置すると内蔵 OSK 辞書を上書きできます。
+3. **設定・セーブデータ**：`config.json` にウィンドウ状態（`"window"`）・アンドゥ履歴数（`"undo"`）・入力設定（`"input"`）を相互に保持したまま自動保存します。セーブデータは既定で同フォルダの `sav/` に書き出されます（`--save-dir <dir>` で変更可能）。
+4. **ショートカットキーとゲームパッド設定**：メニューの **`編集 → 設定...`（`Edit → Settings...`）** から `Legacy` / `Modern` 切替や全 19 アクションのキーボード／Win32 XInput ゲームパッド割り当てを変更可能です（入力バー右端にコンパクトな `↵` / `⌨` ボタンと `NAV`/`INPUT`/`PAD` バッジを搭載）。既定キー：`F2` ステートセーブ（`.hss`）、`F4` ステートロード、`F6` / `F7` 10 スロット切替、`Ctrl+Z` / `Alt+←` アンドゥ、`F11` フルスクリーン切替、`F12` リアルタイム Debug コンソール、`Ctrl+O` パッケージを開く、`Ctrl+R` 再起動、`Ctrl+S` ログ出力、`Ctrl+M` ミュート、右クリック長押しで早送りスキップ。
 5. **ヘッドレス検証（CI・回帰テスト用）**：
    ```powershell
    Hypera.Standalone.exe <target> --headless-smoke output.png [--input 0] [--debug]
@@ -168,7 +204,7 @@ Hypera.Packager.exe --cli-pack <game_dir> -o game.hep [--compiled-only|--no-comp
 
 `.hep` / `.heb` / `.zip` を ROM イメージとして直接起動できる実験的 `.NET 10` NativeAOT `libretro` コアです（依存 DLL は `cores/hypera/` に分離配置。大規模作品での Rewind 用 `.hss` 生成による短押し取りこぼしを防ぐため、`config/Hypera/Hypera.cfg` でコア別 `rewind_enable = "false"` を同梱。巻き戻しには **`X` キー（Undo）** を推奨します）。
 
-- **入力**：RetroPad 十字キー空間フォーカス移動（`ConsoleButtonNavigator`）＋左スティック仮想マウス、ポインタ／タッチジェスチャ、UTF-32 物理キーボード、7 タブ内蔵 Skia OSK、および任意の Win32 IME ダイアログ（システム IME・`Ctrl+V` 対応）。
+- **入力**：共通 `Hypera.Input` ベースの RetroPad 十字キー空間フォーカス移動（`ConsoleButtonNavigator`）＋左スティック仮想マウス、ポインタ／タッチジェスチャ、UTF-32 物理キーボード、8 タブ 3 言語内蔵 Skia OSK（`123`/`abc`/`ABC`/`#+=`/`拼`/`あ`＋ローマ字/`ア`/`NAME`、`<system_dir>/hypera/ime/*.hime` 外部辞書上書き対応）、および任意の Win32 `IME` ダイアログ（システム IME・`Ctrl+V` 対応）。
 - **音声・セーブ**：純マネージド `NLayer`（MP3）＋`NVorbis`（OGG Vorbis）デコーダ内蔵。RetroArch ステートセーブは `.hss` コーデックおよび Epoch キャッシュを共有。
 - 配置構成・操作一覧・13 個のコアオプション詳細は [`src/Hypera.Libretro/README.md`](src/Hypera.Libretro/README.md) を参照してください。
 
@@ -284,12 +320,13 @@ dotnet run --project src/Hypera.Server -c Release
 dotnet run --project src/Hypera.Maui -f net10.0-windows10.0.19041.0 -c Release
 ```
 
-- `Hypera.Server` と 100% 同一の `Hypera.Web.UI` および `Hypera.Platform` を共有し、`PlatformHostMode.SingleUserLocalAdmin`（ログイン不要のローカル管理者モード）で動作します。アップロードした `.zip` は並列コンパイル完了後ただちにプレイ可能になります。
+- `Hypera.Server` と 100% 同一の `Hypera.Web.UI` および `Hypera.Platform` を共有し、`PlatformHostMode.SingleUserLocalAdmin`（ログイン不要のローカル管理者モード）で動作します。アップロードした `.zip` は並列コンパイル完了後ただちにプレイ可能になり、ステートセーブ既定キーは `F2`/`F4`/`F6`/`F7` です。
+- **Android の `BUTTON_B` / 戻るキー保護**：`MainActivity` は `IPlaySessionActiveTracker` を参照し、プレイ中のみコントローラーの `Keycode.ButtonB` を WebView へ直接渡して Android の擬似 Back 遷移を消費し、コントローラー由来の `Keycode.Back` のデバウンスおよび `OnBackPressedCallback` による転送を行うことで誤終了を防止します。
 
 ### 3. `Hypera.Platform` と `Hypera.Web.UI`
 
-- **`Hypera.Platform`**：`IAuthService`、`IAppCatalogService`（アトミックな `ForkAppWithPackageAsync` およびバージョン順再編成対応）、`IPackagePipelineService`（起動時の並列コンパイルキュー開始と中断タスク復旧）、`IBinaryReputationService`、`IVersionResolutionService`（アルゴリズム β `KnownLanguagePriority`・`VersionPriority`・`AlwaysLastRun` 対応）、`IUserSaveService`（`(UserId, AppId)` 単位でのバージョン間セーブ共有・容量制限）、`IRuntimeSessionManager`（イミュータブル `BytecodeModule` 共有、単一セッション排他、無限ループ防止リミッタ）を提供します。
-- **`Hypera.Web.UI`**：MudBlazor ベースの Slate & Teal テーマ UI ライブラリ。`PlayStage.razor` は `GetSessionRenderStateAsync` / `ReadSessionAssetAsync` / `HitTestAndClickAsync` に直結し、論理ビューポート固定ステージ上で `font/*.ttf` の `@font-face` 登録、スプライト・アニメーション WebP・`g:<id>` キャンバス描画、`WebAudioTracker`（BGM 1ch＋SE 10ch）の同期、`CBGSETBMAPG` / `<img srcm>` クリック時の `RESULT:3/4/6` 反映を行います。
+- **`Hypera.Platform`**：`IAuthService`（ユーザー単位で SQLite 永続化される `InputPreferencesJson` を含む）、`IAppCatalogService`（アトミックな `ForkAppWithPackageAsync` およびバージョン順再編成対応）、`IPackagePipelineService`（起動時の並列コンパイルキュー開始と中断タスク復旧）、`IBinaryReputationService`、`IVersionResolutionService`（アルゴリズム β `KnownLanguagePriority`・`VersionPriority`・`AlwaysLastRun` 対応）、`IUserSaveService`（`(UserId, AppId)` 単位でのバージョン間セーブ共有・容量制限）、遅延ロードシングルトン `IOskCandidateEngine`（`<dataRoot>/ime/` 外部 `.hime` 上書き対応）、`IRuntimeSessionManager`（イミュータブル `BytecodeModule` 共有、サーバーキャッシュ済み `FocusableTargetDto`、切断時自動クリア付き `SetSessionMessageSkipAsync`、単一セッション排他、無限ループ防止リミッタ）を提供します。
+- **`Hypera.Web.UI`**：MudBlazor ベースの Slate & Teal テーマ UI ライブラリ。`PlayStage.razor` は `GetSessionRenderStateAsync` / `ReadSessionAssetAsync` / `HitTestAndClickAsync` に直結し、論理ビューポート固定ステージ上で `font/*.ttf` の `@font-face` 登録、スプライト・アニメーション WebP・`g:<id>` キャンバス描画、`WebAudioTracker`（BGM 1ch＋SE 10ch）の同期、`CBGSETBMAPG` / `<img srcm>` クリック時の `RESULT:3/4/6` 反映を行います。さらに `hyperaInput.js` 統一入力、DOM 3 言語 OSK `OskOverlay.razor`（フロントエンド辞書ダウンロード不要）、`設定 → 入力と操作` タブ、およびプレイ中ツールバーの歯車ダイアログ（`InputSettingsDialog.razor`、ブラウザ既定ステートセーブキー `Alt+Shift+S`/`L`/`[`/`]`）を統合しています。
 
 ### 4. ホットリロード対応コミュニティ言語パック（`locales/*.json`）
 
@@ -314,4 +351,4 @@ dotnet run --project src/Hypera.Maui -f net10.0-windows10.0.19041.0 -c Release
 
 `Copyright (c) 2026 JoyJ. All rights reserved.`
 
-本プロジェクトのライセンスは現在 **All Rights Reserved**（全著作権所有）であり、現時点ではオープンソースとしての複製・改変・再配布の許諾は付与されていません。詳細は [`LICENSE`](LICENSE) をご確認ください。
+本プロジェクトのライセンスは現在 **All Rights Reserved**（全著作権所有）であり、現時点ではオープンソースとしての複製・改変・再配布の許諾は付与されていません。詳細は [`LICENSE`](LICENSE) をご確認ください。内蔵 3 言語 OSK の `.hime` 辞書に含まれるサードパーティ製データ資産（Apache-2.0 / BSD-3-Clause、GPL 辞書は非収録）の帰属表示およびライセンス全文は [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt) を参照してください。
