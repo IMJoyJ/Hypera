@@ -90,6 +90,8 @@ jobs:
           dotnet test extern/Hypera.Core/Hypera.Core.slnx -c Release
           dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
           dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
+          dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release
+          dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
 
   verify-windows:
     name: Verify Windows test suite
@@ -112,6 +114,8 @@ jobs:
           dotnet test tests/Hypera.Tests/Hypera.Tests.csproj -c Release
           dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
           dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
+          dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release
+          dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
 
   build-cli:
     name: Build CLI (${{ matrix.rid }})
@@ -370,6 +374,53 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  build-libretro:
+    name: Build Libretro (win-x64)
+    needs: [prepare, verify-windows]
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Publish Hypera.Libretro (NativeAOT win-x64)
+        run: >-
+          dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj
+          -c Release
+          -r win-x64
+          -p:DebugType=none
+          -p:DebugSymbols=false
+          -p:Version=${{ needs.prepare.outputs.semver }}
+          -o publish/libretro-raw
+
+      - name: Stage RetroArch layout and smoke test C ABI
+        shell: pwsh
+        run: >-
+          ./.github/scripts/stage-and-smoke-libretro.ps1
+          -RawPublishDir publish/libretro-raw
+          -StageDir publish/libretro
+          -ExpectedVersion "${{ needs.prepare.outputs.semver }}"
+          -IncludeRootDocs
+
+      - name: Package archive
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path dist -Force | Out-Null
+          Compress-Archive -Path publish/libretro/* -DestinationPath "dist/hypera-libretro-${{ needs.prepare.outputs.tag }}-win-x64.zip" -Force
+
+      - name: Upload Libretro artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: libretro-win-x64
+          path: dist/*
+          if-no-files-found: error
+
   build-server:
     name: Build Server (${{ matrix.rid }})
     needs: [prepare, verify-windows]
@@ -577,6 +628,7 @@ jobs:
       - build-cli
       - build-standalone
       - build-packager
+      - build-libretro
       - build-server
       - build-maui-windows
       - build-maui-android
@@ -601,12 +653,13 @@ jobs:
           ## Hypera ${{ needs.prepare.outputs.tag }}
 
           > **中立发布声明 / 中立配布に関する注意**
-          > 本 Release 仅包含中立的 Hypera 静态编译器、打包工具、独立桌面/移动/终端执行器与 Web 托管服务端，**不包含任何第三方游戏脚本或游戏资源**。
-          > 本リリースには中立なコンパイラ・パッケージャ・各種実行クライアントおよび Web ホストサーバーのみが含まれており、**特定のゲームスクリプトやゲームアセットは一切同梱されていません。**
+          > 本 Release 仅包含中立的 Hypera 静态编译器、打包工具、独立桌面/移动/终端/Libretro 执行器与 Web 托管服务端，**不包含任何第三方游戏脚本或游戏资源**。
+          > 本リリースには中立なコンパイラ・パッケージャ・各種実行クライアント（Libretro コアを含む）および Web ホストサーバーのみが含まれており、**特定のゲームスクリプトやゲームアセットは一切同梱されていません。**
 
           ### 发布产物 / 配布バイナリ一覧
           - **Standalone 桌面执行器 (Windows x64)**: `hypera-standalone-${{ needs.prepare.outputs.tag }}-win-x64.zip`（单文件自包含，支持直接加载 `.hep`/`.heb`/`.zip`/目录与 `HYPRBNDL` 封装）
           - **HEP 打包工具 / パッケージャ (Windows x64)**: `hypera-packager-${{ needs.prepare.outputs.tag }}-win-x64.zip`（单文件自包含 WPF 桌面打包器，支持拖拽目录 / `%1` 自动编译打包与无头 `--cli-pack`）
+          - **Libretro 核心 / コア (RetroArch, Windows x64, NativeAOT)**: `hypera-libretro-${{ needs.prepare.outputs.tag }}-win-x64.zip`（解压至 RetroArch 根目录即用，含 `cores/hypera_libretro.dll`、`cores/hypera/` 伴生库、`info/hypera_libretro.info` 与禁用回溯覆盖配置 `config/Hypera/Hypera.cfg`）
           - **CLI 编译器与工具链**: `hypera-cli-${{ needs.prepare.outputs.tag }}-{win-x64,win-arm64,linux-x64,linux-arm64,osx-arm64,osx-x64}.{zip,tar.gz}`
           - **多用户 Web 托管服务端**: `hypera-server-${{ needs.prepare.outputs.tag }}-{win-x64,linux-x64,linux-arm64,osx-arm64}.{zip,tar.gz}`
           - **MAUI 跨平台客户端**: `hypera-maui-${{ needs.prepare.outputs.tag }}-win-x64.zip`、`hypera-maui-${{ needs.prepare.outputs.tag }}-android.apk`

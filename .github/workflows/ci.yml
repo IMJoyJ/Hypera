@@ -71,6 +71,12 @@ jobs:
         if: runner.os == 'Windows'
         run: dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release --verbosity normal
 
+      - name: Test Hypera.Mcp.Tests
+        run: dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release --verbosity normal
+
+      - name: Test Hypera.Libretro.Tests
+        run: dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release --verbosity normal
+
       - name: Smoke check CLI version
         shell: bash
         run: |
@@ -78,6 +84,34 @@ jobs:
           ver=$(dotnet run --project src/Hypera.Cli/Hypera.Cli.csproj -c Release --no-build -- --version)
           echo "CLI version output: $ver"
           echo "$ver" | grep -Eq '^hypera [0-9]+\.[0-9]+\.[0-9]+'
+
+  build-libretro-windows:
+    name: Build Libretro (win-x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Publish Hypera.Libretro (NativeAOT win-x64)
+        run: >-
+          dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj
+          -c Release
+          -r win-x64
+          -o publish/libretro-raw
+
+      - name: Stage RetroArch layout and smoke test C ABI
+        shell: pwsh
+        run: >-
+          ./.github/scripts/stage-and-smoke-libretro.ps1
+          -RawPublishDir publish/libretro-raw
+          -StageDir publish/libretro
 
   build-maui-windows:
     name: Build MAUI (Windows)
