@@ -165,7 +165,7 @@ def _zstd_compress(data: bytes, level: int = DEFAULT_ZSTD_LEVEL) -> bytes:
 
     zstd_exe = shutil.which("zstd")
     if zstd_exe is not None:
-        args = [zstd_exe, f"-{level}", "--stdout", "-q"]
+        args = [zstd_exe, f"-{level}", f"--stream-size={len(data)}", "--stdout", "-q"]
         if level > 19:
             args.insert(1, "--ultra")
         proc = subprocess.run(

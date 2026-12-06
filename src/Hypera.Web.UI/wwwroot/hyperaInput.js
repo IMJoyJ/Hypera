@@ -1559,12 +1559,12 @@
                 return;
             }
 
-            // Direct 0-9 / '-' jump from ConsoleButton to InputBox on numeric INPUT/ONEINPUT
+            // Direct 0-9 / '-' jump from ConsoleButton to InputBox on numeric INPUT (0-9 only on ONEINPUT)
             if (!ev.repeat && isNumericInputPrompt() && !s.state.isButtonOnly) {
                 const jumpChar = isNumericJumpKey(ev, code);
-                if (jumpChar !== null) {
+                const isImmediate = s.state.pendingKind === "OneInt";
+                if (jumpChar !== null && (!isImmediate || (jumpChar >= "0" && jumpChar <= "9"))) {
                     ev.preventDefault();
-                    const isImmediate = s.state.pendingKind === "OneInt";
                     setSceneFocus("InputBox", null, !isImmediate);
                     if (isImmediate) {
                         s.inputSubmittedSinceLastPrompt = true;

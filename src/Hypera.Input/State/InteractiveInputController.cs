@@ -500,9 +500,12 @@ public sealed class InteractiveInputController
             return true;
         }
 
-        if (prompt.IsNumericInputPrompt && !prompt.IsButtonOnly && TryExtractNumericJumpChar(chord, typedChar, out char numChar))
+        if (prompt.IsNumericInputPrompt &&
+            !prompt.IsButtonOnly &&
+            TryExtractNumericJumpChar(chord, typedChar, out char numChar) &&
+            (prompt.PendingRequest?.Kind != InputRequestKind.OneInt || char.IsAsciiDigit(numChar)))
         {
-            bool submitImmediate = prompt.PendingRequest?.Kind == InputRequestKind.OneInt && char.IsAsciiDigit(numChar);
+            bool submitImmediate = prompt.PendingRequest?.Kind == InputRequestKind.OneInt;
             SetSceneFocus(SceneFocusState.InputBox, output);
             RememberCurrentFocus();
             output.Add(InputCommand.FocusTextInput());

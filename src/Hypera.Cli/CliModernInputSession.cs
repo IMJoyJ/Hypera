@@ -671,10 +671,11 @@ internal sealed class CliModernInputSession
 
         if (req.Kind is InputRequestKind.IntValue or InputRequestKind.OneInt &&
             !_isButtonOnly &&
-            CliKeyMapper.TryGetNumericJumpChar(keyInfo, chord, out char numChar))
+            CliKeyMapper.TryGetNumericJumpChar(keyInfo, chord, out char numChar) &&
+            (req.Kind != InputRequestKind.OneInt || char.IsAsciiDigit(numChar)))
         {
             Focus = CliFocusMode.InputBox;
-            if (req.Kind == InputRequestKind.OneInt && char.IsAsciiDigit(numChar))
+            if (req.Kind == InputRequestKind.OneInt)
             {
                 ClearSavedTimedFocus();
                 long digitVal = numChar - '0';
@@ -801,13 +802,6 @@ internal sealed class CliModernInputSession
                     return CliInputStepResult.Submit(
                         new InputResponse(req.GenerationId, IntValue: digit),
                         echoLabel: ch.ToString());
-                }
-
-                if (ch == '-' && _buffer.Length == 0)
-                {
-                    _buffer.Append('-');
-                    _cursor = 1;
-                    return CliInputStepResult.Continue();
                 }
 
                 _statusNotice = "Enter a single digit (0-9).";

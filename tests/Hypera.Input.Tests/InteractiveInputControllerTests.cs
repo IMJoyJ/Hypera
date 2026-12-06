@@ -166,16 +166,35 @@ public sealed class InteractiveInputControllerTests
         Assert.Contains(cmds, c => c.Kind == InputCommandKind.FocusTextInput);
         Assert.Contains(cmds, c => c.Kind == InputCommandKind.AppendInputText && c.Text == "7" && !c.BoolValue);
 
-        // Minus on ONEINPUT switches without immediate submit; digit submits immediately
-        InputPromptSnapshot oneInt = MakePrompt(InputRequestKind.OneInt, gen: 2, targets: btns);
-        ctrl.SyncPrompt(oneInt);
+        // Minus on regular INPUT (IntValue) jumps to InputBox with "-" so negative integers can be typed
+        InputPromptSnapshot negIntPrompt = MakePrompt(InputRequestKind.IntValue, gen: 2, targets: btns);
+        ctrl.SyncPrompt(negIntPrompt);
+        Assert.Equal(SceneFocusKind.ConsoleButton, ctrl.SceneFocus.Kind);
         cmds.Clear();
-        Assert.True(ctrl.HandleKeyDown(KeyChord.Parse("Minus"), oneInt, cmds, typedChar: "-"));
+        Assert.True(ctrl.HandleKeyDown(KeyChord.Parse("Minus"), negIntPrompt, cmds, typedChar: "-"));
+        Assert.Equal(SceneFocusKind.InputBox, ctrl.SceneFocus.Kind);
+        Assert.Contains(cmds, c => c.Kind == InputCommandKind.FocusTextInput);
         Assert.Contains(cmds, c => c.Kind == InputCommandKind.AppendInputText && c.Text == "-" && !c.BoolValue);
 
-        ctrl.SyncPrompt(MakePrompt(InputRequestKind.OneInt, gen: 3, targets: btns));
+        // Minus on ONEINPUT stays on ConsoleButton (no jump, no ghost "-"); only ASCII digits 0..9 submit immediately
+        InputPromptSnapshot oneInt = MakePrompt(InputRequestKind.OneInt, gen: 3, targets: btns);
+        ctrl.SyncPrompt(oneInt);
+        Assert.Equal(SceneFocusKind.ConsoleButton, ctrl.SceneFocus.Kind);
         cmds.Clear();
-        Assert.True(ctrl.HandleKeyDown(KeyChord.Parse("Numpad4"), MakePrompt(InputRequestKind.OneInt, gen: 3, targets: btns), cmds));
+        Assert.False(ctrl.HandleKeyDown(KeyChord.Parse("Minus"), oneInt, cmds, typedChar: "-"));
+        Assert.Equal(SceneFocusKind.ConsoleButton, ctrl.SceneFocus.Kind);
+        Assert.Empty(cmds);
+        Assert.False(ctrl.HandleKeyDown(KeyChord.Parse("NumpadSubtract"), oneInt, cmds, typedChar: "-"));
+        Assert.Equal(SceneFocusKind.ConsoleButton, ctrl.SceneFocus.Kind);
+        Assert.Empty(cmds);
+
+        Assert.True(ctrl.HandleKeyDown(KeyChord.Parse("Digit5"), oneInt, cmds, typedChar: "5"));
+        Assert.Contains(cmds, c => c.Kind == InputCommandKind.AppendInputText && c.Text == "5" && c.BoolValue);
+
+        InputPromptSnapshot oneInt2 = MakePrompt(InputRequestKind.OneInt, gen: 4, targets: btns);
+        ctrl.SyncPrompt(oneInt2);
+        cmds.Clear();
+        Assert.True(ctrl.HandleKeyDown(KeyChord.Parse("Numpad4"), oneInt2, cmds));
         Assert.Contains(cmds, c => c.Kind == InputCommandKind.AppendInputText && c.Text == "4" && c.BoolValue);
     }
 
