@@ -15,8 +15,8 @@
 
     <ApplicationTitle>Hypera</ApplicationTitle>
     <ApplicationId>io.hypera.app</ApplicationId>
-    <ApplicationDisplayVersion Condition="'$(ApplicationDisplayVersion)' == ''">3.0.1</ApplicationDisplayVersion>
-    <ApplicationVersion Condition="'$(ApplicationVersion)' == ''">12</ApplicationVersion>
+    <ApplicationDisplayVersion Condition="'$(ApplicationDisplayVersion)' == ''">3.1.0</ApplicationDisplayVersion>
+    <ApplicationVersion Condition="'$(ApplicationVersion)' == ''">13</ApplicationVersion>
     <ApplicationIcon Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'windows'">Platforms\Windows\app.ico</ApplicationIcon>
 
     <SupportedOSPlatformVersion Condition="$([MSBuild]::GetTargetPlatformIdentifier('$(TargetFramework)')) == 'ios'">15.0</SupportedOSPlatformVersion>
