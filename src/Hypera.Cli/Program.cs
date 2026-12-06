@@ -7,6 +7,7 @@ using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Database.Sqlite;
 using Hypera.Diagnostics;
+using Hypera.Input.Models;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
 
@@ -55,20 +56,37 @@ public static class Program
 
     private static int RunBundledExecutable(string exePath, BundleTrailer trailer, string[] args)
     {
-        (string? headlessFramesDir, List<string> inputs) = ParseRunFlags(args);
+        if (!TryParseRunFlags(args, out string? headlessFramesDir, out List<string> inputs, out KeyboardInputMode? inputModeOverride, out string? flagError))
+        {
+            Console.Error.WriteLine($"[hypera] {flagError}");
+            return 2;
+        }
+
+        string baseDir = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory;
+        InputPreferences inputPreferences = CliInputPreferencesStore.LoadForDirectory(
+            baseDir,
+            AppContext.BaseDirectory,
+            inputModeOverride);
+        UndoPreference? undoPreference = CliInputPreferencesStore.LoadUndoPreferenceForDirectory(
+            baseDir,
+            AppContext.BaseDirectory);
+
         using MemoryStream payloadStream = SingleFileBundler.ExtractPayloadToMemory(exePath, trailer);
-        using var host = new AnsiConsoleHost(headlessFramesDir: headlessFramesDir, scriptedInputs: inputs);
+        using var host = new AnsiConsoleHost(
+            headlessFramesDir: headlessFramesDir,
+            scriptedInputs: inputs,
+            inputPreferences: inputPreferences);
 
         if (trailer.PayloadKind == BundlePayloadKind.Heb)
         {
             BytecodeModule module = HebBinaryCodec.Read(payloadStream);
-            string baseDir = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory;
             using var vfs = new PhysicalDirectoryVfs(baseDir);
             using HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
                 vfs,
                 ownsVfs: false,
                 options: CreateCliLoadOptions(),
                 preloadedModule: module);
+            ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
             return host.RunHost(gameHost);
         }
 
@@ -79,6 +97,7 @@ public static class Program
                 exePath,
                 leaveOpen: true,
                 options: CreateCliLoadOptions());
+            ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
             return host.RunHost(gameHost);
         }
 
@@ -95,7 +114,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>]");
+            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>] [--input-mode <legacy|modern>]");
             return 2;
         }
 
@@ -106,16 +125,53 @@ public static class Program
             return 2;
         }
 
-        (string? headlessFramesDir, List<string> inputs) = ParseRunFlags(args[1..]);
-        using var host = new AnsiConsoleHost(headlessFramesDir: headlessFramesDir, scriptedInputs: inputs);
+        if (!TryParseRunFlags(args[1..], out string? headlessFramesDir, out List<string> inputs, out KeyboardInputMode? inputModeOverride, out string? flagError))
+        {
+            Console.Error.WriteLine($"[hypera] {flagError}");
+            return 2;
+        }
+
         try
         {
             using HyperaGameHost gameHost = HyperaGameHost.Load(targetPath, CreateCliLoadOptions());
+            string? preferredConfigDir = ResolvePreferredConfigDirectory(targetPath, gameHost);
+            InputPreferences inputPreferences = CliInputPreferencesStore.LoadForDirectory(
+                preferredConfigDir,
+                AppContext.BaseDirectory,
+                inputModeOverride);
+            UndoPreference? undoPreference = CliInputPreferencesStore.LoadUndoPreferenceForDirectory(
+                preferredConfigDir,
+                AppContext.BaseDirectory);
+            ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
+
+            using var host = new AnsiConsoleHost(
+                headlessFramesDir: headlessFramesDir,
+                scriptedInputs: inputs,
+                inputPreferences: inputPreferences);
             return host.RunHost(gameHost);
         }
         catch (EmueraCompileException ex)
         {
             return ReportCompileDiagnostics(ex);
+        }
+    }
+
+    private static string? ResolvePreferredConfigDirectory(string targetPath, HyperaGameHost gameHost)
+    {
+        if (!string.IsNullOrWhiteSpace(gameHost.SaveDirectory?.RootDirectory))
+        {
+            return gameHost.SaveDirectory.RootDirectory;
+        }
+
+        string fullPath = Path.GetFullPath(targetPath);
+        return Directory.Exists(fullPath) ? fullPath : Path.GetDirectoryName(fullPath);
+    }
+
+    private static void ApplyUndoPreferenceIfPresent(EmueraEngine engine, UndoPreference? undoPreference)
+    {
+        if (undoPreference is not null)
+        {
+            engine.MaxUndoSteps = undoPreference.NormalizedMaxSteps;
         }
     }
 
@@ -365,23 +421,80 @@ public static class Program
         return 0;
     }
 
-    private static (string? HeadlessFramesDir, List<string> Inputs) ParseRunFlags(string[] args)
+    internal static bool TryParseRunFlags(
+        string[] args,
+        out string? headlessFramesDir,
+        out List<string> inputs,
+        out KeyboardInputMode? inputModeOverride,
+        out string? error)
     {
-        string? headlessDir = null;
-        var inputs = new List<string>();
+        headlessFramesDir = null;
+        inputs = [];
+        inputModeOverride = null;
+        error = null;
+
         for (int i = 0; i < args.Length; i++)
         {
-            if (args[i] is "--headless-frames" && i + 1 < args.Length)
+            string arg = args[i];
+            if (arg is "--headless-frames" && i + 1 < args.Length)
             {
-                headlessDir = args[++i];
+                headlessFramesDir = args[++i];
             }
-            else if (args[i] is "--input" && i + 1 < args.Length)
+            else if (arg is "--input" && i + 1 < args.Length)
             {
                 inputs.Add(args[++i]);
             }
+            else if (arg.Equals("--input-mode", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    error = "Missing value for '--input-mode'. Expected one of: legacy, modern.";
+                    return false;
+                }
+
+                if (!TryParseKeyboardInputMode(args[++i], out KeyboardInputMode parsedMode, out error))
+                {
+                    return false;
+                }
+
+                inputModeOverride = parsedMode;
+            }
+            else if (arg.StartsWith("--input-mode=", StringComparison.OrdinalIgnoreCase))
+            {
+                string rawMode = arg["--input-mode=".Length..];
+                if (!TryParseKeyboardInputMode(rawMode, out KeyboardInputMode parsedMode, out error))
+                {
+                    return false;
+                }
+
+                inputModeOverride = parsedMode;
+            }
         }
 
-        return (headlessDir, inputs);
+        return true;
+    }
+
+    private static bool TryParseKeyboardInputMode(string raw, out KeyboardInputMode mode, out string? error)
+    {
+        if (raw.Equals("legacy", StringComparison.OrdinalIgnoreCase))
+        {
+            mode = KeyboardInputMode.Legacy;
+            error = null;
+            return true;
+        }
+
+        if (raw.Equals("modern", StringComparison.OrdinalIgnoreCase))
+        {
+            mode = KeyboardInputMode.Modern;
+            error = null;
+            return true;
+        }
+
+        mode = KeyboardInputMode.Legacy;
+        error = string.IsNullOrWhiteSpace(raw)
+            ? "Missing value for '--input-mode'. Expected one of: legacy, modern."
+            : $"Invalid value '{raw}' for '--input-mode'. Expected one of: legacy, modern.";
+        return false;
     }
 
     private static List<string> ParseOptionValues(string[] args, params string[] names)
@@ -688,7 +801,7 @@ public static class Program
         Console.WriteLine("Hypera Engine CLI (hypera)");
         Console.WriteLine();
         Console.WriteLine("Usage:");
-        Console.WriteLine("  hypera run <path> [--headless-frames <dir>]            Run a game directory, .heb, .hep, or .zip");
+        Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>]  Run a game directory, .heb, .hep, or .zip");
         Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>]  Compile scripts to .heb bytecode");
         Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--compiled-only] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>] [--exclude <p>]  Pack into a .hep archive");
         Console.WriteLine("  hypera bundle <heb-or-hep> --host <exe> -o <Game.exe>  Create single-file HYPRBNDL executable");

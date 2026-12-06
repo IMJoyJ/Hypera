@@ -8,5 +8,9 @@
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Database.Sqlite\Hypera.Database.Sqlite.csproj" />
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.LegacyPluginShim\Hypera.LegacyPluginShim.csproj" />
+    <ProjectReference Include="..\Hypera.Input\Hypera.Input.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Hypera.Tests" />
   </ItemGroup>
 </Project>
