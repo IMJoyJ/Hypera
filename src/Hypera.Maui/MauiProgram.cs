@@ -5,6 +5,7 @@ using Hypera.Maui.Services;
 using Hypera.Platform;
 using Hypera.Platform.Domain;
 using Hypera.Web.UI;
+using Hypera.Web.UI.Localization;
 using Hypera.Web.UI.Services;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.Logging;
@@ -40,6 +41,7 @@ public static class MauiProgram
             Directory.CreateDirectory(localesDir);
 
             var localizer = new HyperaLocalizer(loadBuiltIn: true);
+            WebUiLocales.RegisterInto(localizer);
             localizer.LoadExternalDirectory(localesDir, enableWatcher: true);
             return localizer;
         });

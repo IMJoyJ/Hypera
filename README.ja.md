@@ -328,10 +328,10 @@ dotnet run --project src/Hypera.Maui -f net10.0-windows10.0.19041.0 -c Release
 - **`Hypera.Platform`**：`IAuthService`（ユーザー単位で SQLite 永続化される `InputPreferencesJson` を含む）、`IAppCatalogService`（アトミックな `ForkAppWithPackageAsync` およびバージョン順再編成対応）、`IPackagePipelineService`（起動時の並列コンパイルキュー開始と中断タスク復旧）、`IBinaryReputationService`、`IVersionResolutionService`（アルゴリズム β `KnownLanguagePriority`・`VersionPriority`・`AlwaysLastRun` 対応）、`IUserSaveService`（`(UserId, AppId)` 単位でのバージョン間セーブ共有・容量制限）、遅延ロードシングルトン `IOskCandidateEngine`（`<dataRoot>/ime/` 外部 `.hime` 上書き対応）、`IRuntimeSessionManager`（イミュータブル `BytecodeModule` 共有、サーバーキャッシュ済み `FocusableTargetDto`、切断時自動クリア付き `SetSessionMessageSkipAsync`、単一セッション排他、無限ループ防止リミッタ）を提供します。
 - **`Hypera.Web.UI`**：MudBlazor ベースの Slate & Teal テーマ UI ライブラリ。`PlayStage.razor` は `GetSessionRenderStateAsync` / `ReadSessionAssetAsync` / `HitTestAndClickAsync` に直結し、論理ビューポート固定ステージ上で `font/*.ttf` の `@font-face` 登録、スプライト・アニメーション WebP・`g:<id>` キャンバス描画、`WebAudioTracker`（BGM 1ch＋SE 10ch）の同期、`CBGSETBMAPG` / `<img srcm>` クリック時の `RESULT:3/4/6` 反映を行います。さらに `hyperaInput.js` 統一入力、DOM 3 言語 OSK `OskOverlay.razor`（フロントエンド辞書ダウンロード不要）、`設定 → 入力と操作` タブ、およびプレイ中ツールバーの歯車ダイアログ（`InputSettingsDialog.razor`、ブラウザ既定ステートセーブキー `Alt+Shift+S`/`L`/`[`/`]`）を統合しています。
 
-### 4. ホットリロード対応コミュニティ言語パック（`locales/*.json`）
+### 4. 階層型内蔵言語パックとホットリロード対応コミュニティ上書き（`locales/*.json`）
 
-- 既定のフォールバック言語は日本語（`ja`）で、簡体字中国語（`zh-CN`）と英語（`en`）もアセンブリに内蔵されており、UI 文言とコンパイラ構造化診断（`diag.ERA*`）の両方を統一カバーします。
-- 実行時の `data/locales/<lang>.json`（例：`data/locales/ko.json`）に翻訳 JSON を配置すると、`HyperaLocalizer` が `FileSystemWatcher` で自動検知してホットリロードし、再コンパイル不要でナビゲーションバーや設定画面の言語一覧へ即時反映されます（未定義キーは自動的に `ja` へフォールバック）：
+- 言語パックは責務ごとに 3 言語辞書（`en` / `ja` / `zh-CN`）を分離内蔵しています：`Hypera.Core` はコンパイラ構造化診断キー（`diag.ERA*`）と `HyperaLocalizer` エンジン（`MergeBuiltInResources` / `MergeJsonOverlay` / `TryGetExactTemplate`）のみを保持し、`Hypera.Input` が `settings.input.*`（`InputLocales.RegisterInto`）、`Hypera.Web.UI` が Web／プラットフォーム UI キー（`WebUiLocales.RegisterInto`）、`Hypera.Standalone` が独自 `Locales/*.json`（`standalone.*`）を内蔵します。Standalone は `編集 → 設定...` から表示言語を即時ホット切替（`auto` システム追従対応）して `config.json` 最上位の `"uiLanguage"` へ永続化できます（外部パックは `<exeDir>/locales/*.json`、未定義キーは `en` へフォールバック）。
+- `Hypera.Server` / `Hypera.Maui` では実行時の `data/locales/<lang>.json`（例：`data/locales/ko.json`）に翻訳 JSON を配置すると、`HyperaLocalizer` が `FileSystemWatcher` で自動検知してホットリロードし、統合済みの全内蔵パックへ優先上書きしてナビゲーションバーや設定画面の言語一覧へ即時反映します（未定義キーは自動的に `ja` へフォールバック）：
 
 ```json
 {

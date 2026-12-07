@@ -1,0 +1,120 @@
+using System.Reflection;
+using System.Text.Json;
+using Hypera.Input.Localization;
+using Hypera.Localization;
+using Hypera.Web.UI.Localization;
+using Xunit;
+
+namespace Hypera.Platform.Tests;
+
+public sealed class WebUiLocalesTests
+{
+    private static readonly string[] s_locales = ["en", "ja", "zh-CN"];
+
+    [Fact]
+    public void RegisterInto_YieldsAll766DisjointKeysAcrossLocales_WithZeroDuplicates()
+    {
+        Assembly coreAsm = typeof(HyperaLocalizer).Assembly;
+        Assembly inputAsm = typeof(InputLocales).Assembly;
+        Assembly webUiAsm = typeof(WebUiLocales).Assembly;
+
+        using var localizer = new HyperaLocalizer(loadBuiltIn: true);
+        int changeCount = 0;
+        localizer.LocalesChanged += () => changeCount++;
+
+        Assert.False(localizer.TryGetExactTemplate("app.play", "en", out _));
+        Assert.False(localizer.TryGetExactTemplate("settings.input.save", "en", out _));
+
+        WebUiLocales.RegisterInto(localizer);
+        int afterFirst = changeCount;
+        Assert.True(afterFirst >= 1);
+
+        WebUiLocales.RegisterInto(localizer);
+        Assert.Equal(afterFirst, changeCount);
+
+        Dictionary<string, List<string>> webKeysByLocale = new(StringComparer.Ordinal);
+        foreach (string code in s_locales)
+        {
+            List<string> coreKeys = ReadResourceKeys(coreAsm, $"Hypera.Localization.Locales.{code}.json");
+            List<string> inputKeys = ReadResourceKeys(inputAsm, $"Hypera.Input.Locales.{code}.json");
+            List<string> webKeys = ReadResourceKeys(webUiAsm, $"Hypera.Web.UI.Locales.{code}.json");
+
+            Assert.Equal(296, coreKeys.Count);
+            Assert.Equal(142, inputKeys.Count);
+            Assert.Equal(328, webKeys.Count);
+            webKeysByLocale[code] = webKeys;
+
+            Assert.Empty(coreKeys.Intersect(inputKeys, StringComparer.Ordinal));
+            Assert.Empty(coreKeys.Intersect(webKeys, StringComparer.Ordinal));
+            Assert.Empty(inputKeys.Intersect(webKeys, StringComparer.Ordinal));
+
+            var union = new HashSet<string>(coreKeys, StringComparer.Ordinal);
+            union.UnionWith(inputKeys);
+            union.UnionWith(webKeys);
+            Assert.Equal(766, union.Count);
+
+            foreach (string key in union)
+            {
+                Assert.True(localizer.TryGetExactTemplate(key, code, out string value), $"Missing {key} in {code}");
+                Assert.False(string.IsNullOrWhiteSpace(value), $"Empty {key} in {code}");
+            }
+        }
+
+        Assert.Equal(webKeysByLocale["en"], webKeysByLocale["ja"]);
+        Assert.Equal(webKeysByLocale["en"], webKeysByLocale["zh-CN"]);
+    }
+
+    [Fact]
+    public void ExternalOverlay_OverridesWebUiAndInputKeys()
+    {
+        string tempDir = Path.Combine(Path.GetTempPath(), $"hypera_webui_loc_{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempDir);
+        try
+        {
+            File.WriteAllText(
+                Path.Combine(tempDir, "en.json"),
+                """
+                {
+                  "_meta": { "code": "en", "nativeName": "English", "englishName": "English" },
+                  "app.play": "Launch Now",
+                  "settings.input.save": "Commit"
+                }
+                """);
+
+            using var localizer = new HyperaLocalizer(loadBuiltIn: true);
+            WebUiLocales.RegisterInto(localizer);
+            localizer.LoadExternalDirectory(tempDir, enableWatcher: false);
+
+            Assert.Equal("Launch Now", localizer.Get("app.play", "en"));
+            Assert.Equal("Commit", localizer.Get("settings.input.save", "en"));
+            Assert.Equal("Cancel", localizer.Get("app.cancel", "en"));
+            Assert.True(localizer.TryGetExactTemplate("diag.ERA1426", "en", out _));
+        }
+        finally
+        {
+            if (Directory.Exists(tempDir))
+            {
+                Directory.Delete(tempDir, recursive: true);
+            }
+        }
+    }
+
+    private static List<string> ReadResourceKeys(Assembly assembly, string resourceName)
+    {
+        using Stream? stream = assembly.GetManifestResourceStream(resourceName);
+        Assert.NotNull(stream);
+        using var doc = JsonDocument.Parse(stream);
+        var keys = new List<string>();
+        foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+        {
+            if (!prop.Name.Equals("_meta", StringComparison.Ordinal))
+            {
+                Assert.Equal(JsonValueKind.String, prop.Value.ValueKind);
+                Assert.False(string.IsNullOrWhiteSpace(prop.Value.GetString()));
+                keys.Add(prop.Name);
+            }
+        }
+
+        return keys;
+    }
+}

@@ -328,10 +328,10 @@ dotnet run --project src/Hypera.Maui -f net10.0-windows10.0.19041.0 -c Release
 - **`Hypera.Platform`**：提供 `IAuthService`（含按用户 SQLite 持久化的 `InputPreferencesJson`）、`IAppCatalogService`（含原子化 `ForkAppWithPackageAsync` 与历史版本链重排）、`IPackagePipelineService`（启动自动拉起并行编译队列并恢复中断任务）、`IBinaryReputationService`、`IVersionResolutionService`（支持算法 β `KnownLanguagePriority`、`VersionPriority` 与 `AlwaysLastRun`）、`IUserSaveService`（按 `(UserId, AppId)` 跨版本共享并强制单应用配额）、懒加载单例 `IOskCandidateEngine`（读取 `<dataRoot>/ime/` 外部 `.hime` 覆盖）以及 `IRuntimeSessionManager`（多用户共享不可变 `BytecodeModule`、服务端缓存 `FocusableTargetDto`、`SetSessionMessageSkipAsync` 断连自动清零、单会话互斥、步数/超时防死循环熔断）。
 - **`Hypera.Web.UI`**：基于 MudBlazor 的极简 Slate & Teal 界面库。`PlayStage.razor` 直连 `GetSessionRenderStateAsync`、`ReadSessionAssetAsync` 与 `HitTestAndClickAsync`，在锁定 `LogicalViewport` 舞台上原生注册 `font/*.ttf` `@font-face`、渲染精灵/动态 WebP/`g:<id>` 画布、同步 `WebAudioTracker`（1 路 BGM + 10 路 SE），并在点击 `CBGSETBMAPG` / `<img srcm>` 时精确回填 `RESULT:3/4/6`；集成 `hyperaInput.js` 统一输入、DOM 三语软键盘 `OskOverlay.razor`（零前端词库下载）、`设置 → 输入与键位` 页签与游玩页工具栏齿轮热改键弹窗（`InputSettingsDialog.razor`；浏览器默认即时存档键为 `Alt+Shift+S`/`L`/`[`/`]`）。
 
-### 4. 热插拔社区语言包（`locales/*.json`）
+### 4. 分层内嵌语言包与热插拔社区覆写（`locales/*.json`）
 
-- 内置默认语言为日语（`ja`），并随程序集内嵌简体中文（`zh-CN`）与英语（`en`），统一覆盖界面文案与编译器结构化诊断（`diag.ERA*`）。
-- 将社区翻译文件放入运行时目录 `data/locales/<lang>.json`（例如 `data/locales/ko.json`），`HyperaLocalizer` 会通过 `FileSystemWatcher` 自动热加载并立即出现在导航栏与设置页语言列表中，无需重新编译；缺失键自动回退至 `ja`：
+- 语言包按职责分层内嵌三语词典（`en` / `ja` / `zh-CN`）：`Hypera.Core` 仅保留编译器结构化诊断键（`diag.ERA*`）与 `HyperaLocalizer` 引擎（支持 `MergeBuiltInResources` / `MergeJsonOverlay` / `TryGetExactTemplate`）；`Hypera.Input` 内嵌 `settings.input.*`（`InputLocales.RegisterInto`）；`Hypera.Web.UI` 内嵌 Web / 平台界面键（`WebUiLocales.RegisterInto`）；`Hypera.Standalone` 内嵌独立桌面端 `Locales/*.json`（`standalone.*`），支持在 `编辑 → 设置...` 中实时热切换界面语言（含 `auto` 跟随系统）并持久化到 `config.json` 顶层 `"uiLanguage"` 字段（外部社区包放于 `<exeDir>/locales/*.json`，缺失键回退 `en`）。
+- 在 `Hypera.Server` / `Hypera.Maui` 中将社区翻译文件放入运行时目录 `data/locales/<lang>.json`（例如 `data/locales/ko.json`），`HyperaLocalizer` 会通过 `FileSystemWatcher` 自动热加载并覆盖所有已合并的内置包，立即出现在导航栏与设置页语言列表中，无需重新编译；缺失键自动回退至 `ja`：
 
 ```json
 {

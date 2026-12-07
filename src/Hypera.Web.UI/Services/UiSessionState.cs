@@ -3,6 +3,7 @@ using Hypera.Localization;
 using Hypera.Platform;
 using Hypera.Platform.Domain;
 using Hypera.Platform.Services;
+using Hypera.Web.UI.Localization;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.Extensions.DependencyInjection;
 
@@ -28,6 +29,7 @@ public sealed class UiSessionState : IDisposable
         IServiceProvider services)
     {
         _localizer = localizer;
+        WebUiLocales.RegisterInto(_localizer);
         _hostOptions = hostOptions;
         _authService = authService;
         _authStateProvider = services.GetService<AuthenticationStateProvider>();

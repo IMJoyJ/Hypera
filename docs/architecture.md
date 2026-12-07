@@ -259,9 +259,10 @@ flowchart TD
 - **`Hypera.Server`**：默认绑定 `http://0.0.0.0:5080`，提供 Cookie 身份验证（`/api/auth/*`）、带权限校验的源码/存档流式下载（`/api/downloads/source/{submissionId}`、`/api/downloads/saves/{appId}/zip`）、`.hss` 即时存档二进制端点（`GET`/`POST /api/sessions/{sessionId:guid}/savestate`，单次上限 64 MiB）、健康检查（`/healthz`）及空闲会话后台清理。
 - **`Hypera.Maui`**：通过 `BlazorWebView` 加载同一套 `Hypera.Web.UI.Routes`，`MauiPlatformInitializer` 在首屏渲染前异步完成数据库初始化与本地管理员账号（`SingleUserLocalAdmin`）就绪；Android `MainActivity` 在活动游玩态拦截手柄 `BUTTON_B` 与系统返回键（见 §5.3）。
 
-### 7.3 社区多语言包（`locales/*.json`）
-- `HyperaLocalizer` 默认回退语言为日语（`ja`），内置 `ja`、`zh-CN`、`en` 完整 UI 与编译器结构化诊断（`diag.ERA*`）词典。
-- `Hypera.Server` 与 `Hypera.Maui` 均监听 `{DataRoot}/locales/` 目录；新增或修改外部 `*.json` 文件会自动触发 `LocalesChanged` 事件，无需重启或重新编译即可在所有在线界面中即时切换。
+### 7.3 分层内嵌语言包与社区多语言覆写（`locales/*.json`）
+- **分层归属（`en` / `ja` / `zh-CN`）**：`Hypera.Core` 的 `HyperaLocalizer`（默认回退 `ja`，提供 `MergeBuiltInResources`、`MergeJsonOverlay`、`TryGetExactTemplate`）仅内嵌 296 个编译器结构化诊断键（`diag.ERA*`）；`Hypera.Input` 内嵌 142 个 `settings.input.*` 键（`InputLocales.RegisterInto`，NativeAOT 安全且按实例幂等）；`Hypera.Web.UI` 内嵌 328 个 Web/平台 UI 键（`WebUiLocales.RegisterInto`，同时注册 `InputLocales`）；`Hypera.Standalone` 独立内嵌 `Locales/*.json`（160 个 `standalone.*` 键）。
+- **Web / MAUI 热加载**：`Hypera.Server` 与 `Hypera.Maui` 在创建 `HyperaLocalizer` 后先调用 `WebUiLocales.RegisterInto`，再监听 `{DataRoot}/locales/` 目录；外部 `*.json` 始终优先覆盖所有已合并的内置包，并触发 `LocalesChanged` 即时刷新在线界面。
+- **Standalone 实时切语**：`StandaloneInputLocalization` 按 `<exeDir>/locales/*.json` → 内嵌 `standalone.*` → 共享 `Core + Input`（`TryGetExactTemplate`，避免隐式回退 `ja`）→ `en` 回退顺序解析；用户可在高 DPI 自适应设置弹窗中实时切换语言，结果持久化至 `config.json` 顶层 `"uiLanguage"`（保留 `"window"`、`"undo"`、`"input"` 及未知节点）。
 
 ---
 

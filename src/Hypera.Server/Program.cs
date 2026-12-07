@@ -6,6 +6,7 @@ using Hypera.Server.Components;
 using Hypera.Server.Endpoints;
 using Hypera.Server.Services;
 using Hypera.Web.UI;
+using Hypera.Web.UI.Localization;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Http.Features;
@@ -60,6 +61,7 @@ builder.Services.AddSingleton(sp =>
     Directory.CreateDirectory(localesDir);
 
     var localizer = new HyperaLocalizer(loadBuiltIn: true);
+    WebUiLocales.RegisterInto(localizer);
     localizer.LoadExternalDirectory(localesDir, enableWatcher: true);
     return localizer;
 });

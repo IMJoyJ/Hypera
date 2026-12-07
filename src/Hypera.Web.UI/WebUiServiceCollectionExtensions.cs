@@ -1,4 +1,5 @@
 using Hypera.Localization;
+using Hypera.Web.UI.Localization;
 using Hypera.Web.UI.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -13,7 +14,11 @@ public static class WebUiServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
 
-        services.TryAddSingleton(HyperaLocalizer.Default);
+        services.TryAddSingleton(_ =>
+        {
+            WebUiLocales.RegisterInto(HyperaLocalizer.Default);
+            return HyperaLocalizer.Default;
+        });
         services.AddScoped<UiSessionState>();
         services.TryAddScoped<IHostWindowService, BrowserHostWindowService>();
         services.TryAddScoped<IPlayStageSaveStateClient, WebIndexedDbSaveStateClient>();

@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <EmbeddedResource Include="Resources\ime\*.hime" LogicalName="Hypera.Input.Resources.ime.%(Filename)%(Extension)" />
+    <EmbeddedResource Include="Locales\*.json" LogicalName="Hypera.Input.Locales.%(Filename)%(Extension)" />
   </ItemGroup>
 
   <ItemGroup>
