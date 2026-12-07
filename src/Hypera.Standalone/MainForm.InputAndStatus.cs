@@ -42,9 +42,22 @@ public sealed partial class MainForm
         string loadKey = FormatShortcutOrDash(effective, GameAction.LoadState);
         string prevKey = FormatShortcutOrDash(effective, GameAction.SaveSlotPrev);
         string nextKey = FormatShortcutOrDash(effective, GameAction.SaveSlotNext);
-        _saveStateToolTip.SetToolTip(
+        SetSaveStateToolTip(
             _saveSlotStatusLabel,
             StandaloneInputLocalization.Format("standalone.saveState.tooltip", saveKey, loadKey, prevKey, nextKey));
+    }
+
+    private void SetInputBarToolTip(Control control, string text)
+    {
+        if (_isClosing || _inputBarToolTipDisposed || IsDisposed || Disposing || control.IsDisposed || control.Disposing)
+        {
+            return;
+        }
+
+        if (!string.Equals(_inputBarToolTip.GetToolTip(control), text, StringComparison.Ordinal))
+        {
+            _inputBarToolTip.SetToolTip(control, text);
+        }
     }
 
     private static string FormatShortcutOrDash(EffectiveInputBindings effective, GameAction action)
@@ -186,7 +199,7 @@ public sealed partial class MainForm
 
     private void OnSkiaHostActionRequested(object? sender, InputCommand cmd)
     {
-        if (IsDisposed || _isSettingsDialogOpen)
+        if (_isClosing || IsDisposed || Disposing || _isSettingsDialogOpen)
         {
             return;
         }
@@ -240,9 +253,13 @@ public sealed partial class MainForm
         }
     }
 
+    private void OnSkiaContentUpdated(object? sender, EventArgs e) => OnEngineContentUpdated();
+
+    private void OnSkiaInputStateChanged(object? sender, EventArgs e) => OnSkiaInputStateChanged();
+
     private void OnSkiaInputStateChanged()
     {
-        if (IsDisposed)
+        if (_isClosing || IsDisposed || Disposing)
         {
             return;
         }
@@ -253,6 +270,11 @@ public sealed partial class MainForm
 
     private void UpdateInputBarControlsState()
     {
+        if (_isClosing || IsDisposed || Disposing)
+        {
+            return;
+        }
+
         bool showBadge =
             _inputPref.KeyboardMode == KeyboardInputMode.Modern ||
             _skiaView.LastInputDevice == LastInputDevice.Gamepad;
@@ -296,10 +318,7 @@ public sealed partial class MainForm
         }
 
         string tooltipText = StandaloneInputLocalization.Get(tooltipKey);
-        if (!string.Equals(_inputBarToolTip.GetToolTip(_inputModeBadgeLabel), tooltipText, StringComparison.Ordinal))
-        {
-            _inputBarToolTip.SetToolTip(_inputModeBadgeLabel, tooltipText);
-        }
+        SetInputBarToolTip(_inputModeBadgeLabel, tooltipText);
 
         _inputModeBadgeLabel.Visible = showBadge;
 
@@ -360,7 +379,7 @@ public sealed partial class MainForm
 
     private void SyncFocusForCurrentMode(bool forceInputBox = false)
     {
-        if (IsDisposed || !Visible || _isLoading || _isMenuOpen || _isSettingsDialogOpen || _skiaView.IsCapturingBinding)
+        if (_isClosing || IsDisposed || Disposing || !Visible || _isLoading || _isMenuOpen || _isSettingsDialogOpen || _skiaView.IsCapturingBinding)
         {
             return;
         }
@@ -490,7 +509,7 @@ public sealed partial class MainForm
 
     private void OnEngineContentUpdated()
     {
-        if (_session is null)
+        if (_isClosing || IsDisposed || Disposing || _session is null)
         {
             return;
         }

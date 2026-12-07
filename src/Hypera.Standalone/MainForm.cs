@@ -65,6 +65,9 @@ public sealed partial class MainForm : Form
     private CancellationTokenSource? _loadCts;
     private int _loadGeneration;
     private bool _isLoading;
+    private bool _isClosing;
+    private bool _inputBarToolTipDisposed;
+    private bool _loadingAnimTimerDisposed;
     private bool _isMenuOpen;
     private bool _isSettingsDialogOpen;
     private int _currentLoadPercent;
@@ -264,13 +267,13 @@ public sealed partial class MainForm : Form
             InputPreferences = _inputPref,
         };
         _skiaView.ScrollbackChanged += (_, _) => SyncScrollBarFromView();
-        _skiaView.ContentUpdated += (_, _) => OnEngineContentUpdated();
+        _skiaView.ContentUpdated += OnSkiaContentUpdated;
         _skiaView.EngineFaulted += OnEngineFaulted;
         _skiaView.EngineRestartRequested += (_, _) => BeginInvoke(RestartCurrentTarget);
         _skiaView.EngineCompleted += (_, _) => BeginInvoke(Close);
         _skiaView.LogicalPointerUp += (_, _) => SyncFocusForCurrentMode();
         _skiaView.HostActionRequested += OnSkiaHostActionRequested;
-        _skiaView.InputStateChanged += (_, _) => OnSkiaInputStateChanged();
+        _skiaView.InputStateChanged += OnSkiaInputStateChanged;
 
         // Dark-themed loading overlay displayed immediately while game bytecode/variables load asynchronously
         _loadingOverlayPanel = new Panel
@@ -509,7 +512,7 @@ public sealed partial class MainForm : Form
 
     private void OnLanguageChanged()
     {
-        if (IsDisposed)
+        if (_isClosing || IsDisposed || Disposing)
         {
             return;
         }
@@ -532,7 +535,7 @@ public sealed partial class MainForm : Form
 
     private void ApplyLocalization()
     {
-        if (IsDisposed)
+        if (_isClosing || IsDisposed || Disposing)
         {
             return;
         }
@@ -571,8 +574,8 @@ public sealed partial class MainForm : Form
         ApplySaveStateLocalization();
         UpdateUndoMenuState(_session?.Engine);
 
-        _inputBarToolTip.SetToolTip(_toggleOskButton, StandaloneInputLocalization.Get("settings.input.bar.oskTooltip"));
-        _inputBarToolTip.SetToolTip(_submitInputButton, StandaloneInputLocalization.Get("settings.input.bar.submitTooltip"));
+        SetInputBarToolTip(_toggleOskButton, StandaloneInputLocalization.Get("settings.input.bar.oskTooltip"));
+        SetInputBarToolTip(_submitInputButton, StandaloneInputLocalization.Get("settings.input.bar.submitTooltip"));
         UpdateConfiguredMenuShortcuts();
         UpdateInputBarControlsState();
         ApplyLoadingOverlayLocalization();
@@ -629,6 +632,14 @@ public sealed partial class MainForm : Form
 
     private void OnFormClosing(object? sender, FormClosingEventArgs e)
     {
+        if (e.Cancel)
+        {
+            return;
+        }
+
+        _isClosing = true;
+        DetachLifecycleEventHandlers();
+
         bool finalMaximized = _isFullscreen
             ? _savedWindowState == FormWindowState.Maximized
             : WindowState == FormWindowState.Minimized
@@ -650,13 +661,13 @@ public sealed partial class MainForm : Form
             cts.Dispose();
         }
 
-        _loadingAnimTimer.Stop();
-        _loadingAnimTimer.Dispose();
-        _inputBarToolTip.Dispose();
-        DisposeSaveStateUi();
-
         _skiaView.StopLoop();
         _skiaView.Engine = null;
+
+        DisposeLoadingAnimTimer();
+        DisposeInputBarToolTip();
+        DisposeSaveStateUi();
+
         if (_debugConsoleForm is not null && !_debugConsoleForm.IsDisposed)
         {
             _debugConsoleForm.DetachAndCleanup();
@@ -664,7 +675,6 @@ public sealed partial class MainForm : Form
             _debugConsoleForm = null;
         }
 
-        StandaloneInputLocalization.LanguageChanged -= OnLanguageChanged;
         _session?.Dispose();
         _session = null;
         _customWindowIcon?.Dispose();
@@ -672,11 +682,46 @@ public sealed partial class MainForm : Form
         _defaultWindowIcon?.Dispose();
     }
 
+    private void DetachLifecycleEventHandlers()
+    {
+        StandaloneInputLocalization.LanguageChanged -= OnLanguageChanged;
+        _skiaView.InputStateChanged -= OnSkiaInputStateChanged;
+        _skiaView.HostActionRequested -= OnSkiaHostActionRequested;
+        _skiaView.ContentUpdated -= OnSkiaContentUpdated;
+    }
+
+    private void DisposeLoadingAnimTimer()
+    {
+        if (_loadingAnimTimerDisposed)
+        {
+            return;
+        }
+
+        _loadingAnimTimerDisposed = true;
+        _loadingAnimTimer.Stop();
+        _loadingAnimTimer.Dispose();
+    }
+
+    private void DisposeInputBarToolTip()
+    {
+        if (_inputBarToolTipDisposed)
+        {
+            return;
+        }
+
+        _inputBarToolTipDisposed = true;
+        _inputBarToolTip.Dispose();
+    }
+
     protected override void Dispose(bool disposing)
     {
         if (disposing)
         {
-            StandaloneInputLocalization.LanguageChanged -= OnLanguageChanged;
+            _isClosing = true;
+            DetachLifecycleEventHandlers();
+            DisposeLoadingAnimTimer();
+            DisposeInputBarToolTip();
+            DisposeSaveStateUi();
         }
 
         base.Dispose(disposing);

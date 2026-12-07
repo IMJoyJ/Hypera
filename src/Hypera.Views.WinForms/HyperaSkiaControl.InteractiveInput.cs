@@ -1929,6 +1929,11 @@ public partial class HyperaSkiaControl
 
     private void NotifyInputStateChangedIfNeeded()
     {
+        if (IsDisposed || Disposing)
+        {
+            return;
+        }
+
         InputUiStateSnapshot current = CaptureInputUiState();
         if (current != _lastNotifiedUiState)
         {

@@ -192,7 +192,7 @@ public sealed class DebugConsoleForm : Form
 
     public void ApplyLocalization()
     {
-        if (IsDisposed)
+        if (IsDisposed || Disposing)
         {
             return;
         }
@@ -232,7 +232,7 @@ public sealed class DebugConsoleForm : Form
 
     private void OnLanguageChanged()
     {
-        if (IsDisposed)
+        if (IsDisposed || Disposing)
         {
             return;
         }

@@ -25,6 +25,8 @@ public sealed partial class MainForm
     private Color _saveStateToastAccent = Color.FromArgb(84, 168, 255);
     private IReadOnlyList<SaveStateSlotInfo>? _cachedSaveSlots;
     private bool _saveStateBusy;
+    private bool _saveStateUiDisposed;
+    private bool _saveStateToolTipDisposed;
     private int _saveSlotRefreshGeneration;
 
     private ToolStripMenuItem BuildSaveStateMenu()
@@ -166,11 +168,31 @@ public sealed partial class MainForm
         _saveStateToastTimer.Tick += (_, _) => HideSaveStateToast();
     }
 
+    private void SetSaveStateToolTip(Control control, string text)
+    {
+        if (_isClosing || _saveStateToolTipDisposed || IsDisposed || Disposing || control.IsDisposed || control.Disposing)
+        {
+            return;
+        }
+
+        if (!string.Equals(_saveStateToolTip.GetToolTip(control), text, StringComparison.Ordinal))
+        {
+            _saveStateToolTip.SetToolTip(control, text);
+        }
+    }
+
     private void DisposeSaveStateUi()
     {
-        _saveStateToastTimer.Stop();
-        _saveStateToastTimer.Dispose();
-        _saveStateToolTip.Dispose();
+        if (_saveStateUiDisposed)
+        {
+            return;
+        }
+
+        _saveStateUiDisposed = true;
+        _saveStateToolTipDisposed = true;
+        _saveStateToastTimer?.Stop();
+        _saveStateToastTimer?.Dispose();
+        _saveStateToolTip?.Dispose();
     }
 
     private void AttachSaveStateSession(StandaloneGameSession session)
