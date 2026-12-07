@@ -44,7 +44,7 @@ public sealed partial class MainForm
         string nextKey = FormatShortcutOrDash(effective, GameAction.SaveSlotNext);
         _saveStateToolTip.SetToolTip(
             _saveSlotStatusLabel,
-            $"Active Save State Slot (Click: Next, Right-Click: Previous | {saveKey} Save, {loadKey} Load, {prevKey}/{nextKey} Switch)");
+            StandaloneInputLocalization.Format("standalone.saveState.tooltip", saveKey, loadKey, prevKey, nextKey));
     }
 
     private static string FormatShortcutOrDash(EffectiveInputBindings effective, GameAction action)
@@ -56,7 +56,8 @@ public sealed partial class MainForm
     private (bool Succeeded, string? ErrorMessage) ApplyAndPersistInputSettings(InputPreferences updatedPrefs, UndoPreference updatedUndo)
     {
         InputPreferences normalized = updatedPrefs.Clone().Normalize();
-        if (!InputPreferenceStore.TrySave(_windowPrefPath, normalized, updatedUndo, out string? error))
+        string selectedUiLanguage = StandaloneInputLocalization.SelectedLanguage;
+        if (!InputPreferenceStore.TrySave(_windowPrefPath, normalized, updatedUndo, selectedUiLanguage, out string? error))
         {
             return (false, error);
         }
@@ -92,6 +93,7 @@ public sealed partial class MainForm
         _skiaView.IsCapturingBinding = true;
         try
         {
+            StandaloneInputLocalization.ReloadExternalLocales();
             using var dialog = new InputSettingsForm(
                 _inputPref,
                 _undoPref,
@@ -516,13 +518,14 @@ public sealed partial class MainForm
 
     private void UpdateStatusBadge(EmueraEngine engine)
     {
+        _nonSessionStatusKey = null;
         string text = engine.Status switch
         {
-            EngineStepStatus.Running or EngineStepStatus.Yielded => "Running...",
-            EngineStepStatus.Faulted => "Faulted",
-            EngineStepStatus.Completed => "Completed",
+            EngineStepStatus.Running or EngineStepStatus.Yielded => StandaloneInputLocalization.Get("standalone.status.running"),
+            EngineStepStatus.Faulted => StandaloneInputLocalization.Get("standalone.status.faulted"),
+            EngineStepStatus.Completed => StandaloneInputLocalization.Get("standalone.status.completed"),
             EngineStepStatus.WaitingInput when engine.PendingInputRequest is { } req => FormatWaitingStatus(req),
-            _ => "Ready",
+            _ => StandaloneInputLocalization.Get("standalone.status.ready"),
         };
 
         if (!string.Equals(_statusLabel.Text, text, StringComparison.Ordinal))
@@ -538,31 +541,38 @@ public sealed partial class MainForm
         if (engine is null || _isLoading || engine.MaxUndoSteps <= 0)
         {
             _undoMenuItem.Enabled = false;
-            _undoMenuItem.Text = "&Undo Last Input";
+            _undoMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.edit.undo");
             return;
         }
 
         _undoMenuItem.Enabled = engine.CanUndo;
-        _undoMenuItem.Text = $"&Undo Last Input ({engine.UndoCount}/{engine.MaxUndoSteps})";
+        _undoMenuItem.Text = StandaloneInputLocalization.Format(
+            "standalone.menu.edit.undoCount",
+            engine.UndoCount.ToString(CultureInfo.InvariantCulture),
+            engine.MaxUndoSteps.ToString(CultureInfo.InvariantCulture));
     }
 
     private string FormatWaitingStatus(InputRequest req)
     {
-        long? remMs = _skiaView.RemainingTimeoutMs;
-        string timerSuffix = remMs.HasValue
-            ? string.Create(CultureInfo.InvariantCulture, $" ({remMs.Value / 1000.0:0.0}s)")
-            : string.Empty;
-
-        return req.Kind switch
+        string baseLabel = req.Kind switch
         {
-            InputRequestKind.AnyKey => "WAIT" + timerSuffix,
-            InputRequestKind.TimedWait => "TWAIT" + timerSuffix,
-            InputRequestKind.MouseClick => "MOUSE/KEY" + timerSuffix,
-            InputRequestKind.OneInt => "ONEINPUT" + timerSuffix,
-            InputRequestKind.OneString => "ONEINPUTS" + timerSuffix,
-            InputRequestKind.StringValue => "INPUTS" + timerSuffix,
-            _ => "INPUT" + timerSuffix,
+            InputRequestKind.AnyKey => StandaloneInputLocalization.Get("standalone.status.wait.anyKey"),
+            InputRequestKind.TimedWait => StandaloneInputLocalization.Get("standalone.status.wait.timedWait"),
+            InputRequestKind.MouseClick => StandaloneInputLocalization.Get("standalone.status.wait.mouseClick"),
+            InputRequestKind.OneInt => StandaloneInputLocalization.Get("standalone.status.wait.oneInt"),
+            InputRequestKind.OneString => StandaloneInputLocalization.Get("standalone.status.wait.oneString"),
+            InputRequestKind.StringValue => StandaloneInputLocalization.Get("standalone.status.wait.stringValue"),
+            _ => StandaloneInputLocalization.Get("standalone.status.wait.intValue"),
         };
+
+        long? remMs = _skiaView.RemainingTimeoutMs;
+        if (!remMs.HasValue)
+        {
+            return baseLabel;
+        }
+
+        string seconds = (remMs.Value / 1000.0).ToString("0.0", CultureInfo.InvariantCulture);
+        return StandaloneInputLocalization.Format("standalone.status.wait.withTimer", baseLabel, seconds);
     }
 
     private void SyncScrollBarFromView()
@@ -937,7 +947,7 @@ public sealed partial class MainForm
         }
 
         EmueraEngine engine = _session.Engine;
-        string details = StandaloneGameSession.FormatRuntimeFault(ex, engine);
+        string details = StandaloneGameSession.FormatRuntimeFault(ex, engine, localize: true);
         bool canUndo = engine.CanUndo;
         bool autoRollback = _undoPref.AutoRollbackOnError && canUndo;
 
@@ -952,9 +962,9 @@ public sealed partial class MainForm
             {
                 SetInputTextBoxFromController(engine.TextBoxText ?? string.Empty);
                 _skiaView.SyncInputBuffer(_inputTextBox.Text);
-                string banner = "[Auto-Rollback] Engine state has been restored to before your last input. Close this dialog to continue.\r\n\r\n";
+                string banner = StandaloneInputLocalization.Get("standalone.dialog.runtimeFault.rollbackBanner") + "\r\n\r\n";
                 using var dlg = new DiagnosticsDialog(
-                    "Hypera Runtime Fault (Auto-Rolled Back)",
+                    StandaloneInputLocalization.Get("standalone.dialog.runtimeFault.titleRollback"),
                     banner + details,
                     showRestartButton: true);
                 if (dlg.ShowDialog(this) == DialogResult.Retry)
@@ -970,7 +980,7 @@ public sealed partial class MainForm
             }
 
             using var fallbackDlg = new DiagnosticsDialog(
-                "Hypera Runtime Fault",
+                StandaloneInputLocalization.Get("standalone.dialog.runtimeFault.title"),
                 details,
                 showRestartButton: true,
                 showUndoButton: canUndo);

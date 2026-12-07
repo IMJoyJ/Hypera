@@ -1,20 +1,61 @@
 using System.Globalization;
+using System.Reflection;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Hypera.Configuration;
+using Hypera.Input.Localization;
 using Hypera.Input.Models;
 using Hypera.Localization;
 
 namespace Hypera.Standalone;
 
 /// <summary>
-/// Localization helper resolving <c>settings.input.*</c> keys from <see cref="HyperaLocalizer.Default"/>
-/// according to the current OS UI culture (<c>zh-CN</c>, <c>ja</c>, or <c>en</c>).
+/// Layered localization engine for <c>Hypera.Standalone</c>.
+/// Lookup order:
+/// <list type="number">
+///   <item>External community overlay packs in <c>&lt;appBase&gt;/locales/*.json</c> (requested locale only)</item>
+///   <item>Embedded Standalone packs (<c>Hypera.Standalone.Locales.*.json</c>, requested locale only)</item>
+///   <item>Shared <see cref="HyperaLocalizer"/> seeded with Core <c>diag.*</c> and <see cref="InputLocales"/> <c>settings.input.*</c> via exact requested-locale lookup</item>
+///   <item>English (<c>en</c>) fallback in embedded Standalone packs, then the shared localizer, then key</item>
+/// </list>
 /// </summary>
 internal static class StandaloneInputLocalization
 {
-    public static string ResolveCultureCode()
+    public const string AutoLanguageCode = "auto";
+    private const string FallbackLocaleCode = "en";
+    private const string EmbeddedPrefix = "Hypera.Standalone.Locales.";
+
+    private static readonly string[] s_preferredOrder = ["en", "ja", "zh-CN"];
+    private static readonly JsonDocumentOptions s_localeJsonOptions = new()
+    {
+        CommentHandling = JsonCommentHandling.Skip,
+        AllowTrailingCommas = true,
+    };
+
+    private static readonly Lock s_sync = new();
+    private static readonly HyperaLocalizer s_sharedLocalizer = CreateSharedLocalizer();
+    private static readonly Dictionary<string, StandaloneLocalePack> s_builtIn = LoadEmbeddedPacks();
+    private static volatile LocaleLayerSnapshot s_snapshot = BuildSnapshot(s_builtIn, LoadExternalPacks());
+    private static string s_selectedLanguage = AutoLanguageCode;
+    private static string s_effectiveCultureCode = ResolveSystemCultureCode();
+
+    private static HyperaLocalizer CreateSharedLocalizer()
+    {
+        var localizer = new HyperaLocalizer(loadBuiltIn: true);
+        InputLocales.RegisterInto(localizer);
+        return localizer;
+    }
+
+    public static event Action? LanguageChanged;
+
+    public static string SelectedLanguage => Volatile.Read(ref s_selectedLanguage);
+
+    public static string EffectiveCultureCode => Volatile.Read(ref s_effectiveCultureCode);
+
+    public static string ResolveCultureCode() => EffectiveCultureCode;
+
+    public static string ResolveSystemCultureCode()
     {
         string uiName = CultureInfo.CurrentUICulture.Name;
         if (uiName.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
@@ -27,14 +68,387 @@ internal static class StandaloneInputLocalization
             return "ja";
         }
 
-        return "en";
+        return FallbackLocaleCode;
+    }
+
+    public static IReadOnlyList<LocaleInfo> GetAvailableLocales() => s_snapshot.AvailableLocales;
+
+    public static LocaleInfo? GetLocaleInfo(string? code)
+    {
+        if (string.IsNullOrWhiteSpace(code))
+        {
+            return null;
+        }
+
+        string trimmed = code.Trim();
+        IReadOnlyList<LocaleInfo> list = s_snapshot.AvailableLocales;
+        for (int i = 0; i < list.Count; i++)
+        {
+            if (list[i].Code.Equals(trimmed, StringComparison.OrdinalIgnoreCase))
+            {
+                return list[i];
+            }
+        }
+
+        return null;
+    }
+
+    public static string NormalizeLanguageCode(string? languageCode)
+    {
+        if (string.IsNullOrWhiteSpace(languageCode))
+        {
+            return AutoLanguageCode;
+        }
+
+        string trimmed = languageCode.Trim();
+        if (trimmed.Equals(AutoLanguageCode, StringComparison.OrdinalIgnoreCase))
+        {
+            return AutoLanguageCode;
+        }
+
+        if (trimmed.Equals("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            return "zh-CN";
+        }
+
+        LocaleLayerSnapshot snap = s_snapshot;
+        if (snap.BuiltIn.TryGetValue(trimmed, out StandaloneLocalePack? builtInPack))
+        {
+            return builtInPack.Info.Code;
+        }
+
+        if (snap.External.TryGetValue(trimmed, out StandaloneLocalePack? extPack))
+        {
+            return extPack.Info.Code;
+        }
+
+        return trimmed;
+    }
+
+    public static void SetLanguage(string? languageCode)
+    {
+        string normalized = NormalizeLanguageCode(languageCode);
+        string effective = string.Equals(normalized, AutoLanguageCode, StringComparison.Ordinal)
+            ? ResolveSystemCultureCode()
+            : normalized;
+
+        bool changed;
+        lock (s_sync)
+        {
+            changed = !string.Equals(s_selectedLanguage, normalized, StringComparison.Ordinal)
+                || !string.Equals(s_effectiveCultureCode, effective, StringComparison.Ordinal);
+            if (changed)
+            {
+                Volatile.Write(ref s_selectedLanguage, normalized);
+                Volatile.Write(ref s_effectiveCultureCode, effective);
+            }
+        }
+
+        if (changed)
+        {
+            LanguageChanged?.Invoke();
+        }
+    }
+
+    public static void ReloadExternalLocales()
+    {
+        Dictionary<string, StandaloneLocalePack> external = LoadExternalPacks();
+        lock (s_sync)
+        {
+            s_snapshot = BuildSnapshot(s_builtIn, external);
+        }
     }
 
     public static string Get(string key) =>
-        HyperaLocalizer.Default.Get(key, ResolveCultureCode());
+        TryGetTemplate(key, EffectiveCultureCode, out string template) ? template : key;
 
-    public static string Format(string key, params ReadOnlySpan<string> args) =>
-        HyperaLocalizer.Default.Format(key, ResolveCultureCode(), fallbackTemplate: null, args);
+    public static string Format(string key, params ReadOnlySpan<string> args)
+    {
+        string template = TryGetTemplate(key, EffectiveCultureCode, out string resolved)
+            ? resolved
+            : key;
+        return HyperaLocalizer.FormatTemplateSafe(template, args);
+    }
+
+    private static bool TryGetTemplate(string key, string requested, out string template)
+    {
+        if (string.IsNullOrEmpty(key))
+        {
+            template = string.Empty;
+            return false;
+        }
+
+        LocaleLayerSnapshot snap = s_snapshot;
+
+        // 1. External community overlay for requested locale (no implicit fallback to "ja").
+        if (TryResolvePack(snap.External, requested, out StandaloneLocalePack? extPack)
+            && extPack is not null
+            && extPack.Entries.TryGetValue(key, out string? extValue))
+        {
+            template = extValue;
+            return true;
+        }
+
+        // 2. Embedded Standalone pack for requested locale.
+        if (TryResolvePack(snap.BuiltIn, requested, out StandaloneLocalePack? builtInPack)
+            && builtInPack is not null
+            && builtInPack.Entries.TryGetValue(key, out string? builtInValue))
+        {
+            template = builtInValue;
+            return true;
+        }
+
+        // 3. Shared Hypera.Core (diag.*) + Hypera.Input (settings.input.*) packs without implicit "ja" fallback.
+        if (s_sharedLocalizer.TryGetExactTemplate(key, requested, out string sharedValue))
+        {
+            template = sharedValue;
+            return true;
+        }
+
+        // 4. English fallback in embedded Standalone packs, then shared Core + Input packs.
+        if (!requested.Equals(FallbackLocaleCode, StringComparison.OrdinalIgnoreCase))
+        {
+            if (snap.BuiltIn.TryGetValue(FallbackLocaleCode, out StandaloneLocalePack? enBuiltIn)
+                && enBuiltIn.Entries.TryGetValue(key, out string? enBuiltInValue))
+            {
+                template = enBuiltInValue;
+                return true;
+            }
+
+            if (s_sharedLocalizer.TryGetExactTemplate(key, FallbackLocaleCode, out string enSharedValue))
+            {
+                template = enSharedValue;
+                return true;
+            }
+        }
+
+        template = string.Empty;
+        return false;
+    }
+
+    private static bool TryResolvePack(
+        Dictionary<string, StandaloneLocalePack> packs,
+        string requested,
+        out StandaloneLocalePack? pack)
+    {
+        if (packs.Count == 0)
+        {
+            pack = null;
+            return false;
+        }
+
+        if (packs.TryGetValue(requested, out pack))
+        {
+            return true;
+        }
+
+        int dash = requested.IndexOf('-');
+        string prefix = dash > 0 ? requested[..dash] : requested;
+        if (dash > 0 && packs.TryGetValue(prefix, out pack))
+        {
+            return true;
+        }
+
+        foreach (StandaloneLocalePack candidate in packs.Values)
+        {
+            if (candidate.Info.Code.StartsWith(prefix + "-", StringComparison.OrdinalIgnoreCase))
+            {
+                pack = candidate;
+                return true;
+            }
+        }
+
+        pack = null;
+        return false;
+    }
+
+    private static Dictionary<string, StandaloneLocalePack> LoadEmbeddedPacks()
+    {
+        var packs = new Dictionary<string, StandaloneLocalePack>(StringComparer.OrdinalIgnoreCase);
+        Assembly asm = typeof(StandaloneInputLocalization).Assembly;
+        foreach (string resName in asm.GetManifestResourceNames())
+        {
+            if (!resName.StartsWith(EmbeddedPrefix, StringComparison.Ordinal)
+                || !resName.EndsWith(".json", StringComparison.OrdinalIgnoreCase))
+            {
+                continue;
+            }
+
+            using Stream? stream = asm.GetManifestResourceStream(resName);
+            if (stream is null)
+            {
+                continue;
+            }
+
+            using var reader = new StreamReader(stream, Encoding.UTF8);
+            string json = reader.ReadToEnd();
+            string fallbackCode = resName[EmbeddedPrefix.Length..^5];
+            StandaloneLocalePack? pack = ParseLocaleJson(json, fallbackCode, isBuiltIn: true);
+            if (pack is not null)
+            {
+                packs[pack.Info.Code] = pack;
+            }
+        }
+
+        return packs;
+    }
+
+    private static Dictionary<string, StandaloneLocalePack> LoadExternalPacks()
+    {
+        var packs = new Dictionary<string, StandaloneLocalePack>(StringComparer.OrdinalIgnoreCase);
+        try
+        {
+            string localesDir = Path.Combine(AppContext.BaseDirectory, "locales");
+            if (!Directory.Exists(localesDir))
+            {
+                return packs;
+            }
+
+            foreach (string file in Directory.EnumerateFiles(localesDir, "*.json", SearchOption.TopDirectoryOnly))
+            {
+                try
+                {
+                    string json = File.ReadAllText(file, Encoding.UTF8);
+                    string fallbackCode = Path.GetFileNameWithoutExtension(file);
+                    StandaloneLocalePack? pack = ParseLocaleJson(json, fallbackCode, isBuiltIn: false);
+                    if (pack is not null)
+                    {
+                        packs[pack.Info.Code] = pack;
+                    }
+                }
+                catch
+                {
+                    // Skip unreadable or malformed community pack files without crashing host startup.
+                }
+            }
+        }
+        catch
+        {
+            // Ignore filesystem probe failures for optional overlay directory.
+        }
+
+        return packs;
+    }
+
+    private static LocaleLayerSnapshot BuildSnapshot(
+        Dictionary<string, StandaloneLocalePack> builtIn,
+        Dictionary<string, StandaloneLocalePack> external)
+    {
+        var infos = new Dictionary<string, LocaleInfo>(StringComparer.OrdinalIgnoreCase);
+        foreach ((string code, StandaloneLocalePack pack) in builtIn)
+        {
+            infos[code] = pack.Info;
+        }
+
+        foreach ((string code, StandaloneLocalePack extPack) in external)
+        {
+            if (infos.TryGetValue(code, out LocaleInfo? baseInfo))
+            {
+                string nativeName = !string.IsNullOrWhiteSpace(extPack.Info.NativeName)
+                    && !extPack.Info.NativeName.Equals(extPack.Info.Code, StringComparison.OrdinalIgnoreCase)
+                    ? extPack.Info.NativeName
+                    : baseInfo.NativeName;
+                string englishName = !string.IsNullOrWhiteSpace(extPack.Info.EnglishName)
+                    && !extPack.Info.EnglishName.Equals(extPack.Info.Code, StringComparison.OrdinalIgnoreCase)
+                    ? extPack.Info.EnglishName
+                    : baseInfo.EnglishName;
+                infos[code] = new LocaleInfo(baseInfo.Code, nativeName, englishName, IsBuiltIn: true);
+            }
+            else
+            {
+                infos[code] = extPack.Info;
+            }
+        }
+
+        var ordered = new List<LocaleInfo>(infos.Count);
+        var emitted = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string pref in s_preferredOrder)
+        {
+            if (infos.TryGetValue(pref, out LocaleInfo? info))
+            {
+                ordered.Add(info);
+                emitted.Add(info.Code);
+            }
+        }
+
+        foreach (LocaleInfo info in infos.Values
+            .Where(i => !emitted.Contains(i.Code))
+            .OrderBy(static i => i.Code, StringComparer.OrdinalIgnoreCase))
+        {
+            ordered.Add(info);
+        }
+
+        return new LocaleLayerSnapshot(builtIn, external, ordered.ToArray());
+    }
+
+    private static StandaloneLocalePack? ParseLocaleJson(string json, string fallbackCode, bool isBuiltIn)
+    {
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            return null;
+        }
+
+        try
+        {
+            using JsonDocument doc = JsonDocument.Parse(json, s_localeJsonOptions);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return null;
+            }
+
+            string? code = null;
+            string? nativeName = null;
+            string? englishName = null;
+            var entries = new Dictionary<string, string>(StringComparer.Ordinal);
+
+            foreach (JsonProperty prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Name.Equals("_meta", StringComparison.Ordinal)
+                    && prop.Value.ValueKind == JsonValueKind.Object)
+                {
+                    if (prop.Value.TryGetProperty("code", out JsonElement codeEl) && codeEl.ValueKind == JsonValueKind.String)
+                    {
+                        code = codeEl.GetString();
+                    }
+
+                    if (prop.Value.TryGetProperty("nativeName", out JsonElement nativeEl) && nativeEl.ValueKind == JsonValueKind.String)
+                    {
+                        nativeName = nativeEl.GetString();
+                    }
+
+                    if (prop.Value.TryGetProperty("englishName", out JsonElement enEl) && enEl.ValueKind == JsonValueKind.String)
+                    {
+                        englishName = enEl.GetString();
+                    }
+                }
+                else if (prop.Value.ValueKind == JsonValueKind.String)
+                {
+                    entries[prop.Name] = prop.Value.GetString() ?? string.Empty;
+                }
+            }
+
+            string finalCode = !string.IsNullOrWhiteSpace(code) ? code.Trim() : fallbackCode.Trim();
+            if (string.IsNullOrEmpty(finalCode))
+            {
+                return null;
+            }
+
+            string finalNative = !string.IsNullOrWhiteSpace(nativeName) ? nativeName.Trim() : finalCode;
+            string finalEnglish = !string.IsNullOrWhiteSpace(englishName) ? englishName.Trim() : finalNative;
+            return new StandaloneLocalePack(new LocaleInfo(finalCode, finalNative, finalEnglish, isBuiltIn), entries);
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
+
+    private sealed record StandaloneLocalePack(LocaleInfo Info, Dictionary<string, string> Entries);
+
+    private sealed record LocaleLayerSnapshot(
+        Dictionary<string, StandaloneLocalePack> BuiltIn,
+        Dictionary<string, StandaloneLocalePack> External,
+        IReadOnlyList<LocaleInfo> AvailableLocales);
 }
 
 /// <summary>
@@ -47,6 +461,7 @@ public static class InputPreferenceStore
     public const string InputSectionKey = "input";
     public const string UndoSectionKey = "undo";
     public const string WindowSectionKey = "window";
+    public const string UiLanguageKey = "uiLanguage";
 
     private static readonly UTF8Encoding s_utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -149,14 +564,77 @@ public static class InputPreferenceStore
     }
 
     /// <summary>
+    /// Attempts to read an explicit top-level <c>"uiLanguage"</c> preference from <paramref name="configFilePath"/>.
+    /// Returns <see langword="false"/> when the file or property is absent, non-string, or unreadable.
+    /// </summary>
+    public static bool TryLoadUiLanguage(string? configFilePath, out string? uiLanguage)
+    {
+        uiLanguage = null;
+        if (string.IsNullOrWhiteSpace(configFilePath) || !File.Exists(configFilePath))
+        {
+            return false;
+        }
+
+        try
+        {
+            string json = File.ReadAllText(configFilePath, Encoding.UTF8);
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                return false;
+            }
+
+            using JsonDocument doc = JsonDocument.Parse(json, s_readDocOptions);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                return false;
+            }
+
+            if (TryGetPropertyIgnoreCase(doc.RootElement, UiLanguageKey, out JsonElement langElem) &&
+                langElem.ValueKind == JsonValueKind.String)
+            {
+                uiLanguage = StandaloneInputLocalization.NormalizeLanguageCode(langElem.GetString());
+                return true;
+            }
+
+            return false;
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Loads the persisted top-level <c>"uiLanguage"</c> preference from <paramref name="configFilePath"/>,
+    /// defaulting to <c>"auto"</c> when missing, empty, or unreadable.
+    /// </summary>
+    public static string LoadUiLanguage(string? configFilePath) =>
+        TryLoadUiLanguage(configFilePath, out string? uiLanguage) && uiLanguage is not null
+            ? uiLanguage
+            : StandaloneInputLocalization.AutoLanguageCode;
+
+    /// <summary>
     /// Atomically persists <paramref name="preferences"/> under <c>"input"</c> (and optionally updates
     /// <c>"undo"</c> when <paramref name="undoPreference"/> is non-null) in <paramref name="configFilePath"/>,
-    /// preserving <c>"window"</c>, <c>"undo"</c>, and all unknown sibling sections losslessly.
+    /// preserving <c>"window"</c>, <c>"undo"</c>, <c>"uiLanguage"</c>, and all unknown sibling sections losslessly.
     /// </summary>
     public static bool TrySave(
         string? configFilePath,
         InputPreferences preferences,
         UndoPreference? undoPreference,
+        out string? errorMessage) =>
+        TrySave(configFilePath, preferences, undoPreference, uiLanguage: null, out errorMessage);
+
+    /// <summary>
+    /// Atomically persists <paramref name="preferences"/> under <c>"input"</c> (and optionally updates
+    /// <c>"undo"</c> and top-level <c>"uiLanguage"</c> when non-null) in <paramref name="configFilePath"/>,
+    /// preserving <c>"window"</c>, <c>"undo"</c>, <c>"uiLanguage"</c>, and all unknown sibling sections losslessly.
+    /// </summary>
+    public static bool TrySave(
+        string? configFilePath,
+        InputPreferences preferences,
+        UndoPreference? undoPreference,
+        string? uiLanguage,
         out string? errorMessage)
     {
         ArgumentNullException.ThrowIfNull(preferences);
@@ -164,7 +642,7 @@ public static class InputPreferenceStore
 
         if (string.IsNullOrWhiteSpace(configFilePath))
         {
-            errorMessage = "Configuration file path is empty.";
+            errorMessage = StandaloneInputLocalization.Get("standalone.config.emptyPath");
             return false;
         }
 
@@ -196,6 +674,12 @@ public static class InputPreferenceStore
                 };
             }
 
+            if (uiLanguage is not null)
+            {
+                RemoveKeyIgnoreCase(root, UiLanguageKey);
+                root[UiLanguageKey] = StandaloneInputLocalization.NormalizeLanguageCode(uiLanguage);
+            }
+
             string outputJson = root.ToJsonString(s_writeIndentedOptions);
             WriteAtomicUtf8(fullPath, outputJson);
             return true;
@@ -207,8 +691,12 @@ public static class InputPreferenceStore
         }
     }
 
-    public static bool TrySave(string? configFilePath, InputPreferences preferences, UndoPreference? undoPreference = null) =>
-        TrySave(configFilePath, preferences, undoPreference, out _);
+    public static bool TrySave(
+        string? configFilePath,
+        InputPreferences preferences,
+        UndoPreference? undoPreference = null,
+        string? uiLanguage = null) =>
+        TrySave(configFilePath, preferences, undoPreference, uiLanguage, out _);
 
     private static JsonObject ReadOrCreateRootObject(string fullPath)
     {

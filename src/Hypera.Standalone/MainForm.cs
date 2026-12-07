@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
 using Hypera.Configuration;
 using Hypera.Input.Models;
@@ -15,11 +16,28 @@ public sealed partial class MainForm : Form
 {
     private readonly StandaloneLaunchOptions _initialOptions;
     private readonly MenuStrip _menuStrip;
+    private readonly ToolStripMenuItem _fileMenu;
+    private readonly ToolStripMenuItem _openPackageMenuItem;
+    private readonly ToolStripMenuItem _openFolderMenuItem;
+    private readonly ToolStripMenuItem _restartMenuItem;
+    private readonly ToolStripMenuItem _saveLogMenuItem;
+    private readonly ToolStripMenuItem _openSaveDirMenuItem;
+    private readonly ToolStripMenuItem _exitMenuItem;
+    private readonly ToolStripMenuItem _editMenu;
     private readonly ToolStripMenuItem _undoMenuItem;
+    private readonly ToolStripMenuItem _copyLogMenuItem;
+    private readonly ToolStripMenuItem _clearInputMenuItem;
     private readonly ToolStripMenuItem _settingsMenuItem;
+    private readonly ToolStripMenuItem _viewMenu;
     private readonly ToolStripMenuItem _scrollBottomMenuItem;
-    private readonly ToolStripMenuItem _muteMenuItem;
+    private readonly ToolStripMenuItem _resetSizeMenuItem;
     private readonly ToolStripMenuItem _fullscreenMenuItem;
+    private readonly ToolStripMenuItem _muteMenuItem;
+    private readonly ToolStripMenuItem _debugMenu;
+    private readonly ToolStripMenuItem _debugLogMenuItem;
+    private readonly ToolStripMenuItem _runtimeInfoMenuItem;
+    private readonly ToolStripMenuItem _helpMenu;
+    private readonly ToolStripMenuItem _aboutMenuItem;
     private readonly Panel _viewportHostPanel;
     private readonly HyperaSkiaControl _skiaView;
     private readonly VScrollBar _scrollBar;
@@ -51,6 +69,7 @@ public sealed partial class MainForm : Form
     private bool _isSettingsDialogOpen;
     private int _currentLoadPercent;
     private string? _currentLoadDetail;
+    private string? _nonSessionStatusKey = "standalone.status.ready";
     private int _historyCursor = -1;
     private bool _syncingScrollBar;
     private bool _syncingTextBox;
@@ -81,10 +100,11 @@ public sealed partial class MainForm : Form
         _windowPref = hostConfig.Window ?? WindowStatePreference.Default;
         _undoPref = hostConfig.Undo ?? UndoPreference.Default;
         _inputPref = InputPreferenceStore.Load(_windowPrefPath);
+        StandaloneInputLocalization.SetLanguage(InputPreferenceStore.LoadUiLanguage(_windowPrefPath));
         _desiredMaximized = _windowPref.IsMaximized;
         _hasPersistedNormalBounds = _windowPref.HasNormalSize;
 
-        Text = "Hypera Standalone";
+        Text = StandaloneInputLocalization.Get("standalone.app.title");
         _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
         if (_defaultWindowIcon is not null)
         {
@@ -107,97 +127,97 @@ public sealed partial class MainForm : Form
             RenderMode = ToolStripRenderMode.System,
         };
 
-        var fileMenu = new ToolStripMenuItem("&File");
-        var openPackageItem = new ToolStripMenuItem("Open Package / Binary (.hep, .heb, .zip)...", null, OnOpenPackageClick)
+        _fileMenu = new ToolStripMenuItem();
+        _openPackageMenuItem = new ToolStripMenuItem(string.Empty, null, OnOpenPackageClick)
         {
             ShortcutKeys = Keys.Control | Keys.O,
         };
-        var openFolderItem = new ToolStripMenuItem("Open Game Folder...", null, OnOpenFolderClick)
+        _openFolderMenuItem = new ToolStripMenuItem(string.Empty, null, OnOpenFolderClick)
         {
             ShortcutKeys = Keys.Control | Keys.Shift | Keys.O,
         };
-        var restartItem = new ToolStripMenuItem("&Restart Game (BEGIN TITLE)", null, (_, _) => RestartCurrentTarget())
+        _restartMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => RestartCurrentTarget())
         {
             ShortcutKeys = Keys.Control | Keys.R,
         };
-        var saveLogItem = new ToolStripMenuItem("&Save Console Log...", null, OnSaveLogClick)
+        _saveLogMenuItem = new ToolStripMenuItem(string.Empty, null, OnSaveLogClick)
         {
             ShortcutKeys = Keys.Control | Keys.S,
         };
-        var openSaveDirItem = new ToolStripMenuItem("Open Save Directory", null, OnOpenSaveDirectoryClick);
-        var exitItem = new ToolStripMenuItem("E&xit", null, (_, _) => Close());
-        fileMenu.DropDownItems.AddRange(
+        _openSaveDirMenuItem = new ToolStripMenuItem(string.Empty, null, OnOpenSaveDirectoryClick);
+        _exitMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => Close());
+        _fileMenu.DropDownItems.AddRange(
         [
-            openPackageItem,
-            openFolderItem,
+            _openPackageMenuItem,
+            _openFolderMenuItem,
             new ToolStripSeparator(),
-            restartItem,
-            saveLogItem,
-            openSaveDirItem,
+            _restartMenuItem,
+            _saveLogMenuItem,
+            _openSaveDirMenuItem,
             new ToolStripSeparator(),
-            exitItem,
+            _exitMenuItem,
         ]);
 
-        var editMenu = new ToolStripMenuItem("&" + StandaloneInputLocalization.Get("settings.input.menuEdit"));
-        _undoMenuItem = new ToolStripMenuItem("&Undo Last Input", null, OnUndoLastInputClick)
+        _editMenu = new ToolStripMenuItem();
+        _undoMenuItem = new ToolStripMenuItem(string.Empty, null, OnUndoLastInputClick)
         {
             ShowShortcutKeys = true,
             Enabled = false,
         };
-        var copyLogItem = new ToolStripMenuItem("&Copy Console Text", null, OnCopyConsoleTextClick)
+        _copyLogMenuItem = new ToolStripMenuItem(string.Empty, null, OnCopyConsoleTextClick)
         {
             ShortcutKeys = Keys.Control | Keys.Shift | Keys.C,
         };
-        var clearInputItem = new ToolStripMenuItem("Clear Input Box", null, OnClearInputClick);
-        _settingsMenuItem = new ToolStripMenuItem(StandaloneInputLocalization.Get("settings.input.menuSettings"), null, OnOpenInputSettingsClick);
-        editMenu.DropDownItems.AddRange(
+        _clearInputMenuItem = new ToolStripMenuItem(string.Empty, null, OnClearInputClick);
+        _settingsMenuItem = new ToolStripMenuItem(string.Empty, null, OnOpenInputSettingsClick);
+        _editMenu.DropDownItems.AddRange(
         [
             _undoMenuItem,
             new ToolStripSeparator(),
-            copyLogItem,
-            clearInputItem,
+            _copyLogMenuItem,
+            _clearInputMenuItem,
             new ToolStripSeparator(),
             _settingsMenuItem,
         ]);
 
-        var viewMenu = new ToolStripMenuItem("&View");
-        _scrollBottomMenuItem = new ToolStripMenuItem("Scroll to Bottom", null, OnScrollToBottomClick)
+        _viewMenu = new ToolStripMenuItem();
+        _scrollBottomMenuItem = new ToolStripMenuItem(string.Empty, null, OnScrollToBottomClick)
         {
             ShowShortcutKeys = true,
         };
-        var resetSizeItem = new ToolStripMenuItem("Fit Window to Logical Viewport (1:1)", null, (_, _) => FitWindowToLogicalViewport(persistPreference: true));
-        _fullscreenMenuItem = new ToolStripMenuItem("&Fullscreen", null, (_, _) => ToggleFullscreen())
+        _resetSizeMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => FitWindowToLogicalViewport(persistPreference: true));
+        _fullscreenMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => ToggleFullscreen())
         {
             ShowShortcutKeys = true,
             CheckOnClick = false,
         };
-        _muteMenuItem = new ToolStripMenuItem("&Mute Audio", null, (_, _) => ToggleMute())
+        _muteMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => ToggleMute())
         {
             ShortcutKeys = Keys.Control | Keys.M,
             CheckOnClick = false,
         };
-        viewMenu.DropDownItems.AddRange(
+        _viewMenu.DropDownItems.AddRange(
         [
             _scrollBottomMenuItem,
-            resetSizeItem,
+            _resetSizeMenuItem,
             _fullscreenMenuItem,
             new ToolStripSeparator(),
             _muteMenuItem,
         ]);
 
-        var debugMenu = new ToolStripMenuItem("&Debug");
-        var debugLogItem = new ToolStripMenuItem("Open &Debug Console...", null, OnShowDebugLogClick)
+        _debugMenu = new ToolStripMenuItem();
+        _debugLogMenuItem = new ToolStripMenuItem(string.Empty, null, OnShowDebugLogClick)
         {
             ShortcutKeys = Keys.F12,
         };
-        var runtimeInfoItem = new ToolStripMenuItem("Runtime & Package Info...", null, OnShowRuntimeInfoClick);
-        debugMenu.DropDownItems.AddRange([debugLogItem, runtimeInfoItem]);
+        _runtimeInfoMenuItem = new ToolStripMenuItem(string.Empty, null, OnShowRuntimeInfoClick);
+        _debugMenu.DropDownItems.AddRange([_debugLogMenuItem, _runtimeInfoMenuItem]);
 
-        var helpMenu = new ToolStripMenuItem("&Help");
-        var aboutItem = new ToolStripMenuItem("About Hypera Standalone", null, OnShowAboutClick);
-        helpMenu.DropDownItems.Add(aboutItem);
+        _helpMenu = new ToolStripMenuItem();
+        _aboutMenuItem = new ToolStripMenuItem(string.Empty, null, OnShowAboutClick);
+        _helpMenu.DropDownItems.Add(_aboutMenuItem);
 
-        _menuStrip.Items.AddRange([fileMenu, editMenu, BuildSaveStateMenu(), viewMenu, debugMenu, helpMenu]);
+        _menuStrip.Items.AddRange([_fileMenu, _editMenu, BuildSaveStateMenu(), _viewMenu, _debugMenu, _helpMenu]);
         _menuStrip.MenuActivate += (_, _) => _isMenuOpen = true;
         _menuStrip.MenuDeactivate += (_, _) =>
         {
@@ -280,7 +300,7 @@ public sealed partial class MainForm : Form
             BackColor = Color.Transparent,
             Font = new Font("Segoe UI", 13.5f, FontStyle.Bold),
             TextAlign = ContentAlignment.MiddleLeft,
-            Text = "Loading Hypera...",
+            Text = StandaloneInputLocalization.Get("standalone.loading.titleDefault"),
         };
 
         _loadingStageLabel = new Label
@@ -292,7 +312,7 @@ public sealed partial class MainForm : Form
             BackColor = Color.Transparent,
             Font = new Font("Segoe UI", 10f, FontStyle.Regular),
             TextAlign = ContentAlignment.MiddleLeft,
-            Text = "Preparing runtime...",
+            Text = StandaloneInputLocalization.Get("standalone.loading.stage.preparing"),
         };
 
         _loadingProgressBar = new SmoothProgressBar();
@@ -306,7 +326,7 @@ public sealed partial class MainForm : Form
             BackColor = Color.Transparent,
             Font = new Font("Segoe UI", 9f, FontStyle.Regular),
             TextAlign = ContentAlignment.MiddleLeft,
-            Text = "0%  •  0.0s",
+            Text = StandaloneInputLocalization.Format("standalone.loading.detail", "0", "0.0"),
         };
 
         _loadingCardPanel.Controls.Add(_loadingTitleLabel);
@@ -350,7 +370,7 @@ public sealed partial class MainForm : Form
             ForeColor = Color.FromArgb(148, 160, 176),
             BackColor = Color.Transparent,
             Font = new Font("Segoe UI", 8.5f, FontStyle.Regular),
-            Text = "Ready",
+            Text = StandaloneInputLocalization.Get("standalone.status.ready"),
         };
         _statusLabel.MouseUp += (_, _) => SyncFocusForCurrentMode();
 
@@ -436,8 +456,10 @@ public sealed partial class MainForm : Form
         _inputBarPanel.Controls.Add(_inputModeBadgeLabel);
         _inputBarPanel.Controls.Add(_saveSlotStatusLabel);
         _inputBarPanel.Controls.Add(_statusLabel);
+        ApplyLocalization();
         ApplyInputPreferencesToUi();
         UpdateInputBarHeight();
+        StandaloneInputLocalization.LanguageChanged += OnLanguageChanged;
 
         // Dock order matters in WinForms: Fill added first, then Top/Bottom
         Controls.Add(_viewportHostPanel);
@@ -479,6 +501,100 @@ public sealed partial class MainForm : Form
         FormClosing += OnFormClosing;
     }
 
+    private void SetNonSessionStatus(string statusKey)
+    {
+        _nonSessionStatusKey = statusKey;
+        _statusLabel.Text = StandaloneInputLocalization.Get(statusKey);
+    }
+
+    private void OnLanguageChanged()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            try
+            {
+                BeginInvoke(ApplyLocalization);
+            }
+            catch
+            {
+            }
+
+            return;
+        }
+
+        ApplyLocalization();
+    }
+
+    private void ApplyLocalization()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (_session is null && !_isLoading && !_loadingOverlayPanel.Visible)
+        {
+            Text = StandaloneInputLocalization.Get("standalone.app.title");
+        }
+
+        _fileMenu.Text = StandaloneInputLocalization.Get("standalone.menu.file");
+        _openPackageMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.file.openPackage");
+        _openFolderMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.file.openFolder");
+        _restartMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.file.restart");
+        _saveLogMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.file.saveLog");
+        _openSaveDirMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.file.openSaveDir");
+        _exitMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.file.exit");
+
+        _editMenu.Text = StandaloneInputLocalization.Get("standalone.menu.edit");
+        _copyLogMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.edit.copyLog");
+        _clearInputMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.edit.clearInput");
+        _settingsMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.edit.settings");
+
+        _viewMenu.Text = StandaloneInputLocalization.Get("standalone.menu.view");
+        _scrollBottomMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.scrollBottom");
+        _resetSizeMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.fitViewport");
+        _fullscreenMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.fullscreen");
+        _muteMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.mute");
+
+        _debugMenu.Text = StandaloneInputLocalization.Get("standalone.menu.debug");
+        _debugLogMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.debug.console");
+        _runtimeInfoMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.debug.runtimeInfo");
+
+        _helpMenu.Text = StandaloneInputLocalization.Get("standalone.menu.help");
+        _aboutMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.help.about");
+
+        ApplySaveStateLocalization();
+        UpdateUndoMenuState(_session?.Engine);
+
+        _inputBarToolTip.SetToolTip(_toggleOskButton, StandaloneInputLocalization.Get("settings.input.bar.oskTooltip"));
+        _inputBarToolTip.SetToolTip(_submitInputButton, StandaloneInputLocalization.Get("settings.input.bar.submitTooltip"));
+        UpdateConfiguredMenuShortcuts();
+        UpdateInputBarControlsState();
+        ApplyLoadingOverlayLocalization();
+
+        if (_isLoading)
+        {
+            _statusLabel.Text = StandaloneInputLocalization.Format(
+                "standalone.status.loadingPercent",
+                _currentLoadPercent.ToString(CultureInfo.InvariantCulture));
+        }
+        else if (_session is { } session)
+        {
+            UpdateStatusBadge(session.Engine);
+        }
+        else if (_nonSessionStatusKey is { } statusKey)
+        {
+            _statusLabel.Text = StandaloneInputLocalization.Get(statusKey);
+        }
+
+        UpdateInputBarHeight();
+    }
+
     private void OnFormLoad(object? sender, EventArgs e)
     {
         if (_initialOptions.Target.Kind != StandaloneTargetKind.None)
@@ -486,12 +602,12 @@ public sealed partial class MainForm : Form
             // Display the loading screen immediately so the window appears on screen without waiting for load I/O
             ShowLoadingOverlay(_initialOptions.Target);
             SetInputBarInteractiveEnabled(false);
-            _statusLabel.Text = "Loading...";
+            SetNonSessionStatus("standalone.status.loading");
         }
         else
         {
             SetInputBarInteractiveEnabled(false);
-            _statusLabel.Text = "No game loaded (Ctrl+O)";
+            SetNonSessionStatus("standalone.status.noGameLoaded");
         }
     }
 
@@ -548,10 +664,21 @@ public sealed partial class MainForm : Form
             _debugConsoleForm = null;
         }
 
+        StandaloneInputLocalization.LanguageChanged -= OnLanguageChanged;
         _session?.Dispose();
         _session = null;
         _customWindowIcon?.Dispose();
         _customWindowIcon = null;
         _defaultWindowIcon?.Dispose();
+    }
+
+    protected override void Dispose(bool disposing)
+    {
+        if (disposing)
+        {
+            StandaloneInputLocalization.LanguageChanged -= OnLanguageChanged;
+        }
+
+        base.Dispose(disposing);
     }
 }

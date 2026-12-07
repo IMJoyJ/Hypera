@@ -182,6 +182,7 @@ public sealed partial class MainForm
 
         UpdateInputBarHeight();
 
+        string previousPrefPath = _windowPrefPath;
         _windowPrefPath = WindowStatePreferenceStore.ResolveFilePath(
             session.Target.SaveDirectory,
             AppContext.BaseDirectory);
@@ -190,6 +191,11 @@ public sealed partial class MainForm
         session.Engine.MaxUndoSteps = _undoPref.NormalizedMaxSteps;
 
         _inputPref = InputPreferenceStore.Load(_windowPrefPath);
+        if (!string.Equals(previousPrefPath, _windowPrefPath, StringComparison.OrdinalIgnoreCase) &&
+            InputPreferenceStore.TryLoadUiLanguage(_windowPrefPath, out string? sessionUiLanguage))
+        {
+            StandaloneInputLocalization.SetLanguage(sessionUiLanguage);
+        }
         _skiaView.OskOverrideDirectories = InputPreferenceStore.ResolveOskOverrideDirectories(
             session.Target.SaveDirectory,
             AppContext.BaseDirectory);

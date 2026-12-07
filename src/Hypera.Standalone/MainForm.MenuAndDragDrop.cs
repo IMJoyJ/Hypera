@@ -23,7 +23,7 @@ public sealed partial class MainForm
     {
         using var fbd = new FolderBrowserDialog
         {
-            Description = "Select an Emuera / Hypera Game Folder",
+            Description = StandaloneInputLocalization.Get("standalone.dialog.openFolder.description"),
             UseDescriptionForTitle = true,
         };
 
@@ -46,8 +46,8 @@ public sealed partial class MainForm
 
         using var sfd = new SaveFileDialog
         {
-            Title = "Save Console Output Log",
-            Filter = "Text Files (*.txt)|*.txt|All Files (*.*)|*.*",
+            Title = StandaloneInputLocalization.Get("standalone.dialog.saveLog.title"),
+            Filter = StandaloneInputLocalization.Get("standalone.dialog.saveLog.filter"),
             FileName = "emuera.log.txt",
         };
 
@@ -122,8 +122,11 @@ public sealed partial class MainForm
 
     private void OnShowRuntimeInfoClick(object? sender, EventArgs e)
     {
-        string info = _session?.BuildRuntimeInfoText() ?? "No game session is currently loaded.";
-        using var dlg = new DiagnosticsDialog("Hypera Runtime & Package Info", info);
+        string info = _session?.BuildRuntimeInfoText()
+            ?? StandaloneInputLocalization.Get("standalone.dialog.runtimeInfo.noSession");
+        using var dlg = new DiagnosticsDialog(
+            StandaloneInputLocalization.Get("standalone.dialog.runtimeInfo.title"),
+            info);
         dlg.ShowDialog(this);
     }
 
@@ -131,10 +134,8 @@ public sealed partial class MainForm
     {
         MessageBox.Show(
             this,
-            $"Hypera Standalone {GetVersionString()}\n\n" +
-            "Direct binary Emuera-compatible runner built on .NET 10, 16-byte Register VM, and SkiaSharp.\n\n" +
-            "Supports HYPRBNDL single-file bundles, .hep packages, .heb bytecode, .zip archives, and raw game folders.",
-            "About Hypera Standalone",
+            StandaloneInputLocalization.Format("standalone.dialog.about.body", GetVersionString()),
+            StandaloneInputLocalization.Get("standalone.dialog.about.title"),
             MessageBoxButtons.OK,
             MessageBoxIcon.Information);
     }
@@ -176,7 +177,12 @@ public sealed partial class MainForm
             }
             catch (Exception ex)
             {
-                MessageBox.Show(this, ex.Message, "Unsupported Drop Target", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                MessageBox.Show(
+                    this,
+                    ex.Message,
+                    StandaloneInputLocalization.Get("standalone.dialog.unsupportedDrop.title"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
             }
         }
     }

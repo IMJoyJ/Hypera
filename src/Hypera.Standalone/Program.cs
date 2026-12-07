@@ -24,7 +24,7 @@ public static class Program
             if (!args.Any(static a => a.Equals("--headless-smoke", StringComparison.OrdinalIgnoreCase)))
             {
                 ApplicationConfiguration.Initialize();
-                MessageBox.Show(ex.Message, "Hypera Standalone", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show(ex.Message, StandaloneInputLocalization.Get("standalone.app.title"), MessageBoxButtons.OK, MessageBoxIcon.Error);
             }
 
             return 2;

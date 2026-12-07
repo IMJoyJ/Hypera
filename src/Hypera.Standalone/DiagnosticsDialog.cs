@@ -56,10 +56,12 @@ public sealed class DiagnosticsDialog : Form
 
         var closeBtn = new Button
         {
-            Text = "Close",
+            Text = StandaloneInputLocalization.Get("standalone.dialog.button.close"),
             DialogResult = DialogResult.Cancel,
-            Width = 96,
-            Height = 28,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(96, 28),
+            Padding = new Padding(10, 0, 10, 0),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(52, 56, 66),
             ForeColor = Color.White,
@@ -67,9 +69,11 @@ public sealed class DiagnosticsDialog : Form
 
         var copyBtn = new Button
         {
-            Text = "Copy All",
-            Width = 96,
-            Height = 28,
+            Text = StandaloneInputLocalization.Get("standalone.dialog.button.copyAll"),
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(96, 28),
+            Padding = new Padding(10, 0, 10, 0),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(44, 96, 128),
             ForeColor = Color.White,
@@ -79,7 +83,7 @@ public sealed class DiagnosticsDialog : Form
             try
             {
                 Clipboard.SetText(bodyText);
-                copyBtn.Text = "Copied!";
+                copyBtn.Text = StandaloneInputLocalization.Get("standalone.dialog.button.copied");
             }
             catch
             {
@@ -94,10 +98,12 @@ public sealed class DiagnosticsDialog : Form
         {
             var restartBtn = new Button
             {
-                Text = "Restart Game",
+                Text = StandaloneInputLocalization.Get("standalone.dialog.button.restartGame"),
                 DialogResult = DialogResult.Retry,
-                Width = 116,
-                Height = 28,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(116, 28),
+                Padding = new Padding(10, 0, 10, 0),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(46, 125, 86),
                 ForeColor = Color.White,
@@ -109,10 +115,12 @@ public sealed class DiagnosticsDialog : Form
         {
             var undoBtn = new Button
             {
-                Text = "Undo Last Input",
+                Text = StandaloneInputLocalization.Get("standalone.dialog.button.undoLastInput"),
                 DialogResult = DialogResult.Ignore,
-                Width = 128,
-                Height = 28,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size(128, 28),
+                Padding = new Padding(10, 0, 10, 0),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(148, 96, 36),
                 ForeColor = Color.White,

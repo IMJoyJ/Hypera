@@ -12,10 +12,19 @@ namespace Hypera.Standalone;
 /// </summary>
 public sealed class DebugConsoleForm : Form
 {
+    private static readonly string[] s_logCategories = ["ALL", "DEBUGPRINT", "FONT", "VFS", "GFX", "IO", "INIT", "FAULT", "EVAL"];
+
     private readonly Label _telemetryLabel;
+    private readonly Label _catLabel;
     private readonly ComboBox _categoryCombo;
+    private readonly Label _filterLabel;
     private readonly TextBox _filterTextBox;
+    private readonly Button _copyBtn;
+    private readonly Button _saveBtn;
+    private readonly Button _clearBtn;
     private readonly TextBox _logTextBox;
+    private readonly Label _evalPrompt;
+    private readonly Button _evalBtn;
     private readonly TextBox _evalTextBox;
     private readonly System.Windows.Forms.Timer _refreshTimer;
     private readonly List<EngineDebugLogEntry> _entries = [];
@@ -24,10 +33,10 @@ public sealed class DebugConsoleForm : Form
     private StandaloneGameSession? _session;
     private readonly Icon? _defaultWindowIcon;
     private int _evalHistoryCursor = -1;
+    private bool _updatingCategoryCombo;
 
     public DebugConsoleForm()
     {
-        Text = "Hypera Debug Console";
         _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
         if (_defaultWindowIcon is not null)
         {
@@ -49,7 +58,6 @@ public sealed class DebugConsoleForm : Form
             BackColor = Color.FromArgb(30, 34, 42),
             ForeColor = Color.FromArgb(142, 208, 236),
             Font = new Font("Consolas", 9f, FontStyle.Regular),
-            Text = "No active game session.",
         };
 
         // 2. Filter & action toolbar
@@ -62,9 +70,8 @@ public sealed class DebugConsoleForm : Form
             WrapContents = false,
         };
 
-        var catLabel = new Label
+        _catLabel = new Label
         {
-            Text = "Category:",
             AutoSize = true,
             Padding = new Padding(2, 5, 2, 0),
             ForeColor = Color.FromArgb(190, 196, 208),
@@ -77,13 +84,18 @@ public sealed class DebugConsoleForm : Form
             BackColor = Color.FromArgb(36, 40, 48),
             ForeColor = Color.White,
         };
-        _categoryCombo.Items.AddRange(["ALL", "DEBUGPRINT", "FONT", "VFS", "GFX", "IO", "INIT", "FAULT", "EVAL"]);
+        _categoryCombo.Items.AddRange(s_logCategories);
         _categoryCombo.SelectedIndex = 0;
-        _categoryCombo.SelectedIndexChanged += (_, _) => RebuildLogDisplay();
-
-        var filterLabel = new Label
+        _categoryCombo.SelectedIndexChanged += (_, _) =>
         {
-            Text = "Filter:",
+            if (!_updatingCategoryCombo)
+            {
+                RebuildLogDisplay();
+            }
+        };
+
+        _filterLabel = new Label
+        {
             AutoSize = true,
             Padding = new Padding(8, 5, 2, 0),
             ForeColor = Color.FromArgb(190, 196, 208),
@@ -98,16 +110,16 @@ public sealed class DebugConsoleForm : Form
         };
         _filterTextBox.TextChanged += (_, _) => RebuildLogDisplay();
 
-        var copyBtn = CreateToolButton("Copy All", Color.FromArgb(44, 96, 128));
-        copyBtn.Click += OnCopyAllClick;
+        _copyBtn = CreateToolButton(Color.FromArgb(44, 96, 128));
+        _copyBtn.Click += OnCopyAllClick;
 
-        var saveBtn = CreateToolButton("Save...", Color.FromArgb(52, 72, 92));
-        saveBtn.Click += OnSaveLogClick;
+        _saveBtn = CreateToolButton(Color.FromArgb(52, 72, 92));
+        _saveBtn.Click += OnSaveLogClick;
 
-        var clearBtn = CreateToolButton("Clear", Color.FromArgb(92, 54, 54));
-        clearBtn.Click += OnClearLogClick;
+        _clearBtn = CreateToolButton(Color.FromArgb(92, 54, 54));
+        _clearBtn.Click += OnClearLogClick;
 
-        toolbar.Controls.AddRange([catLabel, _categoryCombo, filterLabel, _filterTextBox, copyBtn, saveBtn, clearBtn]);
+        toolbar.Controls.AddRange([_catLabel, _categoryCombo, _filterLabel, _filterTextBox, _copyBtn, _saveBtn, _clearBtn]);
 
         // 3. Center scrollable monospace log output
         _logTextBox = new TextBox
@@ -132,26 +144,24 @@ public sealed class DebugConsoleForm : Form
             BackColor = Color.FromArgb(26, 28, 34),
         };
 
-        var evalPrompt = new Label
+        _evalPrompt = new Label
         {
             Dock = DockStyle.Left,
             Width = 56,
-            Text = "Eval >",
             TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = Color.FromArgb(118, 220, 164),
             Font = new Font("Consolas", 9.5f, FontStyle.Bold),
         };
 
-        var evalBtn = new Button
+        _evalBtn = new Button
         {
             Dock = DockStyle.Right,
             Width = 68,
-            Text = "Run",
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(46, 118, 84),
             ForeColor = Color.White,
         };
-        evalBtn.Click += (_, _) => ExecuteEvalExpression();
+        _evalBtn.Click += (_, _) => ExecuteEvalExpression();
 
         _evalTextBox = new TextBox
         {
@@ -160,22 +170,87 @@ public sealed class DebugConsoleForm : Form
             ForeColor = Color.FromArgb(236, 240, 246),
             BorderStyle = BorderStyle.FixedSingle,
             Font = new Font("Consolas", 9.5f, FontStyle.Regular),
-            PlaceholderText = "Inspect variable or expression (e.g. CHKFONT(\"xonFont\"), CHARANUM, CFLAG:MASTER:0, NAME:MASTER)",
         };
         _evalTextBox.KeyDown += OnEvalKeyDown;
 
         evalPanel.Controls.Add(_evalTextBox);
-        evalPanel.Controls.Add(evalPrompt);
-        evalPanel.Controls.Add(evalBtn);
+        evalPanel.Controls.Add(_evalPrompt);
+        evalPanel.Controls.Add(_evalBtn);
 
         Controls.Add(_logTextBox);
         Controls.Add(evalPanel);
         Controls.Add(toolbar);
         Controls.Add(_telemetryLabel);
 
+        ApplyLocalization();
+        StandaloneInputLocalization.LanguageChanged += OnLanguageChanged;
+
         _refreshTimer = new System.Windows.Forms.Timer { Interval = 250 };
         _refreshTimer.Tick += (_, _) => UpdateTelemetry();
         _refreshTimer.Start();
+    }
+
+    public void ApplyLocalization()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        Text = StandaloneInputLocalization.Get("standalone.debug.title");
+        _catLabel.Text = StandaloneInputLocalization.Get("standalone.debug.category");
+        _filterLabel.Text = StandaloneInputLocalization.Get("standalone.debug.filter");
+        _copyBtn.Text = StandaloneInputLocalization.Get("standalone.debug.copyAll");
+        _saveBtn.Text = StandaloneInputLocalization.Get("standalone.debug.save");
+        _clearBtn.Text = StandaloneInputLocalization.Get("standalone.debug.clear");
+        _evalPrompt.Text = StandaloneInputLocalization.Get("standalone.debug.evalPrompt");
+        Size promptSize = TextRenderer.MeasureText(_evalPrompt.Text, _evalPrompt.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        _evalPrompt.Width = Math.Max(56, promptSize.Width + 10);
+        _evalBtn.Text = StandaloneInputLocalization.Get("standalone.debug.evalRun");
+        Size runSize = TextRenderer.MeasureText(_evalBtn.Text, _evalBtn.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        _evalBtn.Width = Math.Max(68, runSize.Width + 20);
+        _evalTextBox.PlaceholderText = StandaloneInputLocalization.Get("standalone.debug.evalPlaceholder");
+
+        string allLabel = StandaloneInputLocalization.Get("standalone.debug.categoryAll");
+        if (_categoryCombo.Items.Count > 0 && !string.Equals(_categoryCombo.Items[0]?.ToString(), allLabel, StringComparison.Ordinal))
+        {
+            int selected = _categoryCombo.SelectedIndex;
+            _updatingCategoryCombo = true;
+            try
+            {
+                _categoryCombo.Items[0] = allLabel;
+                _categoryCombo.SelectedIndex = selected >= 0 ? selected : 0;
+            }
+            finally
+            {
+                _updatingCategoryCombo = false;
+            }
+        }
+
+        UpdateTelemetry();
+    }
+
+    private void OnLanguageChanged()
+    {
+        if (IsDisposed)
+        {
+            return;
+        }
+
+        if (InvokeRequired)
+        {
+            try
+            {
+                BeginInvoke(ApplyLocalization);
+            }
+            catch
+            {
+            }
+
+            return;
+        }
+
+        ApplyLocalization();
     }
 
     public void AttachSession(StandaloneGameSession? session)
@@ -251,7 +326,10 @@ public sealed class DebugConsoleForm : Form
 
     private bool MatchesFilter(EngineDebugLogEntry entry)
     {
-        string selectedCat = _categoryCombo.SelectedItem?.ToString() ?? "ALL";
+        int selectedIndex = _categoryCombo.SelectedIndex;
+        string selectedCat = selectedIndex > 0 && selectedIndex < s_logCategories.Length
+            ? s_logCategories[selectedIndex]
+            : "ALL";
         if (!selectedCat.Equals("ALL", StringComparison.OrdinalIgnoreCase) &&
             !entry.Category.Equals(selectedCat, StringComparison.OrdinalIgnoreCase))
         {
@@ -289,15 +367,24 @@ public sealed class DebugConsoleForm : Form
     {
         if (_session is null)
         {
-            _telemetryLabel.Text = "No active game session.";
+            _telemetryLabel.Text = StandaloneInputLocalization.Get("standalone.debug.noSession");
             return;
         }
 
         EmueraEngine e = _session.Engine;
-        string topFrame = e.CallStack.Count > 0 ? $"@{e.CallStack[^1].FunctionName}" : "(idle)";
+        string topFrame = e.CallStack.Count > 0
+            ? $"@{e.CallStack[^1].FunctionName}"
+            : StandaloneInputLocalization.Get("standalone.debug.telemetryIdle");
         int charCount = e.Characters?.Count ?? 0;
-        _telemetryLabel.Text =
-            $"Status: {e.Status} | Frame: {topFrame} | Fonts: {e.Fonts.CustomFontCount} aliases | Sprites: {e.Sprites.Count} | Charas: {charCount} | Lines: {e.ConsoleBuffer.LineCount} | Log: {_entries.Count}";
+        _telemetryLabel.Text = StandaloneInputLocalization.Format(
+            "standalone.debug.telemetry",
+            e.Status.ToString(),
+            topFrame,
+            e.Fonts.CustomFontCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            e.Sprites.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            charCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            e.ConsoleBuffer.LineCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
+            _entries.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
     }
 
     private void OnEvalKeyDown(object? sender, KeyEventArgs e)
@@ -375,8 +462,8 @@ public sealed class DebugConsoleForm : Form
     {
         using var sfd = new SaveFileDialog
         {
-            Title = "Save Debug Console Log",
-            Filter = "Log Files (*.log;*.txt)|*.log;*.txt|All Files (*.*)|*.*",
+            Title = StandaloneInputLocalization.Get("standalone.debug.saveLog.title"),
+            Filter = StandaloneInputLocalization.Get("standalone.debug.saveLog.filter"),
             FileName = "hypera_debug.log",
         };
 
@@ -386,12 +473,13 @@ public sealed class DebugConsoleForm : Form
         }
     }
 
-    private static Button CreateToolButton(string text, Color backColor) =>
+    private static Button CreateToolButton(Color backColor) =>
         new()
         {
-            Text = text,
-            Width = 74,
-            Height = 24,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            MinimumSize = new Size(74, 24),
+            Padding = new Padding(8, 0, 8, 0),
             Margin = new Padding(6, 0, 0, 0),
             FlatStyle = FlatStyle.Flat,
             BackColor = backColor,
@@ -426,6 +514,7 @@ public sealed class DebugConsoleForm : Form
     {
         if (disposing)
         {
+            StandaloneInputLocalization.LanguageChanged -= OnLanguageChanged;
             DetachAndCleanup();
             _refreshTimer.Dispose();
             _defaultWindowIcon?.Dispose();

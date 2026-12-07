@@ -9,12 +9,15 @@ namespace Hypera.Standalone;
 
 public sealed partial class MainForm
 {
+    private string? _currentLoadTargetDisplayName;
+    private string? _currentLoadRawStage;
+
     private void PromptOpenInitialGame()
     {
         using var ofd = new OpenFileDialog
         {
-            Title = "Open Hypera Game Package (.hep / .heb / .zip)",
-            Filter = "Hypera Packages (*.hep;*.heb;*.zip)|*.hep;*.heb;*.zip|All Files (*.*)|*.*",
+            Title = StandaloneInputLocalization.Get("standalone.dialog.openPackage.title"),
+            Filter = StandaloneInputLocalization.Get("standalone.dialog.openPackage.filter"),
             CheckFileExists = true,
         };
 
@@ -38,19 +41,66 @@ public sealed partial class MainForm
 
         _currentLoadPercent = 0;
         _currentLoadDetail = displayName;
-        _loadingTitleLabel.Text = $"Loading {displayName}";
-        _loadingStageLabel.Text = "Opening game package...";
+        _currentLoadTargetDisplayName = displayName;
+        _currentLoadRawStage = "Opening game package...";
         _loadingProgressBar.Value = 0;
         _loadingProgressBar.IsAnimating = true;
         _loadingStopwatch.Restart();
-        RefreshLoadingDetailText();
+        ApplyLoadingOverlayLocalization();
 
-        Text = $"{displayName} - Loading...";
         _loadingOverlayPanel.Visible = true;
         _loadingOverlayPanel.BringToFront();
         UpdateLoadingOverlayLayout();
         _loadingAnimTimer.Start();
     }
+
+    private void ApplyLoadingOverlayLocalization()
+    {
+        if (!string.IsNullOrEmpty(_currentLoadTargetDisplayName))
+        {
+            _loadingTitleLabel.Text = StandaloneInputLocalization.Format("standalone.loading.titleTarget", _currentLoadTargetDisplayName);
+            if (_isLoading || _loadingOverlayPanel.Visible)
+            {
+                Text = StandaloneInputLocalization.Format("standalone.loading.windowTitle", _currentLoadTargetDisplayName);
+            }
+        }
+        else
+        {
+            _loadingTitleLabel.Text = StandaloneInputLocalization.Get("standalone.loading.titleDefault");
+        }
+
+        _loadingStageLabel.Text = string.IsNullOrEmpty(_currentLoadRawStage)
+            ? StandaloneInputLocalization.Get("standalone.loading.stage.preparing")
+            : LocalizeLoadingStage(_currentLoadRawStage);
+        RefreshLoadingDetailText();
+        if (_loadingOverlayPanel.Visible)
+        {
+            UpdateLoadingOverlayLayout();
+        }
+    }
+
+    private static string LocalizeLoadingStage(string rawStage) => rawStage switch
+    {
+        "Preparing runtime..." => StandaloneInputLocalization.Get("standalone.loading.stage.preparing"),
+        "Opening game package..." => StandaloneInputLocalization.Get("standalone.loading.stage.openingPackage"),
+        "Loading embedded bytecode..." => StandaloneInputLocalization.Get("standalone.loading.stage.embeddedBytecode"),
+        "Loading precompiled bytecode..." => StandaloneInputLocalization.Get("standalone.loading.stage.precompiledBytecode"),
+        "Attaching shared game package..." => StandaloneInputLocalization.Get("standalone.loading.stage.attachingPackage"),
+        "Loading configuration..." => StandaloneInputLocalization.Get("standalone.loading.stage.loadingConfig"),
+        "Loading CSV & resource metadata..." => StandaloneInputLocalization.Get("standalone.loading.stage.loadingCsv"),
+        "Loaded CSV & resource metadata" => StandaloneInputLocalization.Get("standalone.loading.stage.loadedCsv"),
+        "Using preloaded bytecode..." => StandaloneInputLocalization.Get("standalone.loading.stage.usingPreloaded"),
+        "Reading package bytecode..." => StandaloneInputLocalization.Get("standalone.loading.stage.readingBytecode"),
+        "Compiling ERB scripts..." => StandaloneInputLocalization.Get("standalone.loading.stage.compilingErb"),
+        "Allocating runtime variables..." => StandaloneInputLocalization.Get("standalone.loading.stage.allocatingVars"),
+        "Initializing engine, fonts & sprites..." => StandaloneInputLocalization.Get("standalone.loading.stage.initializingEngine"),
+        "Applying game data tables..." => StandaloneInputLocalization.Get("standalone.loading.stage.applyingTables"),
+        "Preparing dynamic expression evaluator..." => StandaloneInputLocalization.Get("standalone.loading.stage.preparingEval"),
+        "Configuring save storage..." => StandaloneInputLocalization.Get("standalone.loading.stage.configuringStorage"),
+        "Starting title sequence..." => StandaloneInputLocalization.Get("standalone.loading.stage.startingTitle"),
+        "Ready" => StandaloneInputLocalization.Get("standalone.loading.stage.ready"),
+        _ => rawStage,
+    };
 
     private void UpdateLoadingOverlayLayout()
     {
@@ -117,16 +167,20 @@ public sealed partial class MainForm
 
     private void UpdateLoadingProgress(GameLoadProgress report)
     {
-        bool stageChanged = !string.Equals(_loadingStageLabel.Text, report.Stage, StringComparison.Ordinal);
+        _currentLoadRawStage = report.Stage;
+        string localizedStage = LocalizeLoadingStage(report.Stage);
+        bool stageChanged = !string.Equals(_loadingStageLabel.Text, localizedStage, StringComparison.Ordinal);
         _currentLoadPercent = Math.Max(_currentLoadPercent, Math.Clamp(report.Percent, 0, 100));
         _currentLoadDetail = report.Detail;
         if (stageChanged)
         {
-            _loadingStageLabel.Text = report.Stage;
+            _loadingStageLabel.Text = localizedStage;
         }
 
         _loadingProgressBar.Value = _currentLoadPercent;
-        _statusLabel.Text = $"Loading {_currentLoadPercent}%";
+        _statusLabel.Text = StandaloneInputLocalization.Format(
+            "standalone.status.loadingPercent",
+            _currentLoadPercent.ToString(CultureInfo.InvariantCulture));
         RefreshLoadingDetailText();
 
         if (stageChanged ||
@@ -153,10 +207,11 @@ public sealed partial class MainForm
 
     private void RefreshLoadingDetailText()
     {
-        string elapsed = string.Create(CultureInfo.InvariantCulture, $"{_loadingStopwatch.Elapsed.TotalSeconds:0.0}s");
+        string pct = _currentLoadPercent.ToString(CultureInfo.InvariantCulture);
+        string elapsed = _loadingStopwatch.Elapsed.TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture);
         _loadingDetailLabel.Text = string.IsNullOrWhiteSpace(_currentLoadDetail)
-            ? $"{_currentLoadPercent}%  •  {elapsed}"
-            : $"{_currentLoadPercent}%  •  {_currentLoadDetail}  •  {elapsed}";
+            ? StandaloneInputLocalization.Format("standalone.loading.detail", pct, elapsed)
+            : StandaloneInputLocalization.Format("standalone.loading.detailWithInfo", pct, _currentLoadDetail, elapsed);
     }
 
     private async Task LoadTargetAsync(StandaloneLaunchTarget target, bool isDebugMode)
@@ -185,7 +240,8 @@ public sealed partial class MainForm
         previous?.Dispose();
 
         SetInputBarInteractiveEnabled(false);
-        _statusLabel.Text = "Loading 0%";
+        _nonSessionStatusKey = null;
+        _statusLabel.Text = StandaloneInputLocalization.Format("standalone.status.loadingPercent", "0");
         ShowLoadingOverlay(target);
 
         var progress = new Progress<GameLoadProgress>(report =>
@@ -237,7 +293,7 @@ public sealed partial class MainForm
                 HideLoadingOverlay();
                 _isLoading = false;
                 SetInputBarInteractiveEnabled(false);
-                _statusLabel.Text = "Canceled";
+                SetNonSessionStatus("standalone.status.canceled");
             }
         }
         catch (EmueraCompileException compileEx)
@@ -247,9 +303,11 @@ public sealed partial class MainForm
                 HideLoadingOverlay();
                 _isLoading = false;
                 SetInputBarInteractiveEnabled(false);
-                string report = StandaloneGameSession.FormatCompileDiagnostics(compileEx);
-                _statusLabel.Text = "Compilation failed";
-                using var dlg = new DiagnosticsDialog("Hypera Compiler Diagnostics", report);
+                string report = StandaloneGameSession.FormatCompileDiagnostics(compileEx, localize: true);
+                SetNonSessionStatus("standalone.status.compileFailed");
+                using var dlg = new DiagnosticsDialog(
+                    StandaloneInputLocalization.Get("standalone.dialog.compileDiagnostics.title"),
+                    report);
                 dlg.ShowDialog(this);
             }
         }
@@ -260,8 +318,10 @@ public sealed partial class MainForm
                 HideLoadingOverlay();
                 _isLoading = false;
                 SetInputBarInteractiveEnabled(false);
-                _statusLabel.Text = "Load failed";
-                using var dlg = new DiagnosticsDialog("Failed to Load Game", ex.ToString());
+                SetNonSessionStatus("standalone.status.loadFailed");
+                using var dlg = new DiagnosticsDialog(
+                    StandaloneInputLocalization.Get("standalone.dialog.loadFailed.title"),
+                    ex.ToString());
                 dlg.ShowDialog(this);
             }
         }

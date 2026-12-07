@@ -13,6 +13,7 @@
   </PropertyGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources\hypera.ico" LogicalName="Hypera.Standalone.hypera.ico" />
+    <EmbeddedResource Include="Locales\*.json" LogicalName="Hypera.Standalone.Locales.%(Filename)%(Extension)" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />

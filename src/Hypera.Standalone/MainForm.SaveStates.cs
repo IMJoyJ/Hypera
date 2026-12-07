@@ -1,7 +1,10 @@
 using System.Diagnostics;
 using System.Drawing;
+using System.Globalization;
 using System.Windows.Forms;
+using Hypera.Input.Models;
 using Hypera.Persistence;
+using Hypera.Views.WinForms;
 
 namespace Hypera.Standalone;
 
@@ -26,30 +29,30 @@ public sealed partial class MainForm
 
     private ToolStripMenuItem BuildSaveStateMenu()
     {
-        _saveStateMenu = new ToolStripMenuItem("&Save State");
+        _saveStateMenu = new ToolStripMenuItem(StandaloneInputLocalization.Get("standalone.menu.saveState"));
         _saveStateMenu.DropDownOpening += OnSaveStateMenuOpening;
 
-        _saveStateNowMenuItem = new ToolStripMenuItem("&Save State", null, OnSaveStateMenuClick)
+        _saveStateNowMenuItem = new ToolStripMenuItem(StandaloneInputLocalization.Get("standalone.menu.saveState.save"), null, OnSaveStateMenuClick)
         {
             ShowShortcutKeys = true,
             Enabled = false,
         };
-        _loadStateNowMenuItem = new ToolStripMenuItem("&Load State", null, OnLoadStateMenuClick)
+        _loadStateNowMenuItem = new ToolStripMenuItem(StandaloneInputLocalization.Get("standalone.menu.saveState.load"), null, OnLoadStateMenuClick)
         {
             ShowShortcutKeys = true,
             Enabled = false,
         };
-        _prevSlotMenuItem = new ToolStripMenuItem("&Previous Slot", null, OnPreviousSaveSlotClick)
+        _prevSlotMenuItem = new ToolStripMenuItem(StandaloneInputLocalization.Get("standalone.menu.saveState.prevSlot"), null, OnPreviousSaveSlotClick)
         {
             ShowShortcutKeys = true,
             Enabled = false,
         };
-        _nextSlotMenuItem = new ToolStripMenuItem("&Next Slot", null, OnNextSaveSlotClick)
+        _nextSlotMenuItem = new ToolStripMenuItem(StandaloneInputLocalization.Get("standalone.menu.saveState.nextSlot"), null, OnNextSaveSlotClick)
         {
             ShowShortcutKeys = true,
             Enabled = false,
         };
-        _openSaveStatesDirMenuItem = new ToolStripMenuItem("Open Save States Folder", null, OnOpenSaveStatesDirClick)
+        _openSaveStatesDirMenuItem = new ToolStripMenuItem(StandaloneInputLocalization.Get("standalone.menu.saveState.openFolder"), null, OnOpenSaveStatesDirClick)
         {
             Enabled = false,
         };
@@ -66,7 +69,7 @@ public sealed partial class MainForm
         {
             int slotIndex = i;
             var slotItem = new ToolStripMenuItem(
-                EscapeMenuText(StandaloneSaveStateController.FormatSlotMenuText(new SaveStateSlotInfo(slotIndex, Exists: false))),
+                EscapeMenuText(FormatLocalizedSlotMenuText(new SaveStateSlotInfo(slotIndex, Exists: false))),
                 null,
                 (_, _) => SelectSaveStateSlot(slotIndex))
             {
@@ -80,6 +83,26 @@ public sealed partial class MainForm
         _saveStateMenu.DropDownItems.Add(new ToolStripSeparator());
         _saveStateMenu.DropDownItems.Add(_openSaveStatesDirMenuItem);
         return _saveStateMenu;
+    }
+
+    private void ApplySaveStateLocalization()
+    {
+        _saveStateMenu.Text = StandaloneInputLocalization.Get("standalone.menu.saveState");
+        _saveStateNowMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.saveState.save");
+        _loadStateNowMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.saveState.load");
+        _prevSlotMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.saveState.prevSlot");
+        _nextSlotMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.saveState.nextSlot");
+        _openSaveStatesDirMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.saveState.openFolder");
+
+        for (int i = 0; i < _saveSlotMenuItems.Length; i++)
+        {
+            SaveStateSlotInfo info = _cachedSaveSlots is { } slots && i < slots.Count
+                ? slots[i]
+                : new SaveStateSlotInfo(i, Exists: false);
+            _saveSlotMenuItems[i].Text = EscapeMenuText(FormatLocalizedSlotMenuText(info));
+        }
+
+        UpdateSaveStateSlotBadge();
     }
 
     private void InitializeSaveStateUi()
@@ -100,7 +123,7 @@ public sealed partial class MainForm
             ForeColor = Color.FromArgb(156, 198, 242),
             BackColor = Color.FromArgb(26, 30, 38),
             Font = new Font("Segoe UI", 8.5f, FontStyle.Bold),
-            Text = "Slot --",
+            Text = StandaloneInputLocalization.Get("standalone.saveState.badgeEmpty"),
             Cursor = Cursors.Hand,
             TabStop = false,
             Margin = new Padding(4, 0, 4, 0),
@@ -109,7 +132,7 @@ public sealed partial class MainForm
         _saveSlotStatusLabel.MouseUp += OnSaveSlotBadgeMouseUp;
         _saveStateToolTip.SetToolTip(
             _saveSlotStatusLabel,
-            "Active Save State Slot (Click: Next, Right-Click: Previous | F2 Save, F4 Load, F6/F7 Switch)");
+            StandaloneInputLocalization.Format("standalone.saveState.tooltip", "F2", "F4", "F6", "F7"));
 
         _saveStateToastPanel = new Panel
         {
@@ -281,11 +304,9 @@ public sealed partial class MainForm
         UpdateSaveStateSlotBadge();
         ApplySlotCheckmarks(result.SlotIndex);
 
-        string toastMessage = result.Message;
-        if (_cachedSaveSlots is { } slots && (uint)result.SlotIndex < (uint)slots.Count)
-        {
-            toastMessage = StandaloneSaveStateController.FormatSlotMenuText(slots[result.SlotIndex]);
-        }
+        string toastMessage = _cachedSaveSlots is { } slots && (uint)result.SlotIndex < (uint)slots.Count
+            ? FormatLocalizedSlotMenuText(slots[result.SlotIndex])
+            : FormatLocalizedSaveStateActionToast(result, undoAvailable: false);
 
         ShowSaveStateToast(toastMessage, result.Status);
         SyncFocusForCurrentMode();
@@ -310,7 +331,7 @@ public sealed partial class MainForm
             }
 
             UpdateSaveStateSlotBadge();
-            ShowSaveStateToast(result.Message, result.Status);
+            ShowSaveStateToast(FormatLocalizedSaveStateActionToast(result, undoAvailable: false, isSave: true), result.Status);
             _ = RefreshSaveStateMenuSlotsAsync(session);
             SyncFocusForCurrentMode();
         }
@@ -318,7 +339,9 @@ public sealed partial class MainForm
         {
             if (!IsDisposed && ReferenceEquals(_session, session))
             {
-                ShowSaveStateToast($"Save state failed: {ex.Message}", StandaloneSaveStateActionStatus.Failed);
+                ShowSaveStateToast(
+                    StandaloneInputLocalization.Format("standalone.saveState.toast.saveFailed", ex.Message),
+                    StandaloneSaveStateActionStatus.Failed);
             }
         }
         finally
@@ -355,12 +378,16 @@ public sealed partial class MainForm
                 _skiaView.Invalidate();
                 OnEngineContentUpdated();
                 UpdateSaveStateSlotBadge();
-                ShowSaveStateToast(result.Message, result.Status);
+                ShowSaveStateToast(
+                    FormatLocalizedSaveStateActionToast(result, undoAvailable: session.Engine.CanUndo),
+                    result.Status);
                 _ = RefreshSaveStateMenuSlotsAsync(session);
             }
             else
             {
-                ShowSaveStateToast(result.Message, result.Status);
+                ShowSaveStateToast(
+                    FormatLocalizedSaveStateActionToast(result, undoAvailable: false),
+                    result.Status);
             }
 
             SyncFocusForCurrentMode();
@@ -369,7 +396,9 @@ public sealed partial class MainForm
         {
             if (!IsDisposed && ReferenceEquals(_session, session))
             {
-                ShowSaveStateToast($"Load state failed: {ex.Message}", StandaloneSaveStateActionStatus.Failed);
+                ShowSaveStateToast(
+                    StandaloneInputLocalization.Format("standalone.saveState.toast.loadFailed", ex.Message),
+                    StandaloneSaveStateActionStatus.Failed);
             }
         }
         finally
@@ -404,7 +433,7 @@ public sealed partial class MainForm
         int activeSlot = session.SaveStates.ActiveSlot;
         for (int i = 0; i < _saveSlotMenuItems.Length && i < slots.Count; i++)
         {
-            _saveSlotMenuItems[i].Text = EscapeMenuText(StandaloneSaveStateController.FormatSlotMenuText(slots[i]));
+            _saveSlotMenuItems[i].Text = EscapeMenuText(FormatLocalizedSlotMenuText(slots[i]));
             _saveSlotMenuItems[i].Checked = i == activeSlot;
         }
     }
@@ -412,11 +441,14 @@ public sealed partial class MainForm
     private void UpdateSaveStateSlotBadge()
     {
         string text = _session is { } session
-            ? StandaloneSaveStateController.FormatSlotBadge(session.SaveStates.ActiveSlot)
-            : "Slot --";
+            ? StandaloneInputLocalization.Format(
+                "standalone.saveState.badge",
+                session.SaveStates.ActiveSlot.ToString(CultureInfo.InvariantCulture))
+            : StandaloneInputLocalization.Get("standalone.saveState.badgeEmpty");
         if (!string.Equals(_saveSlotStatusLabel.Text, text, StringComparison.Ordinal))
         {
             _saveSlotStatusLabel.Text = text;
+            UpdateSaveSlotStatusWidth(MathF.Max(1f, DeviceDpi / 96f));
         }
     }
 
@@ -445,11 +477,131 @@ public sealed partial class MainForm
 
     private void UpdateSaveSlotStatusWidth(float dpiScale)
     {
-        int slotW = (int)MathF.Round(66f * dpiScale);
+        int minW = (int)MathF.Round(66f * dpiScale);
+        Size textSize = TextRenderer.MeasureText(
+            _saveSlotStatusLabel.Text,
+            _saveSlotStatusLabel.Font,
+            new Size(int.MaxValue, int.MaxValue),
+            TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
+        int slotW = Math.Max(minW, textSize.Width + (int)MathF.Round(14f * dpiScale));
         if (_saveSlotStatusLabel.Width != slotW)
         {
             _saveSlotStatusLabel.Width = slotW;
         }
+    }
+
+    private static string FormatLocalizedSlotMenuText(SaveStateSlotInfo info)
+    {
+        string slot = info.SlotIndex.ToString(CultureInfo.InvariantCulture);
+        if (!info.Exists)
+        {
+            return StandaloneInputLocalization.Format("standalone.saveState.slot.empty", slot);
+        }
+
+        if (info.IsCorrupt || info.Metadata is null)
+        {
+            return StandaloneInputLocalization.Format("standalone.saveState.slot.corrupt", slot);
+        }
+
+        DateTimeOffset localTime = TimeZoneInfo.ConvertTime(info.Metadata.SavedAtUtc, TimeZoneInfo.Local);
+        string stamp = localTime.ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+        string summary = TruncateSaveStateSummary(info.Metadata.Summary, maxLength: 42);
+        return string.IsNullOrEmpty(summary)
+            ? StandaloneInputLocalization.Format("standalone.saveState.slot.entry", slot, stamp)
+            : StandaloneInputLocalization.Format("standalone.saveState.slot.entrySummary", slot, stamp, summary);
+    }
+
+    private string FormatLocalizedSaveStateActionToast(
+        StandaloneSaveStateActionResult result,
+        bool undoAvailable,
+        bool isSave = false)
+    {
+        string slot = result.SlotIndex.ToString(CultureInfo.InvariantCulture);
+        string summary = TruncateSaveStateSummary(result.Metadata?.Summary, maxLength: 36);
+
+        return result.Status switch
+        {
+            StandaloneSaveStateActionStatus.SlotSwitched =>
+                StandaloneInputLocalization.Format("standalone.saveState.toast.selected", slot),
+
+            StandaloneSaveStateActionStatus.Saved => string.IsNullOrEmpty(summary)
+                ? StandaloneInputLocalization.Format("standalone.saveState.toast.saved", slot, FormatSaveStateBytes(result.StoredBytes))
+                : StandaloneInputLocalization.Format("standalone.saveState.toast.savedSummary", slot, FormatSaveStateBytes(result.StoredBytes), summary),
+
+            StandaloneSaveStateActionStatus.Loaded => FormatLoadedSlotToast(slot, summary, undoAvailable),
+
+            StandaloneSaveStateActionStatus.SlotEmpty =>
+                StandaloneInputLocalization.Format("standalone.saveState.toast.slotEmpty", slot),
+
+            StandaloneSaveStateActionStatus.ModuleFingerprintMismatch =>
+                StandaloneInputLocalization.Format("standalone.saveState.toast.mismatch", slot),
+
+            StandaloneSaveStateActionStatus.CorruptSlot =>
+                StandaloneInputLocalization.Format("standalone.saveState.toast.corrupt", slot, ExtractSaveStateErrorDetail(result)),
+
+            _ => isSave
+                ? StandaloneInputLocalization.Format("standalone.saveState.toast.saveFailed", ExtractSaveStateErrorDetail(result))
+                : StandaloneInputLocalization.Format("standalone.saveState.toast.loadSlotFailed", slot, ExtractSaveStateErrorDetail(result)),
+        };
+    }
+
+    private string FormatLoadedSlotToast(string slot, string summary, bool undoAvailable)
+    {
+        if (undoAvailable)
+        {
+            string undoKey = WinFormsKeyMapper.FormatShortcutDisplay(_skiaView.EffectiveInputBindings, GameAction.Undo);
+            if (!string.IsNullOrEmpty(undoKey))
+            {
+                return string.IsNullOrEmpty(summary)
+                    ? StandaloneInputLocalization.Format("standalone.saveState.toast.loadedUndo", slot, undoKey)
+                    : StandaloneInputLocalization.Format("standalone.saveState.toast.loadedSummaryUndo", slot, summary, undoKey);
+            }
+        }
+
+        return string.IsNullOrEmpty(summary)
+            ? StandaloneInputLocalization.Format("standalone.saveState.toast.loaded", slot)
+            : StandaloneInputLocalization.Format("standalone.saveState.toast.loadedSummary", slot, summary);
+    }
+
+    private static string ExtractSaveStateErrorDetail(StandaloneSaveStateActionResult result)
+    {
+        int colon = result.Message.IndexOf(": ", StringComparison.Ordinal);
+        if (colon >= 0 && colon + 2 < result.Message.Length)
+        {
+            return result.Message[(colon + 2)..];
+        }
+
+        return result.FailureReason != SaveStateRestoreFailureReason.None
+            ? result.FailureReason.ToString()
+            : result.Message;
+    }
+
+    private static string FormatSaveStateBytes(long bytes)
+    {
+        if (bytes >= 1024 * 1024)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{bytes / 1048576.0:0.0} MB");
+        }
+
+        if (bytes >= 1024)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{bytes / 1024.0:0.0} KB");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{bytes} B");
+    }
+
+    private static string TruncateSaveStateSummary(string? summary, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(summary))
+        {
+            return string.Empty;
+        }
+
+        string singleLine = summary.Replace('\r', ' ').Replace('\n', ' ').Trim();
+        return singleLine.Length <= maxLength
+            ? singleLine
+            : string.Concat(singleLine.AsSpan(0, Math.Max(1, maxLength - 1)).TrimEnd(), "\u2026");
     }
 
     private void ShowSaveStateToast(string message, StandaloneSaveStateActionStatus status)

@@ -332,29 +332,50 @@ public sealed class StandaloneGameSession : IDisposable
     public string BuildRuntimeInfoText()
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"Title:              {GetEffectiveWindowTitle()}");
-        sb.AppendLine($"Target Kind:        {Target.Kind}");
-        sb.AppendLine($"Target Path:        {Target.Path}");
-        sb.AppendLine($"Overlay Directory:  {Target.OverlayDirectory ?? "(disabled)"}");
-        sb.AppendLine($"Save Directory:     {Target.SaveDirectory}");
-        sb.AppendLine($"Save State GameKey: {SaveStates.GameKey}");
-        sb.AppendLine($"Save States Dir:    {SaveStates.GameSaveStateDirectory}");
-        sb.AppendLine($"Load Mode:          {(Host.LoadedFromPrebuiltBytecode ? "Precompiled .heb bytecode" : "Compiled from ERB source")}");
-        sb.AppendLine($"Load Time:          {LoadElapsedMs} ms");
-        sb.AppendLine($"Functions:          {Host.Module.Functions.Length:N0}");
-        sb.AppendLine($"Instructions:       {Host.Module.Instructions.Length:N0}");
-        sb.AppendLine($"Static Variables:   {Host.Module.StaticVariables.Length:N0}");
-        sb.AppendLine($"Defined Macros:     {Host.Module.DefinedMacros.Length:N0}");
-        sb.AppendLine($"Logical Viewport:   {Engine.Viewport.LogicalWidth} x {Engine.Viewport.LogicalHeight} (Font {Engine.Options.FontName} {Engine.Options.FontSize}px / LineH {Engine.Options.LineHeight}px)");
-        sb.AppendLine($"Custom VFS Fonts:   {Engine.Fonts.CustomFontCount} ({string.Join(", ", Engine.Fonts.CustomFamilyNames)})");
-        sb.AppendLine($"Loaded Sprites:     {Engine.Sprites.Count:N0}");
-        sb.AppendLine($"Audio Hardware:     {(AudioDriver?.IsHardwareAttached == true ? "Attached (WinMM 48kHz Stereo)" : "Silent / Headless")}");
-        sb.AppendLine($"CALLSHARP Plugins:  {PluginManager?.LoadedAssemblyCount ?? 0} assembly(s)");
-        sb.AppendLine($"Console Lines:      {Engine.ConsoleBuffer.LineCount} logical / {Engine.ConsoleBuffer.PhysicalLineCount} physical (MaxLog {Engine.Options.MaxLog})");
+        string overlay = Target.OverlayDirectory ?? StandaloneInputLocalization.Get("standalone.runtimeInfo.overlayDisabled");
+        string loadMode = Host.LoadedFromPrebuiltBytecode
+            ? StandaloneInputLocalization.Get("standalone.runtimeInfo.loadModePrebuilt")
+            : StandaloneInputLocalization.Get("standalone.runtimeInfo.loadModeCompiled");
+        string audio = AudioDriver?.IsHardwareAttached == true
+            ? StandaloneInputLocalization.Get("standalone.runtimeInfo.audioAttached")
+            : StandaloneInputLocalization.Get("standalone.runtimeInfo.audioSilent");
+
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.title", GetEffectiveWindowTitle()));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.targetKind", Target.Kind.ToString()));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.targetPath", Target.Path));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.overlayDir", overlay));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.saveDir", Target.SaveDirectory));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.gameKey", SaveStates.GameKey));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.saveStatesDir", SaveStates.GameSaveStateDirectory));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.loadMode", loadMode));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.loadTime", LoadElapsedMs.ToString(CultureInfo.InvariantCulture)));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.functions", Host.Module.Functions.Length.ToString("N0", CultureInfo.InvariantCulture)));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.instructions", Host.Module.Instructions.Length.ToString("N0", CultureInfo.InvariantCulture)));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.staticVars", Host.Module.StaticVariables.Length.ToString("N0", CultureInfo.InvariantCulture)));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.definedMacros", Host.Module.DefinedMacros.Length.ToString("N0", CultureInfo.InvariantCulture)));
+        sb.AppendLine(StandaloneInputLocalization.Format(
+            "standalone.runtimeInfo.logicalViewport",
+            Engine.Viewport.LogicalWidth.ToString(CultureInfo.InvariantCulture),
+            Engine.Viewport.LogicalHeight.ToString(CultureInfo.InvariantCulture),
+            Engine.Options.FontName,
+            Engine.Options.FontSize.ToString(CultureInfo.InvariantCulture),
+            Engine.Options.LineHeight.ToString(CultureInfo.InvariantCulture)));
+        sb.AppendLine(StandaloneInputLocalization.Format(
+            "standalone.runtimeInfo.customFonts",
+            Engine.Fonts.CustomFontCount.ToString(CultureInfo.InvariantCulture),
+            string.Join(", ", Engine.Fonts.CustomFamilyNames)));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.loadedSprites", Engine.Sprites.Count.ToString("N0", CultureInfo.InvariantCulture)));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.audioHardware", audio));
+        sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.plugins", (PluginManager?.LoadedAssemblyCount ?? 0).ToString(CultureInfo.InvariantCulture)));
+        sb.AppendLine(StandaloneInputLocalization.Format(
+            "standalone.runtimeInfo.consoleLines",
+            Engine.ConsoleBuffer.LineCount.ToString(CultureInfo.InvariantCulture),
+            Engine.ConsoleBuffer.PhysicalLineCount.ToString(CultureInfo.InvariantCulture),
+            Engine.Options.MaxLog.ToString(CultureInfo.InvariantCulture)));
         return sb.ToString();
     }
 
-    public static string FormatCompileDiagnostics(EmueraCompileException ex)
+    public static string FormatCompileDiagnostics(EmueraCompileException ex, bool localize = false)
     {
         IReadOnlyList<Diagnostic> diagnostics = ex.Diagnostics;
         var ordered = diagnostics
@@ -372,9 +393,15 @@ public sealed class StandaloneGameSession : IDisposable
             .Count();
 
         var sb = new StringBuilder();
-        sb.AppendLine(string.Create(
-            CultureInfo.InvariantCulture,
-            $"Compilation failed: {errorCount} error(s), {warningCount} warning(s) across {fileCount} file(s)."));
+        sb.AppendLine(localize
+            ? StandaloneInputLocalization.Format(
+                "standalone.runtimeInfo.compileSummary",
+                errorCount.ToString(CultureInfo.InvariantCulture),
+                warningCount.ToString(CultureInfo.InvariantCulture),
+                fileCount.ToString(CultureInfo.InvariantCulture))
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"Compilation failed: {errorCount} error(s), {warningCount} warning(s) across {fileCount} file(s)."));
         sb.AppendLine(new string('-', 72));
         foreach (Diagnostic d in ordered)
         {
@@ -384,17 +411,21 @@ public sealed class StandaloneGameSession : IDisposable
         return sb.ToString();
     }
 
-    public static string FormatRuntimeFault(Exception ex, EmueraEngine engine)
+    public static string FormatRuntimeFault(Exception ex, EmueraEngine engine, bool localize = false)
     {
         var sb = new StringBuilder();
-        sb.AppendLine($"Runtime Fault: {ex.GetType().Name}");
+        sb.AppendLine(localize
+            ? StandaloneInputLocalization.Format("standalone.fault.header", ex.GetType().Name)
+            : $"Runtime Fault: {ex.GetType().Name}");
         sb.AppendLine(ex.Message);
 
         IReadOnlyList<SourceLocation> trace = engine.GetSourceStackTrace();
         if (trace.Count > 0)
         {
             sb.AppendLine();
-            sb.AppendLine("ERB Call Stack:");
+            sb.AppendLine(localize
+                ? StandaloneInputLocalization.Get("standalone.fault.erbStack")
+                : "ERB Call Stack:");
             foreach (SourceLocation loc in trace)
             {
                 sb.AppendLine($"  at {loc.DisplayName}:{loc.LineNo}");
@@ -402,7 +433,9 @@ public sealed class StandaloneGameSession : IDisposable
         }
 
         sb.AppendLine();
-        sb.AppendLine("CLR Stack Trace:");
+        sb.AppendLine(localize
+            ? StandaloneInputLocalization.Get("standalone.fault.clrStack")
+            : "CLR Stack Trace:");
         sb.AppendLine(ex.ToString());
         return sb.ToString();
     }
