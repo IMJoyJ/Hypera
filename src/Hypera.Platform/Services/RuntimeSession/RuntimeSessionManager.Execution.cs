@@ -141,13 +141,60 @@ public sealed partial class RuntimeSessionManager
 
             VirtualConsoleBuffer buffer = session.Host.Engine.ConsoleBuffer;
             int prevOffset = buffer.ScrollOffsetLines;
-            buffer.ScrollOffsetLines = scrollToBottom ? 0 : buffer.ScrollOffsetLines + deltaLines;
+            int nextOffset = scrollToBottom
+                ? 0
+                : (int)Math.Clamp((long)prevOffset + deltaLines, 0L, buffer.MaxScrollOffsetLines);
+            buffer.ScrollOffsetLines = nextOffset;
             if (buffer.ScrollOffsetLines != prevOffset)
             {
+                session.InvalidateFocusableTargetsCache();
                 session.PublishSyntheticFrameLocked(DisplayFrameReason.Manual);
             }
 
             return session.BuildSnapshot();
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+    }
+
+    public async Task<bool> SetSessionScrollOffsetAsync(
+        Guid sessionId,
+        Guid userId,
+        int scrollOffsetLines,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_sessionsById.TryGetValue(sessionId, out ManagedSession? session) || session.IsDisposed)
+        {
+            return false;
+        }
+
+        EnsureSessionOwner(session, userId);
+
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (session.IsDisposed)
+            {
+                return false;
+            }
+
+            session.Touch();
+
+            VirtualConsoleBuffer buffer = session.Host.Engine.ConsoleBuffer;
+            int prevOffset = buffer.ScrollOffsetLines;
+            int clamped = Math.Clamp(scrollOffsetLines, 0, buffer.MaxScrollOffsetLines);
+            buffer.ScrollOffsetLines = clamped;
+            if (buffer.ScrollOffsetLines != prevOffset)
+            {
+                session.InvalidateFocusableTargetsCache();
+                session.PublishSyntheticFrameLocked(DisplayFrameReason.Manual);
+                return true;
+            }
+
+            return false;
         }
         finally
         {

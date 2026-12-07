@@ -178,7 +178,8 @@ public sealed partial class RuntimeSessionManager
             }
 
             EmueraEngine engine = Host.Engine;
-            IReadOnlyList<ConsoleFocusableTarget> rawTargets = ConsoleButtonNavigator.CollectTargets(
+            IReadOnlyList<ConsoleFocusableTarget> rawTargets = ConsoleButtonNavigator.CollectActiveTargets(
+                engine.ConsoleBuffer,
                 scene,
                 engine.Graphics,
                 engine.Sprites,
@@ -222,6 +223,7 @@ public sealed partial class RuntimeSessionManager
                 }
 
                 LogicalRect bounds = target.Bounds;
+                LogicalRect drawBounds = target.EffectiveDrawBounds;
                 LogicalPoint activation = target.ActivationPoint;
                 result[i] = new FocusableTargetDto(
                     Key: key,
@@ -236,7 +238,13 @@ public sealed partial class RuntimeSessionManager
                     ActivationY: activation.Y,
                     IsCbg: isCbg,
                     CbgValue: cbgValue,
-                    TooltipText: target.TooltipText);
+                    TooltipText: target.TooltipText,
+                    IsVisible: target.IsVisible,
+                    PreferredScrollOffsetLines: target.PreferredScrollOffsetLines,
+                    DrawLeft: drawBounds.X,
+                    DrawTop: drawBounds.Y,
+                    DrawWidth: drawBounds.Width,
+                    DrawHeight: drawBounds.Height);
             }
 
             return result;

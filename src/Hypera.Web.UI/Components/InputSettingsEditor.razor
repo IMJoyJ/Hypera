@@ -103,6 +103,24 @@
                 <MudText Typo="Typo.caption" Color="Color.Secondary" Class="d-block">
                     @Ui.T("settings.input.osk.useWhenUsingMouseHint")
                 </MudText>
+
+                <MudDivider Class="my-3" />
+
+                <MudText Typo="Typo.subtitle2" Style="font-weight: 600;" Class="mb-2">
+                    @Ui.T("settings.input.scroll.section")
+                </MudText>
+                <MudNumericField T="int"
+                                 @bind-Value="_draft.MouseWheelScrollLines"
+                                 Label="@Ui.T("settings.input.scroll.mouseWheelLines")"
+                                 Min="InputPreferences.MinMouseWheelScrollLines"
+                                 Max="InputPreferences.MaxMouseWheelScrollLines"
+                                 Step="1"
+                                 Variant="Variant.Outlined"
+                                 Margin="Margin.Dense"
+                                 Style="max-width: 260px;" />
+                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mt-1 d-block">
+                    @Ui.T("settings.input.scroll.mouseWheelLinesHint")
+                </MudText>
             </MudPaper>
 
             @* 2. Gamepad Settings *@

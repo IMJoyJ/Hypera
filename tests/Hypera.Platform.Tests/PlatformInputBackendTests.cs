@@ -109,6 +109,7 @@ public sealed class PlatformInputBackendTests
             Assert.Equal(KeyboardInputMode.Legacy, initial.KeyboardMode);
             Assert.Equal(GamepadLayoutPreset.Xbox, initial.GamepadLayout);
             Assert.Equal(InputPreferences.DefaultAnalogDeadzone, initial.AnalogDeadzone);
+            Assert.Equal(InputPreferences.DefaultMouseWheelScrollLines, initial.MouseWheelScrollLines);
             Assert.False(initial.UseVirtualKeyboardWhenUsingMouse);
             Assert.Null(initial.KeyboardOverrides);
             Assert.Null(initial.GamepadOverrides);
@@ -127,6 +128,7 @@ public sealed class PlatformInputBackendTests
                 AnalogDeadzone = 9.9f,
                 VirtualCursorSpeed = 12_000f,
                 ScrollLinesPerStep = 99,
+                MouseWheelScrollLines = 99,
                 UseVirtualKeyboardWhenUsingMouse = true,
                 FocusWrapAround = false,
             };
@@ -142,6 +144,7 @@ public sealed class PlatformInputBackendTests
             Assert.Equal(InputPreferences.MaxAnalogDeadzone, saved.AnalogDeadzone);
             Assert.Equal(InputPreferences.MaxVirtualCursorSpeed, saved.VirtualCursorSpeed);
             Assert.Equal(20, saved.ScrollLinesPerStep);
+            Assert.Equal(InputPreferences.MaxMouseWheelScrollLines, saved.MouseWheelScrollLines);
 
             // Round-trip via IAuthService and via AppUser entity helper.
             InputPreferences reloaded = await auth.GetInputPreferencesAsync(legacyUserId);
@@ -150,6 +153,7 @@ public sealed class PlatformInputBackendTests
             Assert.Equal(InputPreferences.MaxAnalogDeadzone, reloaded.AnalogDeadzone);
             Assert.Equal(InputPreferences.MaxVirtualCursorSpeed, reloaded.VirtualCursorSpeed);
             Assert.Equal(20, reloaded.ScrollLinesPerStep);
+            Assert.Equal(InputPreferences.MaxMouseWheelScrollLines, reloaded.MouseWheelScrollLines);
             Assert.True(reloaded.UseVirtualKeyboardWhenUsingMouse);
             Assert.False(reloaded.FocusWrapAround);
             Assert.NotNull(reloaded.KeyboardOverrides);
@@ -319,6 +323,126 @@ public sealed class PlatformInputBackendTests
         FocusableTargetDto doneBtn = Assert.Single(state3.FocusableTargets);
         Assert.False(doneBtn.IsCbg);
         Assert.Equal("99", doneBtn.DisplayValue);
+    }
+
+    [Fact]
+    public async Task FocusableTargets_IncludesOffScreenActiveTargets_ShiftsWithScroll_AndSetScrollOffsetClampsAndEnforcesOwner()
+    {
+        const string erb =
+            """
+            @SYSTEM_TITLE
+            PRINTBUTTON "[101] TopButton", 101
+            PRINTL
+            FOR LOCAL, 0, 80
+                PRINTFORML Filler line {LOCAL}
+            NEXT
+            PRINTBUTTON "[202] BottomButton", 202
+            PRINTL
+            INPUT
+            PRINTFORML CHOSEN={RESULT}
+            INPUT
+            QUIT
+            """;
+
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+        AppUser owner = (await ws.Auth.RegisterAsync("scrollowner", "OwnerPass1!")).User!;
+        AppUser other = (await ws.Auth.RegisterAsync("scrollother", "OtherPass1!")).User!;
+        GameApp app = await ws.Catalog.CreateAppAsync(owner.Id, "ScrollFocusGame");
+
+        using MemoryStream zip = CreateErbGameZip(erb);
+        await ws.UploadAndPublishAsync(owner.Id, owner.Id, app.Id, "v1.0", "ja", zip);
+
+        RuntimeSessionSnapshot started = await ws.Sessions.StartSessionAsync(owner.Id, app.Id);
+        Guid sid = started.Summary.SessionId;
+
+        using ISessionFrameSubscription sub = ws.Sessions.SubscribeSessionFrames(sid, owner.Id);
+
+        // At ScrollOffsetLines == 0: bottom button is visible; top button is active but off-screen above.
+        RuntimeSessionRenderState? atBottom = await ws.Sessions.GetSessionRenderStateAsync(sid, owner.Id);
+        Assert.NotNull(atBottom);
+        Assert.Equal(0, atBottom!.ScrollOffsetLines);
+        Assert.True(atBottom.MaxScrollOffsetLines > 10, $"Expected scrollback, got {atBottom.MaxScrollOffsetLines}");
+
+        FocusableTargetDto topAtBottom = Assert.Single(atBottom.FocusableTargets, t => t.DisplayValue == "101");
+        FocusableTargetDto bottomAtBottom = Assert.Single(atBottom.FocusableTargets, t => t.DisplayValue == "202");
+
+        Assert.False(topAtBottom.IsVisible);
+        Assert.True(topAtBottom.Top < 0f);
+        Assert.NotNull(topAtBottom.DrawTop);
+        Assert.True(topAtBottom.PreferredScrollOffsetLines is > 0);
+        int revealTop = topAtBottom.PreferredScrollOffsetLines!.Value;
+        Assert.InRange(revealTop, 1, atBottom.MaxScrollOffsetLines);
+
+        Assert.True(bottomAtBottom.IsVisible);
+        Assert.Null(bottomAtBottom.PreferredScrollOffsetLines);
+        Assert.NotNull(bottomAtBottom.DrawLeft);
+        Assert.NotNull(bottomAtBottom.DrawTop);
+        Assert.NotNull(bottomAtBottom.DrawWidth);
+        Assert.NotNull(bottomAtBottom.DrawHeight);
+
+        // Backward-compatible legacy JSON without trailing fields defaults IsVisible=true and nullable fields to null.
+        const string legacyJson = """{"Key":"html:0:1","DisplayValue":"1","Left":1,"Top":2,"Width":30,"Height":18,"CenterX":16,"CenterY":11,"ActivationX":16,"ActivationY":11,"IsCbg":false}""";
+        FocusableTargetDto? legacyDto = JsonSerializer.Deserialize<FocusableTargetDto>(legacyJson);
+        Assert.NotNull(legacyDto);
+        Assert.True(legacyDto!.IsVisible);
+        Assert.Null(legacyDto.PreferredScrollOffsetLines);
+        Assert.Null(legacyDto.DrawTop);
+
+        // Non-owner MUST be rejected with UnauthorizedAccessException; unknown session returns false.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(
+            () => ws.Sessions.SetSessionScrollOffsetAsync(sid, other.Id, revealTop));
+        Assert.False(await ws.Sessions.SetSessionScrollOffsetAsync(Guid.NewGuid(), owner.Id, revealTop));
+
+        int computesBeforeScroll = ws.SessionManager.GetFocusableTargetsComputeCount(sid);
+
+        // Relative scroll up moves visible coordinates and forces fresh FocusableTargets computation.
+        await ws.Sessions.ScrollSessionAsync(sid, owner.Id, deltaLines: 2);
+        RuntimeSessionRenderState? afterRelative = await ws.Sessions.GetSessionRenderStateAsync(sid, owner.Id);
+        Assert.NotNull(afterRelative);
+        Assert.Equal(2, afterRelative!.ScrollOffsetLines);
+        Assert.Equal(computesBeforeScroll + 1, ws.SessionManager.GetFocusableTargetsComputeCount(sid));
+        FocusableTargetDto bottomAfterRel = Assert.Single(afterRelative.FocusableTargets, t => t.Key == bottomAtBottom.Key);
+        Assert.True(bottomAfterRel.Top > bottomAtBottom.Top);
+        Assert.True(bottomAfterRel.DrawTop!.Value > bottomAtBottom.DrawTop!.Value);
+
+        // SetSessionScrollOffsetAsync clamps > MaxScrollOffsetLines and < 0 cleanly.
+        Assert.True(await ws.Sessions.SetSessionScrollOffsetAsync(sid, owner.Id, 999_999));
+        RuntimeSessionRenderState? clampedHigh = await ws.Sessions.GetSessionRenderStateAsync(sid, owner.Id);
+        Assert.Equal(atBottom.MaxScrollOffsetLines, clampedHigh!.ScrollOffsetLines);
+        Assert.False(await ws.Sessions.SetSessionScrollOffsetAsync(sid, owner.Id, 999_999));
+
+        Assert.True(await ws.Sessions.SetSessionScrollOffsetAsync(sid, owner.Id, -42));
+        RuntimeSessionRenderState? clampedLow = await ws.Sessions.GetSessionRenderStateAsync(sid, owner.Id);
+        Assert.Equal(0, clampedLow!.ScrollOffsetLines);
+        Assert.False(await ws.Sessions.SetSessionScrollOffsetAsync(sid, owner.Id, 0));
+
+        // Drain any queued frame signals, then reveal top button via SetSessionScrollOffsetAsync and assert frame push.
+        while (sub.Frames.TryRead(out _)) { }
+        Assert.True(await ws.Sessions.SetSessionScrollOffsetAsync(sid, owner.Id, revealTop));
+        Assert.True(sub.Frames.TryRead(out SessionFrameSignal? scrollSignal));
+        Assert.Equal(sid, scrollSignal!.SessionId);
+
+        RuntimeSessionRenderState? revealedState = await ws.Sessions.GetSessionRenderStateAsync(sid, owner.Id);
+        Assert.NotNull(revealedState);
+        Assert.Equal(revealTop, revealedState!.ScrollOffsetLines);
+
+        FocusableTargetDto topRevealed = Assert.Single(revealedState.FocusableTargets, t => t.Key == topAtBottom.Key);
+        FocusableTargetDto bottomOffScreen = Assert.Single(revealedState.FocusableTargets, t => t.Key == bottomAtBottom.Key);
+        Assert.True(topRevealed.IsVisible);
+        Assert.True(topRevealed.Top > topAtBottom.Top);
+        Assert.True(topRevealed.DrawTop!.Value > topAtBottom.DrawTop!.Value);
+        Assert.False(bottomOffScreen.IsVisible);
+        Assert.NotNull(bottomOffScreen.PreferredScrollOffsetLines);
+        Assert.True(bottomOffScreen.PreferredScrollOffsetLines!.Value < revealTop);
+
+        // Clicking fresh visible ActivationX/ActivationY after reveal submits button 101!
+        SessionHitTestActionResult click = await ws.Sessions.HitTestAndClickAsync(
+            sid, owner.Id, topRevealed.ActivationX, topRevealed.ActivationY, mouseButton: 1);
+        Assert.True(click.InputSubmitted);
+        RuntimeSessionSnapshot bottomAfterClick = await ws.Sessions.ScrollSessionAsync(sid, owner.Id, 0, scrollToBottom: true);
+        Assert.Contains(
+            bottomAfterClick.Display.Operations,
+            op => op.Text is not null && op.Text.Contains("CHOSEN=101", StringComparison.Ordinal));
     }
 
     [Fact]

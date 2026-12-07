@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using Hypera.Input.Models;
 using Hypera.Platform.Services;
 using Hypera.Rendering;
 using Hypera.Runtime;
@@ -155,16 +156,26 @@ public partial class PlayStage
 
     private async Task OnStageWheelAsync(WheelEventArgs e)
     {
-        if (_busy || _renderState is null || !Ui.IsAuthenticated || _renderState.MaxScrollOffsetLines <= 0)
+        if (_busy || _renderState is null || !Ui.IsAuthenticated || _renderState.MaxScrollOffsetLines <= 0 || e.DeltaY == 0)
         {
             return;
         }
 
-        int deltaLines = e.DeltaY < 0 ? 3 : -3;
+        int step = Math.Clamp(
+            _inputPreferences.MouseWheelScrollLines,
+            InputPreferences.MinMouseWheelScrollLines,
+            InputPreferences.MaxMouseWheelScrollLines);
+        int deltaLines = e.DeltaY < 0 ? step : -step;
         try
         {
-            await SessionManager.ScrollSessionAsync(_renderState.Summary.SessionId, Ui.CurrentUser!.Id, deltaLines);
-            await RefreshRenderStateAsync(_renderState.Summary.SessionId);
+            Guid sid = _renderState.Summary.SessionId;
+            int prevOffset = _renderState.ScrollOffsetLines;
+            int clampedTarget = (int)Math.Clamp((long)prevOffset + deltaLines, 0L, _renderState.MaxScrollOffsetLines);
+            RuntimeSessionSnapshot snap = await SessionManager.ScrollSessionAsync(sid, Ui.CurrentUser!.Id, deltaLines);
+            if (snap.Display.FrameSequence > _renderState.FrameSequence || clampedTarget != prevOffset)
+            {
+                await RefreshRenderStateAsync(sid);
+            }
         }
         catch
         {

@@ -50,6 +50,41 @@
         return targetTop(t) + (targetHeight(t) * 0.5);
     }
 
+    function isTargetVisible(t) {
+        return !!t && t.isVisible !== false;
+    }
+
+    function targetDrawLeft(t) {
+        return typeof t.drawLeft === "number" ? t.drawLeft : targetLeft(t);
+    }
+
+    function targetDrawTop(t) {
+        return typeof t.drawTop === "number" ? t.drawTop : targetTop(t);
+    }
+
+    function targetDrawWidth(t) {
+        return typeof t.drawWidth === "number" ? t.drawWidth : targetWidth(t);
+    }
+
+    function targetDrawHeight(t) {
+        return typeof t.drawHeight === "number" ? t.drawHeight : targetHeight(t);
+    }
+
+    function targetDrawCenterX(t) {
+        return targetDrawLeft(t) + (targetDrawWidth(t) * 0.5);
+    }
+
+    function targetDrawCenterY(t) {
+        return targetDrawTop(t) + (targetDrawHeight(t) * 0.5);
+    }
+
+    function getRevealScrollOffset(t) {
+        if (!t || typeof t.preferredScrollOffsetLines !== "number" || !Number.isFinite(t.preferredScrollOffsetLines)) {
+            return null;
+        }
+        return Math.max(0, Math.trunc(t.preferredScrollOffsetLines));
+    }
+
     function targetMatches(a, b) {
         if (!a || !b) {
             return false;
@@ -115,6 +150,15 @@
             return null;
         }
 
+        // Prefer visible targets (isVisible !== false); fall back to all only when zero visible exist.
+        let requireVisible = false;
+        for (let i = 0; i < targets.length; i++) {
+            if (isTargetVisible(targets[i])) {
+                requireVisible = true;
+                break;
+            }
+        }
+
         let bestContaining = null;
         let bestContainingArea = Infinity;
 
@@ -124,6 +168,9 @@
 
         for (let i = 0; i < targets.length; i++) {
             const target = targets[i];
+            if (requireVisible && !isTargetVisible(target)) {
+                continue;
+            }
             if (rectContains(target, logicalX, logicalY)) {
                 const area = targetWidth(target) * targetHeight(target);
                 if (area < bestContainingArea) {
@@ -426,8 +473,8 @@
 
         const prevCbg = !!previous.isCbg;
         const prevVal = previous.displayValue || "";
-        const prevCx = targetCenterX(previous);
-        const prevCy = targetCenterY(previous);
+        const prevCx = targetDrawCenterX(previous);
+        const prevCy = targetDrawCenterY(previous);
 
         let best = null;
         let bestDistSq = Infinity;
@@ -436,8 +483,8 @@
             if (!!cand.isCbg !== prevCbg || (cand.displayValue || "") !== prevVal) {
                 continue;
             }
-            const dx = targetCenterX(cand) - prevCx;
-            const dy = targetCenterY(cand) - prevCy;
+            const dx = targetDrawCenterX(cand) - prevCx;
+            const dy = targetDrawCenterY(cand) - prevCy;
             const distSq = (dx * dx) + (dy * dy);
             if (distSq < bestDistSq) {
                 bestDistSq = distSq;
@@ -447,10 +494,60 @@
         return best;
     }
 
+    const RIGHT_STICK_MAX_LINES_PER_SECOND = 28;
+    const REFERENCE_FRAME_MS = 1000 / 60;
+
+    function applyAxisDeadzone(rawValue, deadzone, quadraticCurve = true) {
+        if (typeof rawValue !== "number" || !Number.isFinite(rawValue)) {
+            return 0;
+        }
+        const dz = Math.max(0, Math.min(0.95, typeof deadzone === "number" && Number.isFinite(deadzone) ? deadzone : 0.22));
+        const clamped = Math.max(-1, Math.min(1, rawValue));
+        const abs = Math.abs(clamped);
+        if (abs <= dz) {
+            return 0;
+        }
+        const linear = (abs - dz) / (1 - dz);
+        const curved = quadraticCurve ? (linear * linear) : linear;
+        const mag = Math.max(0, Math.min(1, curved));
+        return clamped < 0 ? -mag : mag;
+    }
+
+    function stepRightStickScroll(scrollState, rightY, deltaMs) {
+        if (!rightY) {
+            scrollState.rightStickScrollAccum = 0;
+            scrollState.rightStickLastSign = 0;
+            return 0;
+        }
+        // W3C Standard Gamepad polarity: axes[3] < 0 (UP) -> older backlog (+lines); axes[3] > 0 (DOWN) -> bottom (-lines).
+        const scrollSign = rightY < 0 ? 1 : -1;
+        const safeDeltaMs = (typeof deltaMs === "number" && Number.isFinite(deltaMs) && deltaMs > 0)
+            ? deltaMs
+            : REFERENCE_FRAME_MS;
+        const deltaLines = (-rightY) * RIGHT_STICK_MAX_LINES_PER_SECOND * (safeDeltaMs / 1000);
+        if (scrollSign !== scrollState.rightStickLastSign) {
+            // Immediate 1-line flick on 0 -> non-zero edge or sign reversal (matches InteractiveInputController).
+            scrollState.rightStickLastSign = scrollSign;
+            scrollState.rightStickScrollAccum = Math.abs(deltaLines) >= 1 ? deltaLines : scrollSign;
+        } else {
+            scrollState.rightStickScrollAccum += deltaLines;
+        }
+        const whole = Math.trunc(scrollState.rightStickScrollAccum);
+        if (whole !== 0) {
+            scrollState.rightStickScrollAccum -= whole;
+        }
+        return whole;
+    }
+
     const navApi = {
         ROW_BAND_QUANTUM,
         MIN_FORWARD_DELTA,
         SAME_ROW_OVERLAP_THRESHOLD,
+        RIGHT_STICK_MAX_LINES_PER_SECOND,
+        isTargetVisible,
+        getRevealScrollOffset,
+        applyAxisDeadzone,
+        stepRightStickScroll,
         findNearestToPoint,
         findDefaultTarget,
         moveFocus,
@@ -596,10 +693,10 @@
                 }
             }
             const axes = gp.axes || [];
-            const alx = axes.length > 0 ? axes[0] : 0;
-            const aly = axes.length > 1 ? axes[1] : 0;
-            const arx = axes.length > 2 ? axes[2] : 0;
-            const ary = axes.length > 3 ? axes[3] : 0;
+            const alx = axes.length > 0 && Number.isFinite(axes[0]) ? axes[0] : 0;
+            const aly = axes.length > 1 && Number.isFinite(axes[1]) ? axes[1] : 0;
+            const arx = axes.length > 2 && Number.isFinite(axes[2]) ? axes[2] : 0;
+            const ary = axes.length > 3 && Number.isFinite(axes[3]) ? axes[3] : 0;
             if (Math.hypot(alx, aly) > Math.hypot(lx, ly)) {
                 lx = alx;
                 ly = aly;
@@ -747,6 +844,7 @@
             analogDeadzone: 0.22,
             virtualCursorSpeed: 650,
             scrollLinesPerStep: 3,
+            mouseWheelScrollLines: 3,
             focusWrapAround: true,
             showFocusOutline: true,
             bButton: "RightClick",
@@ -814,6 +912,7 @@
 
             sceneFocus: "None", // "None" | "InputBox" | "ConsoleButton"
             focusedTarget: null,
+            focusedTargetKey: null,
             pointerMode: cfg.pointerMode === "VirtualCursor" ? "VirtualCursor" : "Focus",
             lastInputDevice: "KeyboardMouse", // "KeyboardMouse" | "Gamepad" | "Touch"
             cursorX: 400,
@@ -843,6 +942,7 @@
             gamepadChordModifiersConsumed: 0,
             gamepadChordButtonsConsumed: 0,
             rightStickScrollAccum: 0,
+            rightStickLastSign: 0,
             dpadRepeater: createRepeater(4),
             scrollRepeater: createRepeater(2),
 
@@ -1045,14 +1145,19 @@
                     && s.sceneFocus === "ConsoleButton"
                     && s.pointerMode === "Focus"
                     && s.focusedTarget !== null
+                    && isTargetVisible(s.focusedTarget)
                     && (modern || gamepadActive);
                 if (showRing) {
                     const t = s.focusedTarget;
+                    const dl = targetDrawLeft(t);
+                    const dt = targetDrawTop(t);
+                    const dw = targetDrawWidth(t);
+                    const dh = targetDrawHeight(t);
                     ring.style.display = "block";
-                    ring.style.left = `${Math.max(0, targetLeft(t) - 2)}px`;
-                    ring.style.top = `${Math.max(0, targetTop(t) - 2)}px`;
-                    ring.style.width = `${Math.max(4, targetWidth(t) + 4)}px`;
-                    ring.style.height = `${Math.max(4, targetHeight(t) + 4)}px`;
+                    ring.style.left = `${dl >= 0 ? Math.max(0, dl - 2) : (dl - 2)}px`;
+                    ring.style.top = `${dt >= 0 ? Math.max(0, dt - 2) : (dt - 2)}px`;
+                    ring.style.width = `${Math.max(4, dw + 4)}px`;
+                    ring.style.height = `${Math.max(4, dh + 4)}px`;
                 } else {
                     ring.style.display = "none";
                 }
@@ -1088,9 +1193,69 @@
             }
         }
 
+        function restoreLiveTarget(targets, previous, previousKey) {
+            if (!Array.isArray(targets) || targets.length === 0) {
+                return null;
+            }
+            if (previousKey) {
+                for (let i = 0; i < targets.length; i++) {
+                    if (targets[i] && targets[i].key === previousKey) {
+                        return targets[i];
+                    }
+                }
+            }
+            return tryRestoreButtonFocus(targets, previous);
+        }
+
+        function requestRevealScrollIfNeeded(target) {
+            const offset = getRevealScrollOffset(target);
+            if (offset !== null) {
+                invoke("OnSetScrollOffsetAsync", offset);
+            }
+        }
+
+        function moveButtonFocusAndReveal(direction, syncDomFocus) {
+            if (s.targets.length === 0) {
+                return;
+            }
+            const current = s.focusedTarget;
+            const next = moveFocus(s.targets, current, direction, s.config.focusWrapAround !== false);
+            if (next) {
+                setSceneFocus("ConsoleButton", next, syncDomFocus);
+                requestRevealScrollIfNeeded(next);
+            } else if (current) {
+                const liveCurrent = restoreLiveTarget(s.targets, current, s.focusedTargetKey) || current;
+                requestRevealScrollIfNeeded(liveCurrent);
+            }
+        }
+
+        function toggleFocusCursorMode(syncDomFocus) {
+            if (s.pointerMode === "VirtualCursor") {
+                s.pointerMode = "Focus";
+                if (isValueInputPrompt() && s.targets.length > 0) {
+                    const nearest = findNearestToPoint(s.targets, s.cursorX, s.cursorY);
+                    if (nearest) {
+                        setSceneFocus("ConsoleButton", nearest, syncDomFocus);
+                        requestRevealScrollIfNeeded(nearest);
+                        return;
+                    }
+                }
+                updateOverlays();
+                emitBadgeIfChanged();
+            } else {
+                setPointerMode("VirtualCursor");
+            }
+        }
+
+        function resetRightStickScroll() {
+            s.rightStickScrollAccum = 0;
+            s.rightStickLastSign = 0;
+        }
+
         function setSceneFocus(kind, target, syncDomFocus) {
             s.sceneFocus = kind;
             s.focusedTarget = kind === "ConsoleButton" ? (target || null) : null;
+            s.focusedTargetKey = s.focusedTarget && s.focusedTarget.key ? s.focusedTarget.key : null;
             if (isValueInputPrompt()) {
                 s.lastValueFocusKind = s.sceneFocus;
                 s.lastValueFocusedTarget = s.focusedTarget;
@@ -1173,9 +1338,10 @@
                     const def = findDefaultTarget(targets, "Down");
                     setSceneFocus(def ? "ConsoleButton" : "None", def, s.config.keyboardMode === "Modern");
                 } else if (s.sceneFocus === "ConsoleButton") {
-                    const restored = tryRestoreButtonFocus(targets, s.focusedTarget);
+                    const restored = restoreLiveTarget(targets, s.focusedTarget, s.focusedTargetKey);
                     if (restored) {
                         s.focusedTarget = restored;
+                        s.focusedTargetKey = restored.key || null;
                         s.lastValueFocusedTarget = restored;
                         updateOverlays();
                     } else if (targets.length > 0) {
@@ -1270,10 +1436,20 @@
                 invoke("OnClickLogicalPointAsync", Math.round(s.cursorX), Math.round(s.cursorY), mouseButton);
                 return true;
             }
-            const t = s.focusedTarget;
+            const t = restoreLiveTarget(s.targets, s.focusedTarget, s.focusedTargetKey) || s.focusedTarget;
             if (t) {
                 const ax = typeof t.activationX === "number" ? t.activationX : targetCenterX(t);
                 const ay = typeof t.activationY === "number" ? t.activationY : targetCenterY(t);
+                if (!isTargetVisible(t)) {
+                    const revealOffset = getRevealScrollOffset(t);
+                    if (mouseButton === 1) {
+                        s.inputSubmittedSinceLastPrompt = true;
+                        invoke("OnActivateFocusedTargetAsync", t.key || "", revealOffset, ax, ay);
+                    } else if (revealOffset !== null) {
+                        invoke("OnSetScrollOffsetAsync", revealOffset);
+                    }
+                    return true;
+                }
                 s.inputSubmittedSinceLastPrompt = true;
                 invoke("OnClickLogicalPointAsync", ax, ay, mouseButton);
                 return true;
@@ -1476,7 +1652,7 @@
 
             if (!ev.repeat && matchesKb("ToggleFocusCursorMode", ev, code)) {
                 ev.preventDefault();
-                setPointerMode(s.pointerMode === "VirtualCursor" ? "Focus" : "VirtualCursor");
+                toggleFocusCursorMode(true);
                 return;
             }
 
@@ -1503,6 +1679,7 @@
                         ensureFocusPointerMode();
                         const bottom = findDefaultTarget(s.targets, "Up");
                         setSceneFocus("ConsoleButton", bottom, true);
+                        requestRevealScrollIfNeeded(bottom);
                     }
                     return;
                 }
@@ -1527,10 +1704,7 @@
             if (navDir) {
                 ev.preventDefault();
                 ensureFocusPointerMode();
-                if (s.targets.length > 0) {
-                    const next = moveFocus(s.targets, s.focusedTarget, navDir, s.config.focusWrapAround !== false);
-                    setSceneFocus("ConsoleButton", next, true);
-                }
+                moveButtonFocusAndReveal(navDir, true);
                 return;
             }
 
@@ -1645,9 +1819,10 @@
 
             if (!s.state.oskOpen && isValueInputPrompt() && s.pointerMode === "Focus" && s.targets.length > 0) {
                 const nearest = findNearestToPoint(s.targets, lx, ly);
-                if (nearest && rectContains(nearest, lx, ly)) {
+                if (nearest && isTargetVisible(nearest) && rectContains(nearest, lx, ly)) {
                     if (!targetMatches(nearest, s.focusedTarget)) {
                         s.focusedTarget = nearest;
+                        s.focusedTargetKey = nearest.key || null;
                         if (s.sceneFocus === "ConsoleButton") {
                             s.lastValueFocusedTarget = nearest;
                             updateOverlays();
@@ -1721,6 +1896,7 @@
             s.gamepadChordModifiersConsumed = 0;
             s.gamepadChordButtonsConsumed = 0;
             s.prevGamepadMask = 0;
+            resetRightStickScroll();
             s.dpadRepeater.reset();
             s.scrollRepeater.reset();
             syncSkip(true);
@@ -1733,37 +1909,33 @@
         }
 
         // ---- Gamepad 60fps loop (ONLY runs while >=1 gamepad connected & enabled!) ----
-        function dispatchGamepadScroll(unconsumedMask, availablePressed, rightY, deltaMs) {
-            if (s.state.maxScrollOffsetLines <= 0 || hasAnyActiveChordModifier(unconsumedMask)) {
+        function dispatchGamepadScroll(mask, unconsumedMask, availablePressed, rightY, deltaMs) {
+            if (s.state.maxScrollOffsetLines <= 0) {
                 s.scrollRepeater.reset();
-                s.rightStickScrollAccum = 0;
+                resetRightStickScroll();
                 return;
             }
             const step = Math.max(1, s.config.scrollLinesPerStep || 3);
-            if (findGpJustPressed("ScrollToBottom", unconsumedMask, availablePressed, false, false)) {
-                invoke("OnScrollToBottomAsync");
-                return;
-            }
-            const upHeld = isGpHeld("ScrollUp", unconsumedMask, false, true);
-            const downHeld = isGpHeld("ScrollDown", unconsumedMask, false, true);
-            if (s.scrollRepeater.update(0, upHeld && !downHeld, deltaMs)) {
-                invoke("OnScrollLinesAsync", step);
-            } else if (s.scrollRepeater.update(1, downHeld && !upHeld, deltaMs)) {
-                invoke("OnScrollLinesAsync", -step);
-            }
-
-            if (Math.abs(rightY) > 0.001) {
-                // Pushing right stick up (negative Y) scrolls upward (+lines)
-                s.rightStickScrollAccum += (-rightY) * 18 * (deltaMs / 1000);
-                const whole = s.rightStickScrollAccum >= 0
-                    ? Math.floor(s.rightStickScrollAccum)
-                    : Math.ceil(s.rightStickScrollAccum);
-                if (whole !== 0) {
-                    s.rightStickScrollAccum -= whole;
-                    invoke("OnScrollLinesAsync", whole);
+            if (!hasAnyActiveChordModifier(mask)) {
+                if (findGpJustPressed("ScrollToBottom", unconsumedMask, availablePressed, false, false)) {
+                    resetRightStickScroll();
+                    invoke("OnScrollToBottomAsync");
+                    return;
+                }
+                const upHeld = isGpHeld("ScrollUp", unconsumedMask, false, true);
+                const downHeld = isGpHeld("ScrollDown", unconsumedMask, false, true);
+                if (s.scrollRepeater.update(0, upHeld && !downHeld, deltaMs)) {
+                    invoke("OnScrollLinesAsync", step);
+                } else if (s.scrollRepeater.update(1, downHeld && !upHeld, deltaMs)) {
+                    invoke("OnScrollLinesAsync", -step);
                 }
             } else {
-                s.rightStickScrollAccum = 0;
+                s.scrollRepeater.reset();
+            }
+
+            const whole = stepRightStickScroll(s, rightY, deltaMs);
+            if (whole !== 0) {
+                invoke("OnScrollLinesAsync", whole);
             }
         }
 
@@ -1827,14 +1999,16 @@
             if (s.paused || isCapturingBinding || isAnyModalDialogOpen() || document.hidden) {
                 s.dpadRepeater.reset();
                 s.scrollRepeater.reset();
+                resetRightStickScroll();
                 syncSkip(true);
                 scheduleRaf();
                 return;
             }
 
             const leftStick = applyRadialDeadzone(snap.lx, snap.ly, s.config.analogDeadzone);
-            const rightStick = applyRadialDeadzone(snap.rx, snap.ry, s.config.analogDeadzone);
-            if (pressedMask !== 0 || leftStick.magnitude > 0 || rightStick.magnitude > 0) {
+            // Single quadratic 1D deadzone on axes[3] (no double-squaring, no horizontal X drift leak).
+            const rightY = applyAxisDeadzone(snap.ry, s.config.analogDeadzone, true);
+            if (pressedMask !== 0 || leftStick.magnitude > 0 || rightY !== 0) {
                 setLastDevice("Gamepad");
             }
 
@@ -1883,6 +2057,8 @@
             if (s.state.oskOpen) {
                 s.gamepadCancelSkipHeld = false;
                 s.gamepadFastForwardSkipHeld = false;
+                s.scrollRepeater.reset();
+                resetRightStickScroll();
                 syncSkip();
 
                 if (toggleOskTriggered) {
@@ -1957,7 +2133,7 @@
                     && isGpHeld("CancelOrSkip", unconsumedMask, false, true);
                 syncSkip();
 
-                dispatchGamepadScroll(unconsumedMask, availablePressed, rightStick.y, deltaMs);
+                dispatchGamepadScroll(mask, unconsumedMask, availablePressed, rightY, deltaMs);
                 scheduleRaf();
                 return;
             }
@@ -1971,7 +2147,7 @@
 
             if (!isValueInputPrompt()) {
                 s.dpadRepeater.reset();
-                dispatchGamepadScroll(unconsumedMask, availablePressed, rightStick.y, deltaMs);
+                dispatchGamepadScroll(mask, unconsumedMask, availablePressed, rightY, deltaMs);
                 scheduleRaf();
                 return;
             }
@@ -1994,10 +2170,10 @@
 
             const suppressBare = hasAnyActiveChordModifier(mask);
             if (!suppressBare && findGpJustPressed("ToggleFocusCursorMode", unconsumedMask, availablePressed, false, false)) {
-                setPointerMode(s.pointerMode === "VirtualCursor" ? "Focus" : "VirtualCursor");
+                toggleFocusCursorMode(s.config.keyboardMode === "Modern");
             }
 
-            dispatchGamepadScroll(unconsumedMask, availablePressed, rightStick.y, deltaMs);
+            dispatchGamepadScroll(mask, unconsumedMask, availablePressed, rightY, deltaMs);
 
             if (suppressBare) {
                 s.dpadRepeater.reset();
@@ -2020,7 +2196,9 @@
                 if (s.dpadRepeater.update(0, upHeld && !downHeld, deltaMs)) {
                     if (s.targets.length > 0) {
                         ensureFocusPointerMode();
-                        setSceneFocus("ConsoleButton", findDefaultTarget(s.targets, "Up"), s.config.keyboardMode === "Modern");
+                        const bottom = findDefaultTarget(s.targets, "Up");
+                        setSceneFocus("ConsoleButton", bottom, s.config.keyboardMode === "Modern");
+                        requestRevealScrollIfNeeded(bottom);
                     }
                 } else {
                     s.dpadRepeater.update(1, downHeld && !upHeld, deltaMs);
@@ -2054,8 +2232,7 @@
 
                 if (movedDir && s.targets.length > 0) {
                     ensureFocusPointerMode();
-                    const next = moveFocus(s.targets, s.focusedTarget, movedDir, s.config.focusWrapAround !== false);
-                    setSceneFocus("ConsoleButton", next, s.config.keyboardMode === "Modern");
+                    moveButtonFocusAndReveal(movedDir, s.config.keyboardMode === "Modern");
                 }
 
                 if (findGpJustPressed("Confirm", unconsumedMask, availablePressed, false, false)) {
@@ -2150,6 +2327,7 @@
             s.chordModifierMask = buildChordModifierMask(s.config.gamepad);
             if (!s.config.gamepadEnabled) {
                 stopRaf();
+                resetRightStickScroll();
                 s.gamepadFastForwardSkipHeld = false;
                 s.gamepadCancelSkipHeld = false;
                 syncSkip();

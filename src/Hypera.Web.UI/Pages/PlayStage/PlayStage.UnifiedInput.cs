@@ -330,6 +330,7 @@ public partial class PlayStage
             AnalogDeadzone: _inputPreferences.AnalogDeadzone,
             VirtualCursorSpeed: _inputPreferences.VirtualCursorSpeed,
             ScrollLinesPerStep: _inputPreferences.ScrollLinesPerStep,
+            MouseWheelScrollLines: _inputPreferences.MouseWheelScrollLines,
             FocusWrapAround: _inputPreferences.FocusWrapAround,
             ShowFocusOutline: _inputPreferences.ShowFocusOutline,
             BButton: _inputPreferences.BButton.ToString(),
@@ -728,6 +729,148 @@ public partial class PlayStage
     }
 
     [JSInvokable]
+    public async Task OnActivateFocusedTargetAsync(
+        string targetKey,
+        int? preferredScrollOffsetLines,
+        double activationX,
+        double activationY)
+    {
+        if (_disposed || _busy || _renderState?.PendingInput is null || !Ui.IsAuthenticated)
+        {
+            return;
+        }
+
+        CloseOskCore();
+        _busy = true;
+        _error = null;
+        try
+        {
+            Guid sid = _renderState.Summary.SessionId;
+            Guid uid = Ui.CurrentUser!.Id;
+            long expectedGenId = _renderState.PendingInput.GenerationId;
+            EnsureFrameSubscription(sid);
+
+            float clickX = (float)activationX;
+            float clickY = (float)activationY;
+            bool scrolled = false;
+
+            if (preferredScrollOffsetLines.HasValue)
+            {
+                scrolled = await SessionManager.SetSessionScrollOffsetAsync(sid, uid, preferredScrollOffsetLines.Value);
+            }
+
+            RuntimeSessionRenderState? freshState = await SessionManager.GetSessionRenderStateAsync(
+                sid,
+                uid,
+                elapsedAnimationMs: _animationClock.ElapsedMilliseconds,
+                afterAudioEventSequence: _audioSyncedSessionId == sid ? _lastAudioEventSeq : 0,
+                acknowledgeFrame: false);
+
+            if (freshState is null)
+            {
+                return;
+            }
+
+            if (freshState.PendingInput?.GenerationId != expectedGenId)
+            {
+                await RefreshRenderStateAsync(sid);
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(targetKey))
+            {
+                FocusableTargetDto? resolved = FindTargetByKey(freshState.FocusableTargets, targetKey);
+                if (resolved is { IsVisible: false, PreferredScrollOffsetLines: int serverOffset }
+                    && (!preferredScrollOffsetLines.HasValue || serverOffset != preferredScrollOffsetLines.Value))
+                {
+                    if (await SessionManager.SetSessionScrollOffsetAsync(sid, uid, serverOffset))
+                    {
+                        scrolled = true;
+                        freshState = await SessionManager.GetSessionRenderStateAsync(
+                            sid,
+                            uid,
+                            elapsedAnimationMs: _animationClock.ElapsedMilliseconds,
+                            afterAudioEventSequence: _audioSyncedSessionId == sid ? _lastAudioEventSeq : 0,
+                            acknowledgeFrame: false);
+                        if (freshState is null || freshState.PendingInput?.GenerationId != expectedGenId)
+                        {
+                            await RefreshRenderStateAsync(sid);
+                            return;
+                        }
+
+                        resolved = FindTargetByKey(freshState.FocusableTargets, targetKey);
+                    }
+                }
+
+                if (resolved is null || !resolved.IsVisible)
+                {
+                    if (scrolled)
+                    {
+                        await RefreshRenderStateAsync(sid);
+                    }
+
+                    return;
+                }
+
+                clickX = resolved.ActivationX;
+                clickY = resolved.ActivationY;
+            }
+
+            SessionHitTestActionResult hitResult = await SessionManager.HitTestAndClickAsync(
+                sid,
+                uid,
+                clickX,
+                clickY,
+                mouseButton: 1,
+                submitIfInteractive: true);
+
+            if (hitResult.InputSubmitted)
+            {
+                _userSubmittedSinceLastPrompt = true;
+                _lastSubmitWasTimeout = false;
+                CancelTimeout();
+                if (hitResult.Snapshot.Display.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
+                {
+                    await RefreshRenderStateAsync(sid);
+                }
+                else
+                {
+                    ConfigurePendingTimeout(_renderState?.PendingInput);
+                }
+            }
+            else if (scrolled)
+            {
+                await RefreshRenderStateAsync(sid);
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+            if (!_disposed)
+            {
+                StateHasChanged();
+            }
+        }
+    }
+
+    private static FocusableTargetDto? FindTargetByKey(IReadOnlyList<FocusableTargetDto> targets, string key)
+    {
+        for (int i = 0; i < targets.Count; i++)
+        {
+            if (string.Equals(targets[i].Key, key, StringComparison.Ordinal))
+            {
+                return targets[i];
+            }
+        }
+
+        return null;
+    }
+
+    [JSInvokable]
     public async Task OnSubmitInputBufferAsync(string text)
     {
         if (_disposed || _busy || _renderState?.PendingInput is not { } pending || IsCurrentInputButtonOnly)
@@ -844,9 +987,52 @@ public partial class PlayStage
 
         try
         {
-            await SessionManager.ScrollSessionAsync(_renderState.Summary.SessionId, Ui.CurrentUser!.Id, deltaLines);
-            await RefreshRenderStateAsync(_renderState.Summary.SessionId);
-            StateHasChanged();
+            Guid sid = _renderState.Summary.SessionId;
+            int prevOffset = _renderState.ScrollOffsetLines;
+            long prevSeq = _renderState.FrameSequence;
+            int clampedTarget = (int)Math.Clamp((long)prevOffset + deltaLines, 0L, _renderState.MaxScrollOffsetLines);
+            RuntimeSessionSnapshot snap = await SessionManager.ScrollSessionAsync(sid, Ui.CurrentUser!.Id, deltaLines);
+            if (snap.Display.FrameSequence > prevSeq || clampedTarget != prevOffset)
+            {
+                await RefreshRenderStateAsync(sid);
+                if (!_disposed)
+                {
+                    StateHasChanged();
+                }
+            }
+        }
+        catch
+        {
+            // Ignore scroll failure
+        }
+    }
+
+    [JSInvokable]
+    public async Task OnSetScrollOffsetAsync(int scrollOffsetLines)
+    {
+        if (_disposed || _busy || _renderState is null || !Ui.IsAuthenticated)
+        {
+            return;
+        }
+
+        if (_renderState.MaxScrollOffsetLines <= 0 && _renderState.ScrollOffsetLines <= 0)
+        {
+            return;
+        }
+
+        try
+        {
+            Guid sid = _renderState.Summary.SessionId;
+            int clampedExpected = Math.Clamp(scrollOffsetLines, 0, Math.Max(0, _renderState.MaxScrollOffsetLines));
+            bool changed = await SessionManager.SetSessionScrollOffsetAsync(sid, Ui.CurrentUser!.Id, scrollOffsetLines);
+            if (changed || (_renderState is not null && _renderState.ScrollOffsetLines != clampedExpected))
+            {
+                await RefreshRenderStateAsync(sid);
+                if (!_disposed)
+                {
+                    StateHasChanged();
+                }
+            }
         }
         catch
         {
@@ -1021,6 +1207,7 @@ public partial class PlayStage
         float AnalogDeadzone,
         float VirtualCursorSpeed,
         int ScrollLinesPerStep,
+        int MouseWheelScrollLines,
         bool FocusWrapAround,
         bool ShowFocusOutline,
         string BButton,

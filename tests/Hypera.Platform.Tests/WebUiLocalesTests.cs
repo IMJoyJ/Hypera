@@ -10,9 +10,15 @@ namespace Hypera.Platform.Tests;
 public sealed class WebUiLocalesTests
 {
     private static readonly string[] s_locales = ["en", "ja", "zh-CN"];
+    private static readonly string[] s_scrollInputKeys =
+    [
+        "settings.input.scroll.section",
+        "settings.input.scroll.mouseWheelLines",
+        "settings.input.scroll.mouseWheelLinesHint",
+    ];
 
     [Fact]
-    public void RegisterInto_YieldsAll766DisjointKeysAcrossLocales_WithZeroDuplicates()
+    public void RegisterInto_YieldsAll769DisjointKeysAcrossLocales_WithZeroDuplicates()
     {
         Assembly coreAsm = typeof(HyperaLocalizer).Assembly;
         Assembly inputAsm = typeof(InputLocales).Assembly;
@@ -40,9 +46,14 @@ public sealed class WebUiLocalesTests
             List<string> webKeys = ReadResourceKeys(webUiAsm, $"Hypera.Web.UI.Locales.{code}.json");
 
             Assert.Equal(296, coreKeys.Count);
-            Assert.Equal(142, inputKeys.Count);
+            Assert.Equal(145, inputKeys.Count);
             Assert.Equal(328, webKeys.Count);
             webKeysByLocale[code] = webKeys;
+
+            foreach (string scrollKey in s_scrollInputKeys)
+            {
+                Assert.Contains(scrollKey, inputKeys);
+            }
 
             Assert.Empty(coreKeys.Intersect(inputKeys, StringComparer.Ordinal));
             Assert.Empty(coreKeys.Intersect(webKeys, StringComparer.Ordinal));
@@ -51,7 +62,7 @@ public sealed class WebUiLocalesTests
             var union = new HashSet<string>(coreKeys, StringComparer.Ordinal);
             union.UnionWith(inputKeys);
             union.UnionWith(webKeys);
-            Assert.Equal(766, union.Count);
+            Assert.Equal(769, union.Count);
 
             foreach (string key in union)
             {

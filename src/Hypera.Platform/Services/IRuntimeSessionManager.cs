@@ -70,7 +70,13 @@ public sealed record FocusableTargetDto(
     float ActivationY,
     bool IsCbg,
     int? CbgValue = null,
-    string? TooltipText = null);
+    string? TooltipText = null,
+    bool IsVisible = true,
+    int? PreferredScrollOffsetLines = null,
+    float? DrawLeft = null,
+    float? DrawTop = null,
+    float? DrawWidth = null,
+    float? DrawHeight = null);
 
 public sealed record RuntimeSessionRenderState(
     RuntimeSessionSummary Summary,
@@ -207,6 +213,18 @@ public interface IRuntimeSessionManager
         Guid userId,
         int deltaLines,
         bool scrollToBottom = false,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Sets the absolute scrollback offset in lines for an active session owned by <paramref name="userId"/>,
+    /// clamping to <c>[0, MaxScrollOffsetLines]</c> and publishing a synthetic frame signal when the offset changes.
+    /// Returns <see langword="true"/> if the offset changed, or <see langword="false"/> if unchanged or if the
+    /// session does not exist or has already ended.
+    /// </summary>
+    Task<bool> SetSessionScrollOffsetAsync(
+        Guid sessionId,
+        Guid userId,
+        int scrollOffsetLines,
         CancellationToken cancellationToken = default);
 
     /// <summary>
