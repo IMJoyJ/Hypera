@@ -281,10 +281,24 @@ public sealed partial class HyperaLibretroCore
             if (_pendingAutoFocus && engine.Status == EngineStepStatus.WaitingInput && !_osk.IsOpen)
             {
                 _pendingAutoFocus = false;
-                IReadOnlyList<ConsoleFocusableTarget> targets = ConsoleButtonNavigator.CollectTargets(
-                    scene, engine.Graphics, engine.Sprites, filterOccluded: true);
+                IReadOnlyList<ConsoleFocusableTarget> targets = CollectActiveTargets(engine, scene);
                 ConsoleFocusableTarget? def = ConsoleButtonNavigator.FindDefaultTarget(targets, NavigationDirection.Down);
                 ApplyFocusedTarget(engine, def);
+                scene = scene with
+                {
+                    HoveredButton = _hoveredButton,
+                    HoveredCbgButtonValue = _hoveredCbgButtonValue,
+                    Tooltip = engine.ConsoleBuffer.Tooltip,
+                };
+                _lastRenderedScene = scene;
+            }
+            else if (_controlMode == PointerControlMode.Focus &&
+                     _focusedTarget is not null &&
+                     !_osk.IsOpen &&
+                     engine.Status == EngineStepStatus.WaitingInput &&
+                     _focusedTargetScrollOffset != engine.ConsoleBuffer.ScrollOffsetLines)
+            {
+                RefreshFocusedTargetForCurrentScroll(engine, scene);
                 scene = scene with
                 {
                     HoveredButton = _hoveredButton,
@@ -298,10 +312,22 @@ public sealed partial class HyperaLibretroCore
         SKCanvas canvas = _frameSurface!.Canvas;
         _compositor!.RenderScene(canvas, w, h, scene, engine.Graphics, engine.Sprites);
 
-        // 1. Optional subtle D-pad focus outline around the currently focused button.
-        if (_options.ShowFocusOutline && _controlMode == PointerControlMode.Focus && _focusedTarget is { } focus && !_osk.IsOpen)
+        // 1. Optional subtle D-pad focus outline around the currently focused visible button (clipped to viewport).
+        if (_options.ShowFocusOutline &&
+            _controlMode == PointerControlMode.Focus &&
+            _focusedTarget is { IsVisible: true } focus &&
+            !_osk.IsOpen)
         {
-            InputOverlayRenderer.DrawFocusOutline(canvas, focus.Bounds);
+            canvas.Save();
+            try
+            {
+                canvas.ClipRect(new SKRect(0f, 0f, w, h));
+                InputOverlayRenderer.DrawFocusOutline(canvas, focus.EffectiveDrawBounds);
+            }
+            finally
+            {
+                canvas.Restore();
+            }
         }
 
         // 2. Scrollback badge when viewing history lines.

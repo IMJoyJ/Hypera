@@ -94,6 +94,8 @@ public sealed partial class HyperaLibretroCore
         // 6. If OSK is open, route D-pad & face buttons directly to OSK.
         if (_osk.IsOpen)
         {
+            _scrollRepeater.Reset();
+            ResetRightStickScroll();
             if (HandleOskGamepadInput(engine, IsHeld, IsJustPressed))
             {
                 submitted = true;
@@ -115,11 +117,24 @@ public sealed partial class HyperaLibretroCore
             ScrollBy(engine, -_options.ScrollLinesPerStep);
         }
 
+        // NormalizeInt16Axis applies a single quadratic deadzone curve (no double-squaring).
+        // libretro RETRO_DEVICE_INDEX_ANALOG_RIGHT / RETRO_DEVICE_ID_ANALOG_Y polarity:
+        // UP (negative Y) -> positive ScrollOffsetLines (older backlog), DOWN (positive Y) -> negative (toward bottom).
         float rightY = AnalogStickMath.NormalizeInt16Axis(input.RightStickY, AnalogDeadzone, quadraticCurve: true);
-        if (MathF.Abs(rightY) > 0f)
+        if (rightY != 0f)
         {
-            // Pushing right stick UP (negative Y) scrolls older lines into view (positive ScrollOffsetLines).
-            _rightStickScrollAccum += -rightY * 0.45f * _options.ScrollLinesPerStep;
+            int scrollSign = rightY < 0f ? 1 : -1;
+            float deltaLines = (float)(-rightY * InteractiveInputController.RightStickMaxLinesPerSecond * (FrameDurationMs / 1000.0));
+            if (scrollSign != _rightStickLastSign)
+            {
+                _rightStickLastSign = scrollSign;
+                _rightStickScrollAccum = MathF.Abs(deltaLines) >= 1f ? deltaLines : scrollSign;
+            }
+            else
+            {
+                _rightStickScrollAccum += deltaLines;
+            }
+
             int wholeLines = (int)_rightStickScrollAccum;
             if (wholeLines != 0)
             {
@@ -129,7 +144,7 @@ public sealed partial class HyperaLibretroCore
         }
         else
         {
-            _rightStickScrollAccum = 0f;
+            ResetRightStickScroll();
         }
 
         // 8. Left analog stick -> seamless virtual cursor mode (radial deadzone + quadratic curve).
@@ -142,7 +157,7 @@ public sealed partial class HyperaLibretroCore
         {
             if (_controlMode != PointerControlMode.VirtualCursor)
             {
-                if (_focusedTarget is { } prevFocus)
+                if (_focusedTarget is { IsVisible: true } prevFocus)
                 {
                     _virtualCursorX = prevFocus.ActivationPoint.X;
                     _virtualCursorY = prevFocus.ActivationPoint.Y;
@@ -150,6 +165,7 @@ public sealed partial class HyperaLibretroCore
 
                 _controlMode = PointerControlMode.VirtualCursor;
                 _focusedTarget = null;
+                _focusedTargetScrollOffset = -1;
                 _pendingAutoFocus = false;
                 _visualDirty = true;
             }
@@ -481,6 +497,7 @@ public sealed partial class HyperaLibretroCore
         _pointerTracker.Reset();
         _dpadRepeater.Reset();
         _scrollRepeater.Reset();
+        ResetRightStickScroll();
         _bButtonSkipHeld = false;
         _rightButtonSkipHeld = false;
         _touchSkipHeld = false;
@@ -521,6 +538,7 @@ public sealed partial class HyperaLibretroCore
             _controlMode = PointerControlMode.HostPointer;
             _hostPointerInside = true;
             _focusedTarget = null;
+            _focusedTargetScrollOffset = -1;
             _pendingAutoFocus = false;
             _virtualCursorX = logicalX;
             _virtualCursorY = logicalY;
@@ -571,6 +589,7 @@ public sealed partial class HyperaLibretroCore
             _controlMode = PointerControlMode.HostPointer;
             _hostPointerInside = true;
             _focusedTarget = null;
+            _focusedTargetScrollOffset = -1;
 
             if (!_pointerTracker.WasPressed)
             {
@@ -686,13 +705,7 @@ public sealed partial class HyperaLibretroCore
                 return false;
 
             case LibretroAbi.KeyEnd when (evt.Modifiers & LibretroAbi.ModCtrl) != 0:
-                if (engine.ConsoleBuffer.ScrollOffsetLines != 0)
-                {
-                    engine.ConsoleBuffer.ScrollOffsetLines = 0;
-                    _lastRenderedScene = null;
-                    _visualDirty = true;
-                }
-
+                SetScrollOffset(engine, 0);
                 return false;
 
             case LibretroAbi.KeyEscape:
@@ -799,11 +812,7 @@ public sealed partial class HyperaLibretroCore
     private void MoveSpatialFocus(EmueraEngine engine, NavigationDirection direction)
     {
         ConsoleScene scene = GetOrCaptureCurrentScene(engine);
-        IReadOnlyList<ConsoleFocusableTarget> targets = ConsoleButtonNavigator.CollectTargets(
-            scene,
-            engine.Graphics,
-            engine.Sprites,
-            filterOccluded: true);
+        IReadOnlyList<ConsoleFocusableTarget> targets = CollectActiveTargets(engine, scene);
 
         if (targets.Count == 0)
         {
@@ -822,7 +831,7 @@ public sealed partial class HyperaLibretroCore
         ConsoleFocusableTarget? next;
         if (_controlMode == PointerControlMode.VirtualCursor)
         {
-            next = ConsoleButtonNavigator.FindNearestToPoint(targets, _virtualCursorX, _virtualCursorY);
+            next = SceneFocusState.FindNearestToPoint(targets, _virtualCursorX, _virtualCursorY);
         }
         else
         {
@@ -840,10 +849,15 @@ public sealed partial class HyperaLibretroCore
             }
 
             next = ConsoleButtonNavigator.MoveFocus(targets, origin, direction, _options.FocusWrapAround);
+            if (next is null && origin is not null)
+            {
+                next = SceneFocusState.TryRestoreButtonFocus(targets, origin) ?? origin;
+            }
         }
 
         _controlMode = PointerControlMode.Focus;
         _pendingAutoFocus = false;
+        next = RevealTargetIfNeeded(engine, next);
         ApplyFocusedTarget(engine, next);
     }
 
@@ -852,15 +866,15 @@ public sealed partial class HyperaLibretroCore
         if (_controlMode == PointerControlMode.VirtualCursor)
         {
             ConsoleScene scene = GetOrCaptureCurrentScene(engine);
-            IReadOnlyList<ConsoleFocusableTarget> targets = ConsoleButtonNavigator.CollectTargets(
-                scene, engine.Graphics, engine.Sprites, filterOccluded: true);
-            ConsoleFocusableTarget? nearest = ConsoleButtonNavigator.FindNearestToPoint(targets, _virtualCursorX, _virtualCursorY);
+            IReadOnlyList<ConsoleFocusableTarget> targets = CollectActiveTargets(engine, scene);
+            ConsoleFocusableTarget? nearest = SceneFocusState.FindNearestToPoint(targets, _virtualCursorX, _virtualCursorY);
             _controlMode = PointerControlMode.Focus;
+            nearest = RevealTargetIfNeeded(engine, nearest);
             ApplyFocusedTarget(engine, nearest);
         }
         else
         {
-            if (_focusedTarget is { } focus)
+            if (_focusedTarget is { IsVisible: true } focus)
             {
                 _virtualCursorX = focus.ActivationPoint.X;
                 _virtualCursorY = focus.ActivationPoint.Y;
@@ -868,6 +882,7 @@ public sealed partial class HyperaLibretroCore
 
             _controlMode = PointerControlMode.VirtualCursor;
             _focusedTarget = null;
+            _focusedTargetScrollOffset = -1;
             UpdatePointerHover(engine, _virtualCursorX, _virtualCursorY, inside: true);
             _visualDirty = true;
         }
@@ -875,9 +890,10 @@ public sealed partial class HyperaLibretroCore
 
     private void ApplyFocusedTarget(EmueraEngine engine, ConsoleFocusableTarget? target)
     {
-        HtmlButtonContext? nextBtn = target?.Kind == FocusableTargetKind.HtmlButton ? target.HtmlButton : null;
-        int? nextCbg = target?.Kind == FocusableTargetKind.CbgButton ? target.CbgButtonValue : null;
-        string? nextTooltip = target?.TooltipText;
+        bool isVisible = target is { IsVisible: true };
+        HtmlButtonContext? nextBtn = isVisible && target!.Kind == FocusableTargetKind.HtmlButton ? target.HtmlButton : null;
+        int? nextCbg = isVisible && target!.Kind == FocusableTargetKind.CbgButton ? target.CbgButtonValue : null;
+        string? nextTooltip = isVisible ? target!.TooltipText : null;
 
         bool changed = !ReferenceEquals(_hoveredButton, nextBtn) ||
                        _hoveredCbgButtonValue != nextCbg ||
@@ -885,11 +901,12 @@ public sealed partial class HyperaLibretroCore
                        !string.Equals(engine.ConsoleBuffer.Tooltip.ActiveText, nextTooltip, StringComparison.Ordinal);
 
         _focusedTarget = target;
+        _focusedTargetScrollOffset = target is not null ? engine.ConsoleBuffer.ScrollOffsetLines : -1;
         _hoveredButton = nextBtn;
         _hoveredCbgButtonValue = nextCbg;
-        _cursorInteractive = target is not null;
+        _cursorInteractive = isVisible;
 
-        if (target is not null)
+        if (isVisible && target is not null)
         {
             _virtualCursorX = target.ActivationPoint.X;
             _virtualCursorY = target.ActivationPoint.Y;
@@ -938,13 +955,26 @@ public sealed partial class HyperaLibretroCore
 
         if (_focusedTarget is { } focus)
         {
-            if (TrySubmitPointerClick(engine, focus.ActivationPoint.X, focus.ActivationPoint.Y, inside: true, mouseButtonCode: 1))
+            ConsoleScene curScene = GetOrCaptureCurrentScene(engine);
+            IReadOnlyList<ConsoleFocusableTarget> curTargets = CollectActiveTargets(engine, curScene);
+            ConsoleFocusableTarget liveFocus = SceneFocusState.TryRestoreButtonFocus(curTargets, focus) ?? focus;
+
+            if (!liveFocus.IsVisible && liveFocus.PreferredScrollOffsetLines is int revealOffset)
+            {
+                SetScrollOffset(engine, revealOffset, refreshFocusedTarget: false);
+                ConsoleScene freshScene = GetOrCaptureCurrentScene(engine);
+                IReadOnlyList<ConsoleFocusableTarget> freshTargets = CollectActiveTargets(engine, freshScene);
+                liveFocus = SceneFocusState.TryRestoreButtonFocus(freshTargets, liveFocus) ?? liveFocus;
+                ApplyFocusedTarget(engine, liveFocus);
+            }
+
+            if (TrySubmitPointerClick(engine, liveFocus.ActivationPoint.X, liveFocus.ActivationPoint.Y, inside: true, mouseButtonCode: 1))
             {
                 return true;
             }
 
             // Direct fallback when the button is active but pixel map shifted.
-            if (focus.Kind == FocusableTargetKind.HtmlButton && focus.HtmlButton is { } btn)
+            if (liveFocus.Kind == FocusableTargetKind.HtmlButton && liveFocus.HtmlButton is { } btn)
             {
                 InputResponse resp = btn.IsInteger
                     ? new InputResponse(req.GenerationId, IntValue: btn.IntValue, StringValue: btn.StringValue)
@@ -953,7 +983,7 @@ public sealed partial class HyperaLibretroCore
                 return FinishIfAccepted(engine, req.GenerationId);
             }
 
-            if (focus.Kind == FocusableTargetKind.CbgButton && focus.CbgButton is { } cbg)
+            if (liveFocus.Kind == FocusableTargetKind.CbgButton && liveFocus.CbgButton is { } cbg)
             {
                 engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: cbg.ButtonValue));
                 return FinishIfAccepted(engine, req.GenerationId);
@@ -967,12 +997,13 @@ public sealed partial class HyperaLibretroCore
 
         // If no focus yet and buttons exist, focus the first button instead of submitting blank.
         ConsoleScene scene = GetOrCaptureCurrentScene(engine);
-        IReadOnlyList<ConsoleFocusableTarget> targets = ConsoleButtonNavigator.CollectTargets(
-            scene, engine.Graphics, engine.Sprites, filterOccluded: true);
+        IReadOnlyList<ConsoleFocusableTarget> targets = CollectActiveTargets(engine, scene);
         if (targets.Count > 0)
         {
             _controlMode = PointerControlMode.Focus;
-            ApplyFocusedTarget(engine, ConsoleButtonNavigator.FindDefaultTarget(targets, NavigationDirection.Down));
+            ConsoleFocusableTarget? def = ConsoleButtonNavigator.FindDefaultTarget(targets, NavigationDirection.Down);
+            def = RevealTargetIfNeeded(engine, def);
+            ApplyFocusedTarget(engine, def);
             return false;
         }
 
@@ -1104,8 +1135,7 @@ public sealed partial class HyperaLibretroCore
         }
 
         ConsoleScene scene = GetOrCaptureCurrentScene(engine);
-        IReadOnlyList<ConsoleFocusableTarget> targets = ConsoleButtonNavigator.CollectTargets(
-            scene, engine.Graphics, engine.Sprites, filterOccluded: true);
+        IReadOnlyList<ConsoleFocusableTarget> targets = CollectActiveTargets(engine, scene);
 
         if (isStringInput && targets.Count == 0)
         {
@@ -1379,6 +1409,7 @@ public sealed partial class HyperaLibretroCore
         _hoveredButton = null;
         _hoveredCbgButtonValue = null;
         _focusedTarget = null;
+        _focusedTargetScrollOffset = -1;
         _cursorInteractive = false;
 
         if (!string.IsNullOrEmpty(engine.HoveredButtonValue))
@@ -1396,6 +1427,82 @@ public sealed partial class HyperaLibretroCore
         return changed;
     }
 
+    private static IReadOnlyList<ConsoleFocusableTarget> CollectActiveTargets(EmueraEngine engine, ConsoleScene scene) =>
+        ConsoleButtonNavigator.CollectActiveTargets(
+            engine.ConsoleBuffer,
+            scene,
+            engine.Graphics,
+            engine.Sprites,
+            filterOccluded: true);
+
+    private void ResetRightStickScroll()
+    {
+        _rightStickScrollAccum = 0f;
+        _rightStickLastSign = 0;
+    }
+
+    private ConsoleFocusableTarget? RefreshFocusedTargetForCurrentScroll(EmueraEngine engine, ConsoleScene? scene = null)
+    {
+        if (_controlMode != PointerControlMode.Focus || _focusedTarget is not { } current)
+        {
+            return _focusedTarget;
+        }
+
+        ConsoleScene activeScene = scene ?? GetOrCaptureCurrentScene(engine);
+        IReadOnlyList<ConsoleFocusableTarget> targets = CollectActiveTargets(engine, activeScene);
+        ConsoleFocusableTarget? refreshed = SceneFocusState.TryRestoreButtonFocus(targets, current);
+        if (refreshed is not null)
+        {
+            ApplyFocusedTarget(engine, refreshed);
+            return refreshed;
+        }
+
+        _focusedTargetScrollOffset = engine.ConsoleBuffer.ScrollOffsetLines;
+        return _focusedTarget;
+    }
+
+    private ConsoleFocusableTarget? RevealTargetIfNeeded(EmueraEngine engine, ConsoleFocusableTarget? target)
+    {
+        if (target is null || target.PreferredScrollOffsetLines is not int revealOffset)
+        {
+            return target;
+        }
+
+        if (SetScrollOffset(engine, revealOffset, refreshFocusedTarget: false))
+        {
+            ConsoleScene freshScene = GetOrCaptureCurrentScene(engine);
+            IReadOnlyList<ConsoleFocusableTarget> freshTargets = CollectActiveTargets(engine, freshScene);
+            ConsoleFocusableTarget? resolved = SceneFocusState.TryRestoreButtonFocus(freshTargets, target);
+            if (resolved is not null)
+            {
+                return resolved;
+            }
+        }
+
+        return target;
+    }
+
+    private bool SetScrollOffset(EmueraEngine engine, int scrollOffsetLines, bool refreshFocusedTarget = true)
+    {
+        int current = engine.ConsoleBuffer.ScrollOffsetLines;
+        int clamped = Math.Clamp(scrollOffsetLines, 0, engine.ConsoleBuffer.MaxScrollOffsetLines);
+        if (clamped == current)
+        {
+            return false;
+        }
+
+        engine.ConsoleBuffer.ScrollOffsetLines = clamped;
+        _lastRenderedScene = null;
+        _visualDirty = true;
+
+        if (refreshFocusedTarget)
+        {
+            RefreshFocusedTargetForCurrentScroll(engine);
+        }
+
+        return true;
+    }
+
     private void ScrollBy(EmueraEngine engine, int deltaLines)
     {
         if (deltaLines == 0)
@@ -1403,14 +1510,7 @@ public sealed partial class HyperaLibretroCore
             return;
         }
 
-        int current = engine.ConsoleBuffer.ScrollOffsetLines;
-        int clamped = Math.Clamp(current + deltaLines, 0, engine.ConsoleBuffer.MaxScrollOffsetLines);
-        if (clamped != current)
-        {
-            engine.ConsoleBuffer.ScrollOffsetLines = clamped;
-            _lastRenderedScene = null;
-            _visualDirty = true;
-        }
+        SetScrollOffset(engine, engine.ConsoleBuffer.ScrollOffsetLines + deltaLines);
     }
 
     private static OskTab SelectPreferredOskTab(InputRequest? req) =>

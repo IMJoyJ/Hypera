@@ -18,7 +18,7 @@ using Xunit;
 
 namespace Hypera.Libretro.Tests;
 
-public sealed class HyperaLibretroCoreTests
+public sealed partial class HyperaLibretroCoreTests
 {
     private const int ViewportWidth = 800;
     private const int ViewportHeight = 600;

@@ -70,12 +70,14 @@ public sealed partial class HyperaLibretroCore : IDisposable
     private HtmlButtonContext? _hoveredButton;
     private int? _hoveredCbgButtonValue;
     private ConsoleFocusableTarget? _focusedTarget;
+    private int _focusedTargetScrollOffset = -1;
     private PointerControlMode _controlMode = PointerControlMode.None;
     private float _virtualCursorX = DefaultBaseWidth * 0.5f;
     private float _virtualCursorY = DefaultBaseHeight * 0.5f;
     private bool _cursorInteractive;
     private bool _hostPointerInside;
     private float _rightStickScrollAccum;
+    private int _rightStickLastSign;
 
     private uint _prevJoypadBits;
     private bool _prevMouseLeft;
@@ -294,6 +296,8 @@ public sealed partial class HyperaLibretroCore : IDisposable
         _hoveredButton = null;
         _hoveredCbgButtonValue = null;
         _focusedTarget = null;
+        _focusedTargetScrollOffset = -1;
+        ResetRightStickScroll();
         _hasSubmittedAnyFrame = false;
         _visualDirty = true;
     }
@@ -419,10 +423,11 @@ public sealed partial class HyperaLibretroCore : IDisposable
         _hoveredButton = null;
         _hoveredCbgButtonValue = null;
         _focusedTarget = null;
+        _focusedTargetScrollOffset = -1;
         _controlMode = PointerControlMode.None;
         _cursorInteractive = false;
         _hostPointerInside = false;
-        _rightStickScrollAccum = 0f;
+        ResetRightStickScroll();
         _prevJoypadBits = 0;
         _prevMouseLeft = false;
         _prevMouseRight = false;
