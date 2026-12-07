@@ -40,6 +40,58 @@ public sealed record SceneFocusState(
     }
 
     /// <summary>
+    /// Selects the nearest target to viewport point (<paramref name="logicalX"/>, <paramref name="logicalY"/>),
+    /// preferring targets with <see cref="ConsoleFocusableTarget.IsVisible"/> set to <see langword="true"/>
+    /// and falling back to all targets only when zero visible targets exist.
+    /// </summary>
+    public static ConsoleFocusableTarget? FindNearestToPoint(
+        IReadOnlyList<ConsoleFocusableTarget> targets,
+        float logicalX,
+        float logicalY)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+        if (targets.Count == 0)
+        {
+            return null;
+        }
+
+        bool hasVisible = false;
+        bool hasInvisible = false;
+        for (int i = 0; i < targets.Count; i++)
+        {
+            if (targets[i].IsVisible)
+            {
+                hasVisible = true;
+            }
+            else
+            {
+                hasInvisible = true;
+            }
+
+            if (hasVisible && hasInvisible)
+            {
+                break;
+            }
+        }
+
+        if (!hasVisible || !hasInvisible)
+        {
+            return ConsoleButtonNavigator.FindNearestToPoint(targets, logicalX, logicalY);
+        }
+
+        var visible = new List<ConsoleFocusableTarget>(targets.Count);
+        for (int i = 0; i < targets.Count; i++)
+        {
+            if (targets[i].IsVisible)
+            {
+                visible.Add(targets[i]);
+            }
+        }
+
+        return ConsoleButtonNavigator.FindNearestToPoint(visible, logicalX, logicalY);
+    }
+
+    /// <summary>
     /// Restores focus across scene refreshes (e.g. <c>TINPUTS</c> timeout redraws) by matching the exact
     /// target reference first, then falling back to matching <see cref="ConsoleFocusableTarget.Kind"/> and
     /// <see cref="ConsoleFocusableTarget.DisplayValue"/> with the nearest bounds center.
@@ -63,8 +115,9 @@ public sealed record SceneFocusState(
         }
 
         string prevValue = previous.DisplayValue;
-        float prevCx = previous.Bounds.X + (previous.Bounds.Width * 0.5f);
-        float prevCy = previous.Bounds.Y + (previous.Bounds.Height * 0.5f);
+        LogicalRect prevBounds = previous.EffectiveDrawBounds;
+        float prevCx = prevBounds.X + (prevBounds.Width * 0.5f);
+        float prevCy = prevBounds.Y + (prevBounds.Height * 0.5f);
 
         ConsoleFocusableTarget? best = null;
         float bestDistSq = float.PositiveInfinity;
@@ -78,8 +131,9 @@ public sealed record SceneFocusState(
                 continue;
             }
 
-            float cx = cand.Bounds.X + (cand.Bounds.Width * 0.5f);
-            float cy = cand.Bounds.Y + (cand.Bounds.Height * 0.5f);
+            LogicalRect candBounds = cand.EffectiveDrawBounds;
+            float cx = candBounds.X + (candBounds.Width * 0.5f);
+            float cy = candBounds.Y + (candBounds.Height * 0.5f);
             float dx = cx - prevCx;
             float dy = cy - prevCy;
             float distSq = (dx * dx) + (dy * dy);

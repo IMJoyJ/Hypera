@@ -299,4 +299,57 @@ public sealed class ModelsTests
         Assert.Contains(issues, i => i.Severity == BindingValidationSeverity.Warning && i.Code == BindingIssueCode.BarePrintableGlobalHotkey && i.Action == GameAction.SaveSlotPrev);
         Assert.Contains(issues, i => i.Severity == BindingValidationSeverity.Warning && i.Code == BindingIssueCode.BrowserReservedKey && i.Action == GameAction.SaveSlotNext);
     }
+
+    [Fact]
+    public void InputPreferences_MouseWheelScrollLines_DefaultsClampCloneResetAndJsonRoundTrip()
+    {
+        Assert.Equal(3, InputPreferences.DefaultMouseWheelScrollLines);
+        Assert.Equal(1, InputPreferences.MinMouseWheelScrollLines);
+        Assert.Equal(20, InputPreferences.MaxMouseWheelScrollLines);
+
+        var prefs = new InputPreferences();
+        Assert.Equal(3, prefs.MouseWheelScrollLines);
+
+        // Clamp bounds via Normalize()
+        prefs.MouseWheelScrollLines = 0;
+        Assert.Equal(1, prefs.Normalize().MouseWheelScrollLines);
+        prefs.MouseWheelScrollLines = -15;
+        Assert.Equal(1, prefs.Normalize().MouseWheelScrollLines);
+        prefs.MouseWheelScrollLines = 21;
+        Assert.Equal(20, prefs.Normalize().MouseWheelScrollLines);
+        prefs.MouseWheelScrollLines = 999;
+        Assert.Equal(20, prefs.Normalize().MouseWheelScrollLines);
+
+        // Clone independence & ResetToDefaults
+        prefs.MouseWheelScrollLines = 9;
+        InputPreferences cloned = prefs.Clone();
+        Assert.Equal(9, cloned.MouseWheelScrollLines);
+        prefs.ResetToDefaults();
+        Assert.Equal(3, prefs.MouseWheelScrollLines);
+        Assert.Equal(9, cloned.MouseWheelScrollLines);
+
+        // Source-generated JSON round-trip (compact & indented)
+        string compactJson = InputPreferencesSerializer.Serialize(cloned, indented: false);
+        string indentedJson = InputPreferencesSerializer.Serialize(cloned, indented: true);
+        using (JsonDocument doc = JsonDocument.Parse(compactJson))
+        {
+            Assert.Equal(9, doc.RootElement.GetProperty("mouseWheelScrollLines").GetInt32());
+        }
+
+        Assert.Equal(9, InputPreferencesSerializer.DeserializeOrDefault(compactJson).MouseWheelScrollLines);
+        Assert.True(InputPreferencesSerializer.TryDeserialize(indentedJson, out InputPreferences fromIndented));
+        Assert.Equal(9, fromIndented.MouseWheelScrollLines);
+
+        // Legacy JSON missing mouseWheelScrollLines defaults to 3
+        const string legacyJson = """{"schemaVersion":1,"keyboardMode":"Modern","scrollLinesPerStep":5}""";
+        InputPreferences legacy = InputPreferencesSerializer.DeserializeOrDefault(legacyJson);
+        Assert.Equal(3, legacy.MouseWheelScrollLines);
+        Assert.Equal(5, legacy.ScrollLinesPerStep);
+        Assert.True(InputPreferencesSerializer.TryDeserialize(legacyJson, out InputPreferences legacyTry));
+        Assert.Equal(3, legacyTry.MouseWheelScrollLines);
+
+        // Out-of-range JSON values clamp into [1..20]
+        Assert.Equal(1, InputPreferencesSerializer.DeserializeOrDefault("""{"mouseWheelScrollLines":0}""").MouseWheelScrollLines);
+        Assert.Equal(20, InputPreferencesSerializer.DeserializeOrDefault("""{"mouseWheelScrollLines":50}""").MouseWheelScrollLines);
+    }
 }

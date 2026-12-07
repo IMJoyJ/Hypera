@@ -144,6 +144,9 @@ public sealed class InputPreferences
     public const float MinVirtualCursorSpeed = 100f;
     public const float MaxVirtualCursorSpeed = 2400f;
     public const int DefaultScrollLinesPerStep = 3;
+    public const int DefaultMouseWheelScrollLines = 3;
+    public const int MinMouseWheelScrollLines = 1;
+    public const int MaxMouseWheelScrollLines = 20;
 
     public int SchemaVersion { get; set; } = CurrentSchemaVersion;
 
@@ -167,6 +170,11 @@ public sealed class InputPreferences
     public float VirtualCursorSpeed { get; set; } = DefaultVirtualCursorSpeed;
 
     public int ScrollLinesPerStep { get; set; } = DefaultScrollLinesPerStep;
+
+    /// <summary>
+    /// Console lines scrolled per mouse wheel notch (<c>1..20</c>, default <c>3</c>).
+    /// </summary>
+    public int MouseWheelScrollLines { get; set; } = DefaultMouseWheelScrollLines;
 
     public bool FocusWrapAround { get; set; } = true;
 
@@ -418,6 +426,7 @@ public sealed class InputPreferences
         AnalogDeadzone = DefaultAnalogDeadzone;
         VirtualCursorSpeed = DefaultVirtualCursorSpeed;
         ScrollLinesPerStep = DefaultScrollLinesPerStep;
+        MouseWheelScrollLines = DefaultMouseWheelScrollLines;
         FocusWrapAround = true;
         ShowFocusOutline = true;
         BButton = BButtonBehavior.RightClick;
@@ -452,6 +461,7 @@ public sealed class InputPreferences
             : DefaultVirtualCursorSpeed;
 
         ScrollLinesPerStep = Math.Clamp(ScrollLinesPerStep, 1, 20);
+        MouseWheelScrollLines = Math.Clamp(MouseWheelScrollLines, MinMouseWheelScrollLines, MaxMouseWheelScrollLines);
 
         if (KeyboardOverrides is not null)
         {
@@ -502,6 +512,7 @@ public sealed class InputPreferences
             AnalogDeadzone = AnalogDeadzone,
             VirtualCursorSpeed = VirtualCursorSpeed,
             ScrollLinesPerStep = ScrollLinesPerStep,
+            MouseWheelScrollLines = MouseWheelScrollLines,
             FocusWrapAround = FocusWrapAround,
             ShowFocusOutline = ShowFocusOutline,
             BButton = BButton,

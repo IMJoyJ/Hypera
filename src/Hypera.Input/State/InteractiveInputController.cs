@@ -46,6 +46,11 @@ public readonly record struct InputPromptSnapshot(
 /// </summary>
 public sealed class InteractiveInputController
 {
+    /// <summary>
+    /// Maximum continuous right-stick scrollback speed in console lines per second at full deflection.
+    /// </summary>
+    public const float RightStickMaxLinesPerSecond = 28f;
+
     private const double ReferenceFrameMs = 1000.0 / 60.0;
 
     private static readonly GameAction[] GlobalNonUndoActions =
@@ -76,6 +81,7 @@ public sealed class InteractiveInputController
     private uint _gamepadChordButtonsConsumed;
     private bool _wasGamepadConnected;
     private float _rightStickScrollAccum;
+    private int _rightStickLastSign;
 
     private bool _keyboardCancelConsumedByUi;
     private bool _gamepadCancelConsumedByUi;
@@ -193,10 +199,7 @@ public sealed class InteractiveInputController
                     ?? ConsoleButtonNavigator.FindDefaultTarget(targets, NavigationDirection.Down);
                 if (refreshed is not null)
                 {
-                    if (!ReferenceEquals(refreshed, SceneFocus.Target))
-                    {
-                        SetSceneFocus(SceneFocusState.FromButton(refreshed), output);
-                    }
+                    SetSceneFocus(SceneFocusState.FromButton(refreshed), output);
                 }
                 else
                 {
@@ -456,6 +459,7 @@ public sealed class InteractiveInputController
                     EnsureFocusPointerMode(output);
                     SetSceneFocus(SceneFocusState.FromButton(bottom), output);
                     RememberCurrentFocus();
+                    EmitRevealScrollIfNeeded(bottom, output);
                 }
 
                 return true;
@@ -481,7 +485,7 @@ public sealed class InteractiveInputController
         {
             if (!isRepeat && SceneFocus.Target is { } activeTarget)
             {
-                output.Add(InputCommand.ActivateFocusedButton(activeTarget));
+                EmitActivateFocusedButton(targets, activeTarget, output);
             }
 
             return true;
@@ -633,6 +637,7 @@ public sealed class InteractiveInputController
 
         if (IsCapturingBinding)
         {
+            ResetRightStickScroll();
             if (_gamepadCancelSkipHeld || _gamepadFastForwardSkipHeld)
             {
                 _gamepadCancelSkipHeld = false;
@@ -702,7 +707,7 @@ public sealed class InteractiveInputController
             else
             {
                 _scrollRepeater.Reset();
-                _rightStickScrollAccum = 0f;
+                ResetRightStickScroll();
             }
 
             if (_effective.IsGamepadJustPressed(GameAction.Undo, mask, availablePressed, out GamepadBinding undoMatched))
@@ -745,7 +750,7 @@ public sealed class InteractiveInputController
             _gamepadFastForwardSkipHeld = false;
             UpdateCombinedSkip(output);
             _scrollRepeater.Reset();
-            _rightStickScrollAccum = 0f;
+            ResetRightStickScroll();
 
             if (toggleOskTriggered)
             {
@@ -791,6 +796,7 @@ public sealed class InteractiveInputController
                     EnsureFocusPointerMode(output);
                     SetSceneFocus(SceneFocusState.FromButton(bottom), output);
                     RememberCurrentFocus();
+                    EmitRevealScrollIfNeeded(bottom, output);
                 }
             }
 
@@ -874,11 +880,12 @@ public sealed class InteractiveInputController
                 {
                     PointerMode = PointerControlMode.Focus;
                     output.Add(InputCommand.ToggleFocusCursorMode(PointerMode));
-                    ConsoleFocusableTarget? nearest = ConsoleButtonNavigator.FindNearestToPoint(targets, VirtualCursorX, VirtualCursorY);
+                    ConsoleFocusableTarget? nearest = SceneFocusState.FindNearestToPoint(targets, VirtualCursorX, VirtualCursorY);
                     if (nearest is not null)
                     {
                         SetSceneFocus(SceneFocusState.FromButton(nearest), output);
                         RememberCurrentFocus();
+                        EmitRevealScrollIfNeeded(nearest, output);
                     }
                 }
                 else
@@ -906,7 +913,7 @@ public sealed class InteractiveInputController
             }
             else if (SceneFocus.Target is { } active)
             {
-                output.Add(InputCommand.ActivateFocusedButton(active));
+                EmitActivateFocusedButton(targets, active, output);
             }
         }
 
@@ -1161,7 +1168,7 @@ public sealed class InteractiveInputController
         _gamepadCancelConsumedByUi = false;
         _gamepadChordModifiersConsumed = 0u;
         _gamepadChordButtonsConsumed = 0u;
-        _rightStickScrollAccum = 0f;
+        ResetRightStickScroll();
         _dpadRepeater.Reset();
         _scrollRepeater.Reset();
         UpdateCombinedSkip(output);
@@ -1180,7 +1187,7 @@ public sealed class InteractiveInputController
         _gamepadCancelSkipHeld = false;
         _gamepadFastForwardSkipHeld = false;
         _gamepadCancelConsumedByUi = false;
-        _rightStickScrollAccum = 0f;
+        ResetRightStickScroll();
         _dpadRepeater.Reset();
         _scrollRepeater.Reset();
         UpdateCombinedSkip(output);
@@ -1216,10 +1223,25 @@ public sealed class InteractiveInputController
             output.Add(InputCommand.ScrollToBottom());
         }
 
+        // rightY is already deadzone-filtered with a single quadratic curve via AnalogStickMath.ApplyAxisDeadzone;
+        // do not square it again. W3C/XInput polarity: RightY < 0 (UP) -> Scroll(+lines), RightY > 0 (DOWN) -> Scroll(-lines).
         if (rightY != 0f)
         {
-            double frameScale = (double.IsFinite(deltaMs) && deltaMs > 0.0 ? deltaMs : ReferenceFrameMs) / ReferenceFrameMs;
-            _rightStickScrollAccum += (float)(-rightY * 0.45f * _preferences.ScrollLinesPerStep * frameScale);
+            int scrollSign = rightY < 0f ? 1 : -1;
+            double dtSec = (double.IsFinite(deltaMs) && deltaMs > 0.0 ? deltaMs : ReferenceFrameMs) / 1000.0;
+            float deltaLines = (float)(-rightY * RightStickMaxLinesPerSecond * dtSec);
+
+            if (scrollSign != _rightStickLastSign)
+            {
+                // Newly tilted past deadzone or reversed direction: guarantee immediate 1-line flick response.
+                _rightStickLastSign = scrollSign;
+                _rightStickScrollAccum = MathF.Abs(deltaLines) >= 1f ? deltaLines : scrollSign;
+            }
+            else
+            {
+                _rightStickScrollAccum += deltaLines;
+            }
+
             int wholeLines = (int)_rightStickScrollAccum;
             if (wholeLines != 0)
             {
@@ -1229,7 +1251,7 @@ public sealed class InteractiveInputController
         }
         else
         {
-            _rightStickScrollAccum = 0f;
+            ResetRightStickScroll();
         }
     }
 
@@ -1544,9 +1566,10 @@ public sealed class InteractiveInputController
             return;
         }
 
+        ConsoleFocusableTarget? current = SceneFocus.Target;
         ConsoleFocusableTarget? next = ConsoleButtonNavigator.MoveFocus(
             targets,
-            SceneFocus.Target,
+            current,
             direction,
             _preferences.FocusWrapAround);
 
@@ -1554,6 +1577,12 @@ public sealed class InteractiveInputController
         {
             SetSceneFocus(SceneFocusState.FromButton(next), output);
             RememberCurrentFocus();
+            EmitRevealScrollIfNeeded(next, output);
+        }
+        else if (current is not null)
+        {
+            ConsoleFocusableTarget liveCurrent = SceneFocusState.TryRestoreButtonFocus(targets, current) ?? current;
+            EmitRevealScrollIfNeeded(liveCurrent, output);
         }
     }
 
@@ -1567,7 +1596,7 @@ public sealed class InteractiveInputController
     {
         if (PointerMode != PointerControlMode.VirtualCursor)
         {
-            if (SceneFocus.Target is { } prev)
+            if (SceneFocus.Target is { IsVisible: true } prev)
             {
                 VirtualCursorX = prev.ActivationPoint.X;
                 VirtualCursorY = prev.ActivationPoint.Y;
@@ -1603,16 +1632,17 @@ public sealed class InteractiveInputController
         {
             PointerMode = PointerControlMode.Focus;
             output.Add(InputCommand.ToggleFocusCursorMode(PointerMode));
-            ConsoleFocusableTarget? nearest = ConsoleButtonNavigator.FindNearestToPoint(targets, VirtualCursorX, VirtualCursorY);
+            ConsoleFocusableTarget? nearest = SceneFocusState.FindNearestToPoint(targets, VirtualCursorX, VirtualCursorY);
             if (nearest is not null)
             {
                 SetSceneFocus(SceneFocusState.FromButton(nearest), output);
                 RememberCurrentFocus();
+                EmitRevealScrollIfNeeded(nearest, output);
             }
         }
         else
         {
-            if (SceneFocus.Target is { } current)
+            if (SceneFocus.Target is { IsVisible: true } current)
             {
                 VirtualCursorX = current.ActivationPoint.X;
                 VirtualCursorY = current.ActivationPoint.Y;
@@ -1646,15 +1676,64 @@ public sealed class InteractiveInputController
 
     private void SetSceneFocus(SceneFocusState next, List<InputCommand>? output)
     {
-        if (SceneFocus.Kind == next.Kind &&
-            (SceneFocus.Target is null && next.Target is null ||
-             (SceneFocus.Target is not null && SceneFocus.Target.Matches(next.Target) && ReferenceEquals(SceneFocus.Target, next.Target))))
+        ConsoleFocusableTarget? prevTarget = SceneFocus.Target;
+        ConsoleFocusableTarget? nextTarget = next.Target;
+
+        bool sameKind = SceneFocus.Kind == next.Kind;
+        bool bothNull = prevTarget is null && nextTarget is null;
+        bool sameSnapshot = prevTarget is not null &&
+                            nextTarget is not null &&
+                            prevTarget.Matches(nextTarget) &&
+                            AreTargetSnapshotsEqual(prevTarget, nextTarget);
+
+        if (sameKind && (bothNull || sameSnapshot))
         {
+            if (!ReferenceEquals(prevTarget, nextTarget))
+            {
+                SceneFocus = next;
+            }
+
             return;
         }
 
         SceneFocus = next;
         output?.Add(InputCommand.FocusChanged(next));
+    }
+
+    private void ResetRightStickScroll()
+    {
+        _rightStickScrollAccum = 0f;
+        _rightStickLastSign = 0;
+    }
+
+    private static bool AreTargetSnapshotsEqual(ConsoleFocusableTarget a, ConsoleFocusableTarget b) =>
+        a.Bounds == b.Bounds &&
+        a.ActivationPoint == b.ActivationPoint &&
+        a.IsVisible == b.IsVisible &&
+        a.PreferredScrollOffsetLines == b.PreferredScrollOffsetLines &&
+        a.UnclippedBounds == b.UnclippedBounds &&
+        string.Equals(a.TooltipText, b.TooltipText, StringComparison.Ordinal);
+
+    private static void EmitRevealScrollIfNeeded(ConsoleFocusableTarget target, List<InputCommand> output)
+    {
+        if (target.PreferredScrollOffsetLines is int revealOffset)
+        {
+            output.Add(InputCommand.SetScrollOffset(revealOffset));
+        }
+    }
+
+    private static void EmitActivateFocusedButton(
+        IReadOnlyList<ConsoleFocusableTarget> targets,
+        ConsoleFocusableTarget fallbackTarget,
+        List<InputCommand> output)
+    {
+        ConsoleFocusableTarget liveTarget = SceneFocusState.TryRestoreButtonFocus(targets, fallbackTarget) ?? fallbackTarget;
+        if (!liveTarget.IsVisible && liveTarget.PreferredScrollOffsetLines is int revealOffset)
+        {
+            output.Add(InputCommand.SetScrollOffset(revealOffset));
+        }
+
+        output.Add(InputCommand.ActivateFocusedButton(liveTarget));
     }
 
     private void RememberPromptFocus(InputRequest req)
@@ -1766,7 +1845,7 @@ public sealed class InteractiveInputController
         for (int i = 0; i < targets.Count; i++)
         {
             ConsoleFocusableTarget t = targets[i];
-            if (!t.Bounds.Contains(x, y))
+            if (!t.IsVisible || !t.Bounds.Contains(x, y))
             {
                 continue;
             }

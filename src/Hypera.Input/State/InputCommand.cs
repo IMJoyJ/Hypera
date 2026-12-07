@@ -33,6 +33,7 @@ public enum InputCommandKind : byte
     MoveVirtualCursor = 24,
     HoverLogicalPoint = 25,
     OpenNativeIme = 26,
+    SetScrollOffset = 27,
 }
 
 /// <summary>
@@ -74,6 +75,9 @@ public readonly record struct InputCommand(
 
     public static InputCommand Scroll(int lines) =>
         new(InputCommandKind.Scroll, IntValue: lines);
+
+    public static InputCommand SetScrollOffset(int scrollOffsetLines) =>
+        new(InputCommandKind.SetScrollOffset, IntValue: Math.Max(0, scrollOffsetLines));
 
     public static InputCommand ScrollToBottom() =>
         new(InputCommandKind.ScrollToBottom);

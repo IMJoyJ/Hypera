@@ -11,7 +11,7 @@ public sealed class InputLocalesTests
     private static readonly string[] s_locales = ["en", "ja", "zh-CN"];
 
     [Fact]
-    public void EmbeddedPacks_HaveExact142InputKeys_IdenticalOrder_AndZeroOverlapWithCore()
+    public void EmbeddedPacks_HaveExact145InputKeys_IdenticalOrder_AndZeroOverlapWithCore()
     {
         Assembly inputAsm = typeof(InputLocales).Assembly;
         Assembly coreAsm = typeof(HyperaLocalizer).Assembly;
@@ -20,7 +20,7 @@ public sealed class InputLocalesTests
         foreach (string code in s_locales)
         {
             List<string> keys = ReadResourceKeys(inputAsm, $"Hypera.Input.Locales.{code}.json");
-            Assert.Equal(142, keys.Count);
+            Assert.Equal(145, keys.Count);
             Assert.All(keys, k => Assert.StartsWith("settings.input.", k, StringComparison.Ordinal));
             Assert.Equal(keys.Count, keys.Distinct(StringComparer.Ordinal).Count());
             inputKeys[code] = keys;
@@ -62,6 +62,15 @@ public sealed class InputLocalesTests
         Assert.Equal("Save", localizer.Get("settings.input.save", "en"));
         Assert.Equal("保存", localizer.Get("settings.input.save", "ja"));
         Assert.Equal("保存", localizer.Get("settings.input.save", "zh-CN"));
+        Assert.Equal("Scrolling", localizer.Get("settings.input.scroll.section", "en"));
+        Assert.Equal("スクロール", localizer.Get("settings.input.scroll.section", "ja"));
+        Assert.Equal("滚屏", localizer.Get("settings.input.scroll.section", "zh-CN"));
+        Assert.Equal("Mouse wheel lines per step", localizer.Get("settings.input.scroll.mouseWheelLines", "en"));
+        Assert.Equal("マウスホイール 1 ノッチの行数", localizer.Get("settings.input.scroll.mouseWheelLines", "ja"));
+        Assert.Equal("鼠标滚轮每次滚动行数", localizer.Get("settings.input.scroll.mouseWheelLines", "zh-CN"));
+        Assert.Equal("Console lines scrolled per mouse wheel notch (1–20, default: 3).", localizer.Get("settings.input.scroll.mouseWheelLinesHint", "en"));
+        Assert.Equal("マウスホイール 1 段階あたりのスクロール行数（1〜20、既定: 3）。", localizer.Get("settings.input.scroll.mouseWheelLinesHint", "ja"));
+        Assert.Equal("鼠标滚轮每滚动一格翻动的控制台行数（1–20，默认：3）。", localizer.Get("settings.input.scroll.mouseWheelLinesHint", "zh-CN"));
         Assert.True(localizer.TryGetExactTemplate("diag.ERA1426", "en", out _));
         Assert.False(localizer.TryGetExactTemplate("settings.input.save", "ko", out _));
     }
