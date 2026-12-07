@@ -1,5 +1,7 @@
+using System.Collections.Concurrent;
 using System.Drawing;
 using System.Globalization;
+using System.Runtime.InteropServices;
 using System.Text;
 using System.Windows.Forms;
 using Hypera.Configuration;
@@ -34,6 +36,59 @@ public sealed class InputSettingsForm : Form
         TableLayoutPanel? TwoColGrid,
         Control? ScrollStack,
         bool IsBanner);
+
+    private readonly record struct TabWrapCacheKey(
+        int Dpi,
+        int ClientWidth,
+        bool VerticalScrollVisible,
+        bool BannerVisible);
+
+    private sealed class FastTabPage(string text) : TabPage(text)
+    {
+        private bool _firstShowCompleted;
+
+        protected override void SetVisibleCore(bool value)
+        {
+            if (value && !_firstShowCompleted && !IsDisposed)
+            {
+                _firstShowCompleted = true;
+                List<Control> suspended = SuspendLayoutRecursive(this);
+                try
+                {
+                    base.SetVisibleCore(value);
+                }
+                finally
+                {
+                    ResumeLayoutRecursive(suspended, performLayout: true);
+                }
+
+                return;
+            }
+
+            base.SetVisibleCore(value);
+        }
+    }
+
+    private ref struct MeasureGraphicsScope
+    {
+        private InputSettingsForm? _owner;
+
+        public MeasureGraphicsScope(InputSettingsForm owner)
+        {
+            _owner = owner;
+            owner.EnterMeasureScope();
+        }
+
+        public void Dispose()
+        {
+            InputSettingsForm? owner = _owner;
+            if (owner is not null)
+            {
+                _owner = null;
+                owner.ExitMeasureScope();
+            }
+        }
+    }
 
     internal const int DefaultLogicalClientWidth = 1040;
     internal const int DefaultLogicalClientHeight = 760;
@@ -71,25 +126,37 @@ public sealed class InputSettingsForm : Form
     ];
 
     private static readonly UTF8Encoding s_utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
+    private static readonly ConcurrentDictionary<string, bool> s_installedFontCache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly HyperaSkiaControl _skiaView;
     private readonly Func<InputPreferences, UndoPreference, (bool Succeeded, string? ErrorMessage)> _onApply;
     private readonly UndoPreference _baseUndoPref;
     private readonly Icon? _windowIcon;
-    private readonly Font _bodyFont;
-    private readonly Font _bodyBoldFont;
-    private readonly Font _headerFont;
-    private readonly Font _tabFont;
-    private readonly Font _cardTitleFont;
-    private readonly Font _optionBoldFont;
-    private readonly Font _hintFont;
-    private readonly Font _scopeHeaderFont;
+    private string _uiFontFamilyName = string.Empty;
+    private Font _bodyFont = null!;
+    private Font _bodyBoldFont = null!;
+    private Font _headerFont = null!;
+    private Font _tabFont = null!;
+    private Font _cardTitleFont = null!;
+    private Font _optionBoldFont = null!;
+    private Font _hintFont = null!;
+    private Font _scopeHeaderFont = null!;
     private readonly System.Windows.Forms.Timer _gamepadStatusTimer;
     private readonly List<Action<int>> _dpiMetricUpdaters = [];
     private readonly List<WrappingLabelEntry> _wrappingLabels = [];
+    private readonly Dictionary<(Font Font, string Text, int Dpi), Size> _measureCache = [];
+    private readonly Dictionary<TabPage, TabWrapCacheKey> _lastWrappedKeyByTab = [];
+    private readonly HashSet<TabPage> _laidOutTabs = [];
     private readonly bool _previousCapturingBinding;
 
+    private List<Control>? _buildSuspendedControls;
+    private List<Control>? _initialShowSuspended;
+    private bool _initialRedrawSuppressed;
+    private Graphics? _measureGraphics;
+    private int _measureScopeDepth;
     private int _appliedDpi;
+    private int _lastBindingsHeaderDpi;
+    private bool _bindingsHeaderResizePending = true;
     private bool _isShown;
     private bool _isApplyingWindowSize;
     private bool _hasUserResized;
@@ -110,6 +177,7 @@ public sealed class InputSettingsForm : Form
     private GameAction _captureAction;
 
     private TabControl _tabs = null!;
+    private TabPage _bindingsPage = null!;
 
     // General tab controls
     private ComboBox _languageCombo = null!;
@@ -175,14 +243,7 @@ public sealed class InputSettingsForm : Form
         _appliedUiLanguage = StandaloneInputLocalization.NormalizeLanguageCode(StandaloneInputLocalization.SelectedLanguage);
         _workingUiLanguage = _appliedUiLanguage;
 
-        _bodyFont = new Font("Segoe UI", 9.25f, FontStyle.Regular);
-        _bodyBoldFont = new Font("Segoe UI", 9.25f, FontStyle.Bold);
-        _headerFont = new Font("Segoe UI", 12f, FontStyle.Bold);
-        _tabFont = new Font("Segoe UI", 9.5f, FontStyle.Regular);
-        _cardTitleFont = new Font("Segoe UI", 9.75f, FontStyle.Bold);
-        _optionBoldFont = new Font("Segoe UI", 9.5f, FontStyle.Bold);
-        _hintFont = new Font("Segoe UI", 8.5f, FontStyle.Regular);
-        _scopeHeaderFont = new Font("Segoe UI", 8.75f, FontStyle.Bold);
+        ApplyUiFontFamily(ResolveUiFontFamily(StandaloneInputLocalization.EffectiveCultureCode));
 
         // Use AutoScaleMode.None (matching MainForm) with explicit idempotent logical-to-device scaling.
         // WinForms point-based Fonts automatically render at PerMonitorV2 DeviceDpi, while explicit metric
@@ -192,42 +253,47 @@ public sealed class InputSettingsForm : Form
             ? skiaView.DeviceDpi
             : (DeviceDpi > 0 ? DeviceDpi : 96);
 
-        SuspendLayout();
-        try
+        using (BeginMeasureScope())
         {
-            AutoScaleMode = AutoScaleMode.None;
-            StartPosition = FormStartPosition.CenterParent;
-            ShowInTaskbar = false;
-            MinimizeBox = false;
-            BackColor = BgRoot;
-            ForeColor = TextPrimary;
-            Font = _bodyFont;
-            Text = L("settings.input.dialogTitle");
-
-            _windowIcon = StandaloneAppIcon.TryLoadDefault();
-            if (_windowIcon is not null)
+            var buildSuspended = new List<Control>(128);
+            _buildSuspendedControls = buildSuspended;
+            SuspendLayout();
+            buildSuspended.Add(this);
+            try
             {
-                Icon = _windowIcon;
+                AutoScaleMode = AutoScaleMode.None;
+                StartPosition = FormStartPosition.CenterParent;
+                ShowInTaskbar = false;
+                MinimizeBox = false;
+                BackColor = BgRoot;
+                ForeColor = TextPrimary;
+                Font = _bodyFont;
+                Text = L("settings.input.dialogTitle");
+
+                _windowIcon = StandaloneAppIcon.TryLoadDefault();
+                if (_windowIcon is not null)
+                {
+                    Icon = _windowIcon;
+                }
+
+                BuildLayout();
+                ApplyDpiMetrics(initialDpi, force: true);
+
+                Size initialMin = ComputeScaledMinimumOuterSize(initialDpi);
+                Size initialClient = ComputeScaledClientSize(initialDpi);
+                MinimumSize = initialMin;
+                ClientSize = initialClient;
+
+                LoadControlsFromWorkingState();
+                RefreshBindingsGridAndValidation(suppressBannerWrapUpdate: true);
+                RefreshGamepadConnectionStatus();
             }
-
-            BuildLayout();
-            ApplyDpiMetrics(initialDpi, force: true);
-
-            Size initialMin = ComputeScaledMinimumOuterSize(initialDpi);
-            Size initialClient = ComputeScaledClientSize(initialDpi);
-            MinimumSize = initialMin;
-            ClientSize = initialClient;
+            finally
+            {
+                _buildSuspendedControls = null;
+                ResumeLayoutRecursive(buildSuspended, performLayout: false);
+            }
         }
-        finally
-        {
-            ResumeLayout(false);
-            PerformLayout();
-        }
-
-        LoadControlsFromWorkingState();
-        RefreshBindingsGridAndValidation();
-        RefreshGamepadConnectionStatus();
-        UpdateWrappingLabelWidths();
 
         // Ensure host control stays in binding-capture mode while dialog is open (restored on close/dispose).
         _previousCapturingBinding = _skiaView.IsCapturingBinding;
@@ -242,9 +308,9 @@ public sealed class InputSettingsForm : Form
 
         SizeChanged += (_, _) =>
         {
-            if (!_isApplyingWindowSize)
+            if (!_isApplyingWindowSize && IsHandleCreated)
             {
-                UpdateWrappingLabelWidths();
+                UpdateWrappingLabelWidths(onlyTab: _tabs.SelectedTab);
             }
         };
     }
@@ -296,6 +362,180 @@ public sealed class InputSettingsForm : Form
 
     private void RegisterDpiMetric(Action<int> updater) => _dpiMetricUpdaters.Add(updater);
 
+    private static readonly string[] s_zhUiFonts = ["Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI"];
+    private static readonly string[] s_jaUiFonts = ["Yu Gothic UI", "Meiryo UI", "Meiryo", "Segoe UI"];
+    private static readonly string[] s_defaultUiFonts = ["Segoe UI"];
+
+    internal static string ResolveUiFontFamily(string? cultureCode)
+    {
+        string[] candidates;
+        if (!string.IsNullOrEmpty(cultureCode) && cultureCode.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+        {
+            candidates = s_zhUiFonts;
+        }
+        else if (!string.IsNullOrEmpty(cultureCode) && cultureCode.StartsWith("ja", StringComparison.OrdinalIgnoreCase))
+        {
+            candidates = s_jaUiFonts;
+        }
+        else
+        {
+            candidates = s_defaultUiFonts;
+        }
+
+        for (int i = 0; i < candidates.Length; i++)
+        {
+            if (IsFontFamilyInstalled(candidates[i]))
+            {
+                return candidates[i];
+            }
+        }
+
+        return SystemFonts.MessageBoxFont?.FontFamily.Name ?? "Microsoft Sans Serif";
+    }
+
+    private static bool IsFontFamilyInstalled(string familyName) =>
+        s_installedFontCache.GetOrAdd(familyName, static name =>
+        {
+            try
+            {
+                using var family = new FontFamily(name);
+                return family.IsStyleAvailable(FontStyle.Regular);
+            }
+            catch
+            {
+                return false;
+            }
+        });
+
+    private Font[]? ApplyUiFontFamily(string familyName)
+    {
+        if (string.Equals(_uiFontFamilyName, familyName, StringComparison.OrdinalIgnoreCase) && _bodyFont is not null)
+        {
+            return null;
+        }
+
+        Font[]? oldFonts = _bodyFont is null
+            ? null
+            : [_bodyFont, _bodyBoldFont, _headerFont, _tabFont, _cardTitleFont, _optionBoldFont, _hintFont, _scopeHeaderFont];
+
+        _uiFontFamilyName = familyName;
+        _bodyFont = new Font(familyName, 9.25f, FontStyle.Regular);
+        _bodyBoldFont = new Font(familyName, 9.25f, FontStyle.Bold);
+        _headerFont = new Font(familyName, 12f, FontStyle.Bold);
+        _tabFont = new Font(familyName, 9.5f, FontStyle.Regular);
+        _cardTitleFont = new Font(familyName, 9.75f, FontStyle.Bold);
+        _optionBoldFont = new Font(familyName, 9.5f, FontStyle.Bold);
+        _hintFont = new Font(familyName, 8.5f, FontStyle.Regular);
+        _scopeHeaderFont = new Font(familyName, 8.75f, FontStyle.Bold);
+        _measureCache.Clear();
+        return oldFonts;
+    }
+
+    private static void DisposeFontArray(Font[]? fonts)
+    {
+        if (fonts is null)
+        {
+            return;
+        }
+
+        for (int i = 0; i < fonts.Length; i++)
+        {
+            fonts[i].Dispose();
+        }
+    }
+
+    private T SuspendForBuild<T>(T control) where T : Control
+    {
+        if (_buildSuspendedControls is { } list)
+        {
+            control.SuspendLayout();
+            list.Add(control);
+        }
+
+        return control;
+    }
+
+    private static List<Control> SuspendLayoutRecursive(Control root)
+    {
+        var suspended = new List<Control>(128);
+        var stack = new Stack<Control>(64);
+        stack.Push(root);
+        while (stack.Count > 0)
+        {
+            Control current = stack.Pop();
+            if (current.IsDisposed)
+            {
+                continue;
+            }
+
+            current.SuspendLayout();
+            suspended.Add(current);
+
+            Control.ControlCollection children = current.Controls;
+            for (int i = children.Count - 1; i >= 0; i--)
+            {
+                stack.Push(children[i]);
+            }
+        }
+
+        return suspended;
+    }
+
+    private static void ResumeLayoutRecursive(
+        List<Control> suspended,
+        bool performLayout,
+        TabPage? deferOtherTabsThan = null)
+    {
+        for (int i = suspended.Count - 1; i >= 0; i--)
+        {
+            Control control = suspended[i];
+            if (!control.IsDisposed)
+            {
+                control.ResumeLayout(performLayout: false);
+            }
+        }
+
+        if (!performLayout || suspended.Count == 0)
+        {
+            return;
+        }
+
+        Control root = suspended[0];
+        if (!root.IsDisposed)
+        {
+            root.PerformLayout();
+        }
+
+        if (deferOtherTabsThan is { IsDisposed: false } activeTab && !ReferenceEquals(activeTab, root))
+        {
+            activeTab.PerformLayout();
+        }
+    }
+
+    private MeasureGraphicsScope BeginMeasureScope() => new(this);
+
+    private void EnterMeasureScope()
+    {
+        if (_measureScopeDepth++ == 0 && _measureGraphics is null)
+        {
+            _measureGraphics = Graphics.FromHwnd(IntPtr.Zero);
+        }
+    }
+
+    private void ExitMeasureScope()
+    {
+        if (_measureScopeDepth <= 0)
+        {
+            return;
+        }
+
+        if (--_measureScopeDepth == 0 && _measureGraphics is not null)
+        {
+            _measureGraphics.Dispose();
+            _measureGraphics = null;
+        }
+    }
+
     internal void ApplyDpiMetrics(int deviceDpi, bool force = false)
     {
         int normalizedDpi = deviceDpi > 0 ? deviceDpi : 96;
@@ -305,7 +545,12 @@ public sealed class InputSettingsForm : Form
         }
 
         _appliedDpi = normalizedDpi;
-        SuspendLayout();
+        _lastWrappedKeyByTab.Clear();
+        _laidOutTabs.Clear();
+        _bindingsHeaderResizePending = true;
+
+        using MeasureGraphicsScope _ = BeginMeasureScope();
+        List<Control> suspended = SuspendLayoutRecursive(this);
         try
         {
             for (int i = 0; i < _dpiMetricUpdaters.Count; i++)
@@ -315,28 +560,45 @@ public sealed class InputSettingsForm : Form
         }
         finally
         {
-            ResumeLayout(false);
-            PerformLayout();
+            bool shouldLayout = IsHandleCreated && _buildSuspendedControls is null;
+            TabPage? activeTab = shouldLayout && _tabs is { IsDisposed: false } ? _tabs.SelectedTab : null;
+            ResumeLayoutRecursive(suspended, performLayout: shouldLayout, deferOtherTabsThan: activeTab);
+            if (activeTab is not null)
+            {
+                _laidOutTabs.Add(activeTab);
+            }
         }
     }
 
-    private static Size MeasureSingleLine(string text, Font font, int targetDpi)
+    private Size MeasureSingleLine(string text, Font font, int targetDpi)
     {
         const TextFormatFlags flags = TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine;
         string sample = string.IsNullOrEmpty(text) ? "Ag" : text;
-        using Graphics g = Graphics.FromHwnd(IntPtr.Zero);
-        Size measured = TextRenderer.MeasureText(g, sample, font, new Size(int.MaxValue, int.MaxValue), flags);
-        float measureDpi = g.DpiY > 0 ? g.DpiY : 96f;
-        int effectiveTarget = targetDpi > 0 ? targetDpi : (int)MathF.Round(measureDpi);
-        if (MathF.Abs(effectiveTarget - measureDpi) > 0.5f)
+        (Font, string, int) key = (font, sample, targetDpi);
+        if (_measureCache.TryGetValue(key, out Size cached))
         {
-            float ratio = effectiveTarget / measureDpi;
-            return new Size(
-                (int)MathF.Round(measured.Width * ratio),
-                (int)MathF.Round(measured.Height * ratio));
+            return cached;
         }
 
-        return measured;
+        Graphics? owned = null;
+        Graphics g = _measureGraphics ?? (owned = Graphics.FromHwnd(IntPtr.Zero));
+        try
+        {
+            Size measured = TextRenderer.MeasureText(g, sample, font, new Size(int.MaxValue, int.MaxValue), flags);
+            float measureDpi = g.DpiY > 0 ? g.DpiY : 96f;
+            int effectiveTarget = targetDpi > 0 ? targetDpi : (int)MathF.Round(measureDpi);
+            Size result = MathF.Abs(effectiveTarget - measureDpi) > 0.5f
+                ? new Size(
+                    (int)MathF.Round(measured.Width * (effectiveTarget / measureDpi)),
+                    (int)MathF.Round(measured.Height * (effectiveTarget / measureDpi)))
+                : measured;
+            _measureCache[key] = result;
+            return result;
+        }
+        finally
+        {
+            owned?.Dispose();
+        }
     }
 
     private int ComputeActionRowHeight(int deviceDpi)
@@ -353,14 +615,17 @@ public sealed class InputSettingsForm : Form
 
     private void ApplyBindingsGridRowHeights(int deviceDpi)
     {
-        if (_bindingsGrid is null)
+        if (_bindingsGrid is null || _bindingsGrid.IsDisposed)
         {
             return;
         }
 
         int actionH = ComputeActionRowHeight(deviceDpi);
         int scopeH = ComputeScopeRowHeight(deviceDpi);
-        _bindingsGrid.RowTemplate.Height = actionH;
+        if (_bindingsGrid.RowTemplate.Height != actionH)
+        {
+            _bindingsGrid.RowTemplate.Height = actionH;
+        }
 
         for (int i = 0; i < _bindingsGrid.Rows.Count; i++)
         {
@@ -372,10 +637,30 @@ public sealed class InputSettingsForm : Form
             }
         }
 
-        if (_bindingsGrid.IsHandleCreated)
+        EnsureBindingsHeaderHeight(deviceDpi);
+    }
+
+    private void EnsureBindingsHeaderHeight(int deviceDpi)
+    {
+        if (_bindingsGrid is null || _bindingsGrid.IsDisposed || !_bindingsGrid.IsHandleCreated)
         {
-            _bindingsGrid.AutoResizeColumnHeadersHeight();
+            return;
         }
+
+        if (!_bindingsHeaderResizePending && _lastBindingsHeaderDpi == deviceDpi)
+        {
+            return;
+        }
+
+        if (_tabs is { IsDisposed: false } && !ReferenceEquals(_tabs.SelectedTab, _bindingsPage))
+        {
+            _bindingsHeaderResizePending = true;
+            return;
+        }
+
+        _bindingsGrid.AutoResizeColumnHeadersHeight();
+        _lastBindingsHeaderDpi = deviceDpi;
+        _bindingsHeaderResizePending = false;
     }
 
     private void ApplyWindowSizeAndClamp(
@@ -446,6 +731,81 @@ public sealed class InputSettingsForm : Form
         }
     }
 
+    private const int WmSetRedraw = 0x000B;
+    private const uint RdwInvalidate = 0x0001;
+    private const uint RdwErase = 0x0004;
+    private const uint RdwAllChildren = 0x0080;
+    private const uint RdwFrame = 0x0400;
+
+    [DllImport("user32.dll", CharSet = CharSet.Auto)]
+    private static extern nint SendMessage(nint hWnd, int msg, nint wParam, nint lParam);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool RedrawWindow(nint hWnd, nint lprcUpdate, nint hrgnUpdate, uint flags);
+
+    private void SetRedrawEnabled(bool enabled, bool invalidateAll = false)
+    {
+        if (!IsHandleCreated || IsDisposed)
+        {
+            return;
+        }
+
+        SendMessage(Handle, WmSetRedraw, enabled ? 1 : 0, 0);
+        if (enabled && invalidateAll)
+        {
+            RedrawWindow(Handle, 0, 0, RdwErase | RdwFrame | RdwInvalidate | RdwAllChildren);
+        }
+    }
+
+    protected override void SetVisibleCore(bool value)
+    {
+        if (value && !_isShown && !IsDisposed)
+        {
+            using MeasureGraphicsScope _ = BeginMeasureScope();
+            _initialShowSuspended = SuspendLayoutRecursive(this);
+            try
+            {
+                base.SetVisibleCore(value);
+            }
+            finally
+            {
+                ReleaseInitialShowSuspension(performLayout: true);
+                if (IsHandleCreated && !IsDisposed)
+                {
+                    UpdateWrappingLabelWidths(onlyTab: _tabs.SelectedTab);
+                }
+
+                if (_initialRedrawSuppressed)
+                {
+                    _initialRedrawSuppressed = false;
+                    SetRedrawEnabled(true, invalidateAll: true);
+                }
+            }
+
+            return;
+        }
+
+        base.SetVisibleCore(value);
+    }
+
+    private void ReleaseInitialShowSuspension(bool performLayout)
+    {
+        List<Control>? suspended = _initialShowSuspended;
+        if (suspended is null)
+        {
+            return;
+        }
+
+        _initialShowSuspended = null;
+        TabPage? activeTab = _tabs is { IsDisposed: false } ? _tabs.SelectedTab : null;
+        ResumeLayoutRecursive(suspended, performLayout: performLayout, deferOtherTabsThan: activeTab);
+        if (performLayout && activeTab is not null)
+        {
+            _laidOutTabs.Add(activeTab);
+        }
+    }
+
     protected override void OnHandleCreated(EventArgs e)
     {
         base.OnHandleCreated(e);
@@ -459,20 +819,57 @@ public sealed class InputSettingsForm : Form
     {
         base.OnLoad(e);
         int currentDpi = DeviceDpi > 0 ? DeviceDpi : ActiveDpi;
-        ApplyDpiMetrics(currentDpi, force: true);
+        using MeasureGraphicsScope _ = BeginMeasureScope();
+        bool ownedSuspend = _initialShowSuspended is null;
+        List<Control>? localSuspended = ownedSuspend ? SuspendLayoutRecursive(this) : null;
+        try
+        {
+            if (!ownedSuspend && IsHandleCreated)
+            {
+                SetRedrawEnabled(false);
+                _initialRedrawSuppressed = true;
+            }
 
-        Rectangle workArea = (Owner is { IsDisposed: false } ? Screen.FromControl(Owner) : Screen.FromControl(this)).WorkingArea;
-        ApplyWindowSizeAndClamp(currentDpi, workArea, applyDefaultSize: true, centerOverOwner: true);
-        ApplyBindingsGridRowHeights(currentDpi);
-        UpdateWrappingLabelWidths();
+            bool dpiChanged = currentDpi != _appliedDpi;
+            if (dpiChanged)
+            {
+                ApplyDpiMetrics(currentDpi);
+            }
+
+            Rectangle workArea = (Owner is { IsDisposed: false } ? Screen.FromControl(Owner) : Screen.FromControl(this)).WorkingArea;
+            ApplyWindowSizeAndClamp(currentDpi, workArea, applyDefaultSize: true, centerOverOwner: true);
+            if (dpiChanged)
+            {
+                ApplyBindingsGridRowHeights(currentDpi);
+            }
+            else
+            {
+                EnsureBindingsHeaderHeight(currentDpi);
+            }
+
+            UpdateWrappingLabelWidths(onlyTab: _tabs.SelectedTab);
+        }
+        finally
+        {
+            if (ownedSuspend && localSuspended is not null)
+            {
+                TabPage? activeTab = _tabs is { IsDisposed: false } ? _tabs.SelectedTab : null;
+                ResumeLayoutRecursive(localSuspended, performLayout: true, deferOtherTabsThan: activeTab);
+                if (activeTab is not null)
+                {
+                    _laidOutTabs.Add(activeTab);
+                }
+            }
+        }
     }
 
     protected override void OnShown(EventArgs e)
     {
         base.OnShown(e);
         _isShown = true;
-        ApplyBindingsGridRowHeights(DeviceDpi > 0 ? DeviceDpi : ActiveDpi);
-        UpdateWrappingLabelWidths();
+        int currentDpi = DeviceDpi > 0 ? DeviceDpi : ActiveDpi;
+        EnsureBindingsHeaderHeight(currentDpi);
+        UpdateWrappingLabelWidths(onlyTab: _tabs.SelectedTab);
     }
 
     protected override void OnResizeBegin(EventArgs e)
@@ -516,17 +913,32 @@ public sealed class InputSettingsForm : Form
         }
 
         base.OnDpiChanged(e);
-        ApplyDpiMetrics(newDpi, force: true);
+        using MeasureGraphicsScope _ = BeginMeasureScope();
+        List<Control> suspended = SuspendLayoutRecursive(this);
+        try
+        {
+            ApplyDpiMetrics(newDpi, force: true);
 
-        Rectangle workArea = Screen.FromControl(this).WorkingArea;
-        ApplyWindowSizeAndClamp(
-            newDpi,
-            workArea,
-            applyDefaultSize: !_hasUserResized,
-            centerOverOwner: !_isShown,
-            preferredOuterSize: _hasUserResized ? suggested.Size : null);
-        ApplyBindingsGridRowHeights(newDpi);
-        UpdateWrappingLabelWidths();
+            Rectangle workArea = Screen.FromControl(this).WorkingArea;
+            ApplyWindowSizeAndClamp(
+                newDpi,
+                workArea,
+                applyDefaultSize: !_hasUserResized,
+                centerOverOwner: !_isShown,
+                preferredOuterSize: _hasUserResized ? suggested.Size : null);
+            ApplyBindingsGridRowHeights(newDpi);
+        }
+        finally
+        {
+            TabPage? activeTab = _tabs is { IsDisposed: false } ? _tabs.SelectedTab : null;
+            ResumeLayoutRecursive(suspended, performLayout: true, deferOtherTabsThan: activeTab);
+            if (activeTab is not null)
+            {
+                _laidOutTabs.Add(activeTab);
+            }
+        }
+
+        UpdateWrappingLabelWidths(onlyTab: _tabs.SelectedTab);
     }
 
     private static string L(string key) => StandaloneInputLocalization.Get(key);
@@ -536,11 +948,11 @@ public sealed class InputSettingsForm : Form
 
     private void BuildLayout()
     {
-        var headerPanel = new Panel
+        var headerPanel = SuspendForBuild(new Panel
         {
             Dock = DockStyle.Top,
             BackColor = BgFooter,
-        };
+        });
         headerPanel.Paint += (_, e) =>
         {
             using var pen = new Pen(BorderSubtle, 1f);
@@ -563,20 +975,27 @@ public sealed class InputSettingsForm : Form
             headerPanel.Height = Math.Max(ScaleLogicalPx(56, dpi), titleH + ScaleLogicalPx(24, dpi));
         });
 
-        _tabs = new TabControl
+        _tabs = SuspendForBuild(new TabControl
         {
             Dock = DockStyle.Fill,
             Font = _tabFont,
-        };
-        RegisterDpiMetric(dpi => _tabs.Padding = new Point(ScaleLogicalPx(14, dpi), ScaleLogicalPx(6, dpi)));
+        });
+        RegisterDpiMetric(dpi =>
+        {
+            var nextPad = new Point(ScaleLogicalPx(14, dpi), ScaleLogicalPx(6, dpi));
+            if (_tabs.Padding != nextPad)
+            {
+                _tabs.Padding = nextPad;
+            }
+        });
 
-        var generalPage = new TabPage(L("settings.input.section.general"))
+        var generalPage = SuspendForBuild(new FastTabPage(L("settings.input.section.general"))
         {
             BackColor = BgRoot,
             ForeColor = TextPrimary,
             AutoScroll = true,
             UseVisualStyleBackColor = false,
-        };
+        });
         RegisterDpiMetric(dpi =>
         {
             generalPage.Padding = ScalePadding(14, 12, 14, 12, dpi);
@@ -584,13 +1003,13 @@ public sealed class InputSettingsForm : Form
         });
         generalPage.Controls.Add(BuildGeneralTabContent(generalPage));
 
-        var gamepadPage = new TabPage(L("settings.input.section.gamepad"))
+        var gamepadPage = SuspendForBuild(new FastTabPage(L("settings.input.section.gamepad"))
         {
             BackColor = BgRoot,
             ForeColor = TextPrimary,
             AutoScroll = true,
             UseVisualStyleBackColor = false,
-        };
+        });
         RegisterDpiMetric(dpi =>
         {
             gamepadPage.Padding = ScalePadding(14, 12, 14, 12, dpi);
@@ -599,12 +1018,13 @@ public sealed class InputSettingsForm : Form
         gamepadPage.Controls.Add(BuildGamepadTabContent(gamepadPage));
 
         string bindingsTitle = $"{L("settings.input.binding.columnKeyboard")} / {L("settings.input.binding.columnGamepad")}";
-        var bindingsPage = new TabPage(bindingsTitle)
+        var bindingsPage = SuspendForBuild(new FastTabPage(bindingsTitle)
         {
             BackColor = BgRoot,
             ForeColor = TextPrimary,
             UseVisualStyleBackColor = false,
-        };
+        });
+        _bindingsPage = bindingsPage;
         RegisterDpiMetric(dpi => bindingsPage.Padding = ScalePadding(12, 10, 12, 10, dpi));
         bindingsPage.Controls.Add(BuildBindingsTabContent(bindingsPage));
 
@@ -613,15 +1033,26 @@ public sealed class InputSettingsForm : Form
         _tabs.TabPages.Add(bindingsPage);
         _tabs.SelectedIndexChanged += (_, _) =>
         {
+            if (_buildSuspendedControls is not null)
+            {
+                return;
+            }
+
             CancelActiveCapture();
-            UpdateWrappingLabelWidths();
+            TabPage? selected = _tabs.SelectedTab;
+            if (ReferenceEquals(selected, _bindingsPage))
+            {
+                EnsureBindingsHeaderHeight(ActiveDpi);
+            }
+
+            UpdateWrappingLabelWidths(onlyTab: selected, ensureLaidOut: true);
         };
 
-        var tabHost = new Panel
+        var tabHost = SuspendForBuild(new Panel
         {
             Dock = DockStyle.Fill,
             BackColor = BgRoot,
-        };
+        });
         RegisterDpiMetric(dpi => tabHost.Padding = ScalePadding(14, 10, 14, 8, dpi));
         tabHost.Controls.Add(_tabs);
 
@@ -701,14 +1132,14 @@ public sealed class InputSettingsForm : Form
 
         // 3. Undo History card
         Panel undoCard = CreateSectionCard(L("settings.input.section.undoHistory"), out TableLayoutPanel undoBody);
-        var undoRow = new FlowLayoutPanel
+        var undoRow = SuspendForBuild(new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = true,
             BackColor = Color.Transparent,
-        };
+        });
         RegisterDpiMetric(dpi => undoRow.Margin = ScalePadding(0, 2, 0, 4, dpi));
         var undoLabel = new Label
         {
@@ -736,14 +1167,14 @@ public sealed class InputSettingsForm : Form
 
         // 4. Import / Export JSON card
         Panel ioCard = CreateSectionCard(L("settings.input.section.importExport"), out TableLayoutPanel ioBody, isLast: true);
-        var ioRow = new FlowLayoutPanel
+        var ioRow = SuspendForBuild(new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             FlowDirection = FlowDirection.LeftToRight,
             WrapContents = true,
             BackColor = Color.Transparent,
-        };
+        });
         RegisterDpiMetric(dpi => ioRow.Margin = ScalePadding(0, 2, 0, 2, dpi));
         Button importBtn = CreateFlatButton(L("settings.input.importJson"), BgButton, BorderSubtle, minLogicalWidth: 128);
         importBtn.Click += OnImportJsonClick;
@@ -819,7 +1250,7 @@ public sealed class InputSettingsForm : Form
             }
         };
 
-        var layoutRowFlow = new FlowLayoutPanel
+        var layoutRowFlow = SuspendForBuild(new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -827,7 +1258,7 @@ public sealed class InputSettingsForm : Form
             WrapContents = true,
             BackColor = Color.Transparent,
             Margin = Padding.Empty,
-        };
+        });
         layoutRowFlow.Controls.Add(_gamepadLayoutCombo);
         Button swapBtn = CreateFlatButton(L("settings.input.gamepad.swapConfirmCancel"), BgButton, BorderSubtle, minLogicalWidth: 160);
         swapBtn.Anchor = AnchorStyles.Left;
@@ -896,7 +1327,7 @@ public sealed class InputSettingsForm : Form
         };
         AddFormRow(tuningGrid, L("settings.input.gamepad.pointerCursor"), _pointerCursorCombo);
 
-        var deadzoneFlow = new FlowLayoutPanel
+        var deadzoneFlow = SuspendForBuild(new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -904,7 +1335,7 @@ public sealed class InputSettingsForm : Form
             WrapContents = true,
             BackColor = Color.Transparent,
             Margin = Padding.Empty,
-        };
+        });
         _deadzoneTrackBar = new TrackBar
         {
             Minimum = 5,
@@ -1003,7 +1434,7 @@ public sealed class InputSettingsForm : Form
 
     private Control BuildBindingsTabContent(TabPage ownerTab)
     {
-        var root = new TableLayoutPanel
+        var root = SuspendForBuild(new TableLayoutPanel
         {
             Dock = DockStyle.Fill,
             ColumnCount = 1,
@@ -1011,7 +1442,7 @@ public sealed class InputSettingsForm : Form
             BackColor = BgRoot,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
-        };
+        });
         root.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -1019,14 +1450,14 @@ public sealed class InputSettingsForm : Form
         root.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
         // 1. Live validation banner
-        _validationBannerPanel = new Panel
+        _validationBannerPanel = SuspendForBuild(new Panel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgWarning,
             Visible = false,
-        };
+        });
         RegisterDpiMetric(dpi =>
         {
             _validationBannerPanel.Padding = ScalePadding(12, 8, 12, 8, dpi);
@@ -1044,14 +1475,14 @@ public sealed class InputSettingsForm : Form
         root.Controls.Add(_validationBannerPanel, 0, 0);
 
         // 2. Active capture banner
-        _captureBannerPanel = new Panel
+        _captureBannerPanel = SuspendForBuild(new Panel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgCapture,
             Visible = false,
-        };
+        });
         RegisterDpiMetric(dpi =>
         {
             _captureBannerPanel.Padding = ScalePadding(12, 7, 12, 7, dpi);
@@ -1063,7 +1494,7 @@ public sealed class InputSettingsForm : Form
             using var pen = new Pen(BorderTeal, penWidth);
             e.Graphics.DrawRectangle(pen, 0, 0, _captureBannerPanel.Width - 1, _captureBannerPanel.Height - 1);
         };
-        var captureFlow = new TableLayoutPanel
+        var captureFlow = SuspendForBuild(new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
@@ -1072,7 +1503,7 @@ public sealed class InputSettingsForm : Form
             RowCount = 1,
             BackColor = Color.Transparent,
             Margin = Padding.Empty,
-        };
+        });
         captureFlow.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         captureFlow.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         captureFlow.RowStyles.Add(new RowStyle(SizeType.AutoSize));
@@ -1178,13 +1609,13 @@ public sealed class InputSettingsForm : Form
         root.Controls.Add(_bindingsGrid, 0, 2);
 
         // 4. Selected action toolbar
-        var actionBar = new Panel
+        var actionBar = SuspendForBuild(new Panel
         {
             Dock = DockStyle.Bottom,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgCard,
-        };
+        });
         RegisterDpiMetric(dpi =>
         {
             actionBar.Padding = ScalePadding(12, 10, 12, 10, dpi);
@@ -1306,13 +1737,13 @@ public sealed class InputSettingsForm : Form
 
     private Panel BuildFooterPanel()
     {
-        var footer = new Panel
+        var footer = SuspendForBuild(new Panel
         {
             Dock = DockStyle.Bottom,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgFooter,
-        };
+        });
         RegisterDpiMetric(dpi =>
         {
             footer.MinimumSize = new Size(0, ScaleLogicalPx(58, dpi));
@@ -1324,7 +1755,7 @@ public sealed class InputSettingsForm : Form
             e.Graphics.DrawLine(pen, 0, 0, footer.Width, 0);
         };
 
-        var grid = new TableLayoutPanel
+        var grid = SuspendForBuild(new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
@@ -1333,7 +1764,7 @@ public sealed class InputSettingsForm : Form
             RowCount = 1,
             BackColor = Color.Transparent,
             Margin = Padding.Empty,
-        };
+        });
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
@@ -1354,7 +1785,7 @@ public sealed class InputSettingsForm : Form
         };
         RegisterDpiMetric(dpi => _footerStatusLabel.Padding = ScalePadding(14, 0, 14, 0, dpi));
 
-        var rightFlow = new FlowLayoutPanel
+        var rightFlow = SuspendForBuild(new FlowLayoutPanel
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
@@ -1363,7 +1794,7 @@ public sealed class InputSettingsForm : Form
             BackColor = Color.Transparent,
             Anchor = AnchorStyles.Right,
             Margin = Padding.Empty,
-        };
+        });
         _saveBtn = CreateFlatButton(L("settings.input.save"), BgButtonPrimary, BorderTeal, minLogicalWidth: 94);
         _saveBtn.Margin = Padding.Empty;
         _saveBtn.Click += OnSaveClick;
@@ -1470,7 +1901,7 @@ public sealed class InputSettingsForm : Form
 
     private void OnSkiaInputStateChanged(object? sender, EventArgs e)
     {
-        if (!IsDisposed)
+        if (!IsDisposed && !Disposing)
         {
             RefreshGamepadConnectionStatus();
         }
@@ -1478,7 +1909,8 @@ public sealed class InputSettingsForm : Form
 
     private void RefreshBindingsGridAndValidation(
         GameAction? preferredSelection = null,
-        int? preferredFirstDisplayedRow = null)
+        int? preferredFirstDisplayedRow = null,
+        bool suppressBannerWrapUpdate = false)
     {
         GameAction? previouslySelected = preferredSelection ?? GetSelectedAction();
         int firstDisplayed = preferredFirstDisplayedRow ?? _bindingsGrid.FirstDisplayedScrollingRowIndex;
@@ -1631,17 +2063,25 @@ public sealed class InputSettingsForm : Form
             _bindingsGrid.ResumeLayout();
         }
 
-        UpdateValidationBanner(issues);
+        UpdateValidationBanner(issues, suppressWrapUpdate: suppressBannerWrapUpdate);
         UpdateSelectedActionToolbar();
         _applyBtn.Enabled = !_hasValidationErrors;
         _saveBtn.Enabled = !_hasValidationErrors;
     }
 
-    private void UpdateValidationBanner(IReadOnlyList<BindingValidationIssue> issues)
+    private void UpdateValidationBanner(IReadOnlyList<BindingValidationIssue> issues, bool suppressWrapUpdate = false)
     {
         if (issues.Count == 0)
         {
-            _validationBannerPanel.Visible = false;
+            if (_validationBannerPanel.Visible)
+            {
+                _validationBannerPanel.Visible = false;
+                if (_bindingsPage is not null)
+                {
+                    _lastWrappedKeyByTab.Remove(_bindingsPage);
+                }
+            }
+
             return;
         }
 
@@ -1670,7 +2110,15 @@ public sealed class InputSettingsForm : Form
         _validationBannerLabel.Text = string.Join(Environment.NewLine, lines);
         _validationBannerPanel.Visible = true;
         _validationBannerPanel.Invalidate();
-        UpdateWrappingLabelWidths();
+        if (_bindingsPage is not null)
+        {
+            _lastWrappedKeyByTab.Remove(_bindingsPage);
+        }
+
+        if (!suppressWrapUpdate && IsHandleCreated && _tabs is { IsDisposed: false } && ReferenceEquals(_tabs.SelectedTab, _bindingsPage))
+        {
+            UpdateWrappingLabelWidths(onlyTab: _bindingsPage);
+        }
     }
 
     private static string FormatIssueLocalized(BindingValidationIssue issue)
@@ -2159,42 +2607,82 @@ public sealed class InputSettingsForm : Form
 
         CancelActiveCapture();
         int activeDpi = DeviceDpi > 0 ? DeviceDpi : ActiveDpi;
+        string targetFontFamily = ResolveUiFontFamily(StandaloneInputLocalization.EffectiveCultureCode);
+        Font[]? oldFonts = null;
 
-        SuspendLayout();
-        try
+        using (BeginMeasureScope())
         {
-            var oldControls = new Control[Controls.Count];
-            Controls.CopyTo(oldControls, 0);
-            Controls.Clear();
-            for (int i = 0; i < oldControls.Length; i++)
+            bool suppressedRedraw = IsHandleCreated && Visible;
+            if (suppressedRedraw)
             {
-                oldControls[i].Dispose();
+                SetRedrawEnabled(false);
             }
 
-            _dpiMetricUpdaters.Clear();
-            _wrappingLabels.Clear();
-
-            Text = L("settings.input.dialogTitle");
-            BuildLayout();
-            ApplyDpiMetrics(activeDpi, force: true);
-            if (_tabs.TabPages.Count > 0)
+            var buildSuspended = new List<Control>(128);
+            _buildSuspendedControls = buildSuspended;
+            SuspendLayout();
+            buildSuspended.Add(this);
+            try
             {
-                _tabs.SelectedIndex = Math.Clamp(activeTabIndex, 0, _tabs.TabPages.Count - 1);
+                var oldControls = new Control[Controls.Count];
+                Controls.CopyTo(oldControls, 0);
+                Controls.Clear();
+                for (int i = 0; i < oldControls.Length; i++)
+                {
+                    oldControls[i].Dispose();
+                }
+
+                oldFonts = ApplyUiFontFamily(targetFontFamily);
+                if (oldFonts is not null)
+                {
+                    Font = _bodyFont;
+                    DisposeFontArray(oldFonts);
+                    oldFonts = null;
+                }
+
+                _dpiMetricUpdaters.Clear();
+                _wrappingLabels.Clear();
+                _lastWrappedKeyByTab.Clear();
+                _laidOutTabs.Clear();
+                _lastBindingsHeaderDpi = 0;
+                _bindingsHeaderResizePending = true;
+
+                Text = L("settings.input.dialogTitle");
+                BuildLayout();
+                ApplyDpiMetrics(activeDpi, force: true);
+                if (_tabs.TabPages.Count > 0)
+                {
+                    _tabs.SelectedIndex = Math.Clamp(activeTabIndex, 0, _tabs.TabPages.Count - 1);
+                }
+
+                LoadControlsFromWorkingState();
+                RefreshBindingsGridAndValidation(
+                    preferredSelection: selectedAction,
+                    preferredFirstDisplayedRow: firstDisplayedRow,
+                    suppressBannerWrapUpdate: true);
+                RefreshGamepadConnectionStatus();
+                UpdateWrappingLabelWidths(onlyTab: _tabs.SelectedTab);
+            }
+            finally
+            {
+                DisposeFontArray(oldFonts);
+                _buildSuspendedControls = null;
+                TabPage? activeTab = _tabs is { IsDisposed: false } ? _tabs.SelectedTab : null;
+                ResumeLayoutRecursive(buildSuspended, performLayout: true, deferOtherTabsThan: activeTab);
+                if (activeTab is not null)
+                {
+                    _laidOutTabs.Add(activeTab);
+                }
+
+                EnsureBindingsHeaderHeight(activeDpi);
+                UpdateWrappingLabelWidths(onlyTab: _tabs.SelectedTab);
+
+                if (suppressedRedraw)
+                {
+                    SetRedrawEnabled(true, invalidateAll: true);
+                }
             }
         }
-        finally
-        {
-            ResumeLayout(false);
-            PerformLayout();
-        }
-
-        LoadControlsFromWorkingState();
-        RefreshBindingsGridAndValidation(
-            preferredSelection: selectedAction,
-            preferredFirstDisplayedRow: firstDisplayedRow);
-        RefreshGamepadConnectionStatus();
-        ApplyBindingsGridRowHeights(activeDpi);
-        UpdateWrappingLabelWidths();
 
         if (activeTabScroll is { } scrollPos && _tabs.SelectedTab is { IsDisposed: false, AutoScroll: true } restoredTab)
         {
@@ -2300,7 +2788,7 @@ public sealed class InputSettingsForm : Form
         _footerStatusLabel.Text = text;
     }
 
-    private void UpdateWrappingLabelWidths()
+    private void UpdateWrappingLabelWidths(TabPage? onlyTab = null, bool ensureLaidOut = false)
     {
         if (_updatingWrappingWidths || IsDisposed || _wrappingLabels.Count == 0)
         {
@@ -2311,28 +2799,82 @@ public sealed class InputSettingsForm : Form
         try
         {
             int dpi = ActiveDpi;
-            int minLabelWidth = ScaleLogicalPx(180, dpi);
-            int fallbackTabInset = ScaleLogicalPx(36, dpi);
-            int safetyGap = ScaleLogicalPx(6, dpi);
-            int scrollReservePx = Math.Max(SystemInformation.VerticalScrollBarWidth, ScaleLogicalPx(18, dpi));
-            int defaultCardPadH = ScaleLogicalPx(32, dpi);
-            bool anyChanged = false;
+            if (onlyTab is not null)
+            {
+                UpdateWrappingLabelWidthsForTab(onlyTab, dpi, ensureLaidOut);
+                return;
+            }
 
+            if (_tabs is { IsDisposed: false })
+            {
+                for (int i = 0; i < _tabs.TabPages.Count; i++)
+                {
+                    UpdateWrappingLabelWidthsForTab(_tabs.TabPages[i], dpi, ensureLaidOut);
+                }
+            }
+        }
+        finally
+        {
+            _updatingWrappingWidths = false;
+        }
+    }
+
+    private void UpdateWrappingLabelWidthsForTab(TabPage tab, int dpi, bool ensureLaidOut)
+    {
+        if (tab.IsDisposed)
+        {
+            return;
+        }
+
+        int minLabelWidth = ScaleLogicalPx(180, dpi);
+        int fallbackTabInset = ScaleLogicalPx(42, dpi);
+        int tabClientW = tab.ClientSize.Width > 0
+            ? tab.ClientSize.Width
+            : Math.Max(minLabelWidth, ClientSize.Width - fallbackTabInset);
+        bool vScrollVisible = tab.AutoScroll && tab.VerticalScroll.Visible;
+        bool bannerVisible = ReferenceEquals(tab, _bindingsPage) &&
+            _validationBannerPanel is { IsDisposed: false, Visible: true };
+        var cacheKey = new TabWrapCacheKey(dpi, tabClientW, vScrollVisible, bannerVisible);
+        bool needsFirstLayout = ensureLaidOut && !_laidOutTabs.Contains(tab);
+
+        if (!needsFirstLayout &&
+            _lastWrappedKeyByTab.TryGetValue(tab, out TabWrapCacheKey previousKey) &&
+            previousKey == cacheKey)
+        {
+            return;
+        }
+
+        int safetyGap = ScaleLogicalPx(6, dpi);
+        int scrollReservePx = Math.Max(SystemInformation.VerticalScrollBarWidth, ScaleLogicalPx(18, dpi));
+        int defaultCardPadH = ScaleLogicalPx(32, dpi);
+        Dictionary<TableLayoutPanel, int>? gridCol0Cache = null;
+        bool anyChanged = false;
+
+        using MeasureGraphicsScope _ = BeginMeasureScope();
+        List<Control> suspended = SuspendLayoutRecursive(tab);
+        try
+        {
             for (int i = 0; i < _wrappingLabels.Count; i++)
             {
                 WrappingLabelEntry entry = _wrappingLabels[i];
-                Label lbl = entry.Label;
-                if (lbl.IsDisposed || entry.OwnerTab.IsDisposed)
+                if (!ReferenceEquals(entry.OwnerTab, tab))
                 {
                     continue;
                 }
 
-                int tabClientW = entry.OwnerTab.ClientSize.Width > 0
-                    ? entry.OwnerTab.ClientSize.Width
-                    : Math.Max(minLabelWidth, ClientSize.Width - fallbackTabInset);
-                int available = tabClientW - entry.OwnerTab.Padding.Horizontal;
+                Label lbl = entry.Label;
+                if (lbl.IsDisposed)
+                {
+                    continue;
+                }
 
-                if (entry.OwnerTab.AutoScroll && !entry.OwnerTab.VerticalScroll.Visible)
+                if (entry.IsBanner && !bannerVisible)
+                {
+                    continue;
+                }
+
+                int available = tabClientW - tab.Padding.Horizontal;
+                if (tab.AutoScroll && !vScrollVisible)
                 {
                     available -= scrollReservePx;
                 }
@@ -2353,7 +2895,14 @@ public sealed class InputSettingsForm : Form
                         }
 
                         available -= cardPadH;
-                        available -= EstimateTwoColumnLabelWidth(grid, dpi);
+                        gridCol0Cache ??= [];
+                        if (!gridCol0Cache.TryGetValue(grid, out int col0Width))
+                        {
+                            col0Width = EstimateTwoColumnLabelWidth(grid, dpi);
+                            gridCol0Cache[grid] = col0Width;
+                        }
+
+                        available -= col0Width;
                     }
                     else
                     {
@@ -2373,19 +2922,24 @@ public sealed class InputSettingsForm : Form
                     anyChanged = true;
                 }
             }
-
-            if (anyChanged && IsHandleCreated)
-            {
-                PerformLayout();
-            }
         }
         finally
         {
-            _updatingWrappingWidths = false;
+            bool shouldLayout = IsHandleCreated && (anyChanged || needsFirstLayout);
+            ResumeLayoutRecursive(suspended, performLayout: shouldLayout);
+            if (shouldLayout)
+            {
+                _laidOutTabs.Add(tab);
+            }
+        }
+
+        if (tab.ClientSize.Width > 0)
+        {
+            _lastWrappedKeyByTab[tab] = cacheKey;
         }
     }
 
-    private static int EstimateTwoColumnLabelWidth(TableLayoutPanel grid, int dpi)
+    private int EstimateTwoColumnLabelWidth(TableLayoutPanel grid, int dpi)
     {
         int[] widths = grid.GetColumnWidths();
         if (widths.Length > 0 && widths[0] > 0)
@@ -2417,7 +2971,7 @@ public sealed class InputSettingsForm : Form
 
     private TableLayoutPanel CreateVerticalStack()
     {
-        var stack = new TableLayoutPanel
+        var stack = SuspendForBuild(new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
@@ -2426,7 +2980,7 @@ public sealed class InputSettingsForm : Form
             RowCount = 0,
             BackColor = BgRoot,
             Margin = Padding.Empty,
-        };
+        });
         stack.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         RegisterDpiMetric(dpi => stack.Padding = ScalePadding(0, 0, 8, 8, dpi));
         return stack;
@@ -2434,20 +2988,20 @@ public sealed class InputSettingsForm : Form
 
     private Panel CreateSectionCard(string title, out TableLayoutPanel body, bool isLast = false)
     {
-        var card = new Panel
+        var card = SuspendForBuild(new Panel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
             BackColor = BgCard,
-        };
+        });
         card.Paint += (_, e) =>
         {
             using var pen = new Pen(BorderSubtle, 1f);
             e.Graphics.DrawRectangle(pen, 0, 0, card.Width - 1, card.Height - 1);
         };
 
-        body = new TableLayoutPanel
+        body = SuspendForBuild(new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
@@ -2457,7 +3011,7 @@ public sealed class InputSettingsForm : Form
             BackColor = Color.Transparent,
             Margin = Padding.Empty,
             Padding = Padding.Empty,
-        };
+        });
         body.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         body.RowStyles.Add(new RowStyle(SizeType.AutoSize));
 
@@ -2489,9 +3043,9 @@ public sealed class InputSettingsForm : Form
         table.Controls.Add(control, 0, row);
     }
 
-    private static TableLayoutPanel CreateTwoColumnFormGrid()
+    private TableLayoutPanel CreateTwoColumnFormGrid()
     {
-        var grid = new TableLayoutPanel
+        var grid = SuspendForBuild(new TableLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
@@ -2500,7 +3054,7 @@ public sealed class InputSettingsForm : Form
             RowCount = 0,
             BackColor = Color.Transparent,
             Margin = Padding.Empty,
-        };
+        });
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         grid.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
         return grid;
@@ -2596,8 +3150,16 @@ public sealed class InputSettingsForm : Form
             int minW = ScaleLogicalPx(minLogicalWidth, dpi);
             int maxW = ScaleLogicalPx(480, dpi);
             int targetW = Math.Clamp(Math.Max(minW, contentWidth), minW, maxW);
-            combo.Width = targetW;
-            combo.DropDownWidth = Math.Max(targetW, contentWidth);
+            int targetDropDownW = Math.Max(targetW, contentWidth);
+            if (combo.Width != targetW)
+            {
+                combo.Width = targetW;
+            }
+
+            if (combo.DropDownWidth != targetDropDownW)
+            {
+                combo.DropDownWidth = targetDropDownW;
+            }
         });
 
         return combo;
@@ -2642,8 +3204,7 @@ public sealed class InputSettingsForm : Form
         var btn = new Button
         {
             Text = text,
-            AutoSize = true,
-            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            AutoSize = false,
             FlatStyle = FlatStyle.Flat,
             BackColor = backColor,
             ForeColor = TextPrimary,
@@ -2655,16 +3216,22 @@ public sealed class InputSettingsForm : Form
         btn.FlatAppearance.BorderSize = 1;
         RegisterDpiMetric(dpi =>
         {
-            btn.Padding = ScalePadding(12, 3, 12, 3, dpi);
-            int textH = MeasureSingleLine(btn.Text, _bodyFont, dpi).Height;
-            int minH = Math.Max(ScaleLogicalPx(32, dpi), textH + ScaleLogicalPx(12, dpi));
-            btn.MinimumSize = new Size(ScaleLogicalPx(minLogicalWidth, dpi), minH);
+            Padding pad = ScalePadding(12, 3, 12, 3, dpi);
+            Size textSize = MeasureSingleLine(btn.Text, _bodyFont, dpi);
+            int minW = ScaleLogicalPx(minLogicalWidth, dpi);
+            int targetW = Math.Max(minW, textSize.Width + pad.Horizontal + ScaleLogicalPx(10, dpi));
+            int targetH = Math.Max(ScaleLogicalPx(32, dpi), textSize.Height + ScaleLogicalPx(12, dpi));
+            var nextMin = new Size(minW, targetH);
+            var nextSize = new Size(targetW, targetH);
+            if (btn.Padding != pad) btn.Padding = pad;
+            if (btn.MinimumSize != nextMin) btn.MinimumSize = nextMin;
+            if (btn.Size != nextSize) btn.Size = nextSize;
         });
         return btn;
     }
 
-    private static FlowLayoutPanel CreateToolbarFlow() =>
-        new()
+    private FlowLayoutPanel CreateToolbarFlow() =>
+        SuspendForBuild(new FlowLayoutPanel
         {
             Dock = DockStyle.Top,
             AutoSize = true,
@@ -2673,7 +3240,7 @@ public sealed class InputSettingsForm : Form
             WrapContents = true,
             BackColor = Color.Transparent,
             Margin = Padding.Empty,
-        };
+        });
 
     private void RestoreCapturingBindingState()
     {
@@ -2718,6 +3285,10 @@ public sealed class InputSettingsForm : Form
         if (disposing && !_resourcesDisposed)
         {
             _resourcesDisposed = true;
+            _measureScopeDepth = 0;
+            _measureGraphics?.Dispose();
+            _measureGraphics = null;
+            _measureCache.Clear();
             _bodyFont.Dispose();
             _bodyBoldFont.Dispose();
             _headerFont.Dispose();
