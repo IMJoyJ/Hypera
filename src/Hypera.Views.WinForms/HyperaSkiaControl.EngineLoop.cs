@@ -72,6 +72,7 @@ public partial class HyperaSkiaControl
 
             bool contentChanged = false;
             bool stepped = false;
+            bool autoAdvanced = false;
 
             if (_awaitResumeTimestamp == 0)
             {
@@ -92,6 +93,7 @@ public partial class HyperaSkiaControl
                                 pendingReq.GenerationId,
                                 IsTimeout: pendingReq.Kind == InputRequestKind.TimedWait));
                             stepped = true;
+                            autoAdvanced = true;
                         }
                         else if (IsInstantNonInteractiveTimeout(pendingReq))
                         {
@@ -114,6 +116,7 @@ public partial class HyperaSkiaControl
                             _lastSubmitWasTimeout = true;
                             engine.SubmitInput(new InputResponse(pendingReq.GenerationId, IsTimeout: true));
                             stepped = true;
+                            autoAdvanced = true;
                         }
                         else
                         {
@@ -163,8 +166,17 @@ public partial class HyperaSkiaControl
 
             if (stepped)
             {
-                _scrollbackOffset = 0;
-                engine.ConsoleBuffer.ScrollOffsetLines = 0;
+                int targetScroll = (autoAdvanced || skipActive)
+                    ? 0
+                    : Math.Clamp(engine.ConsoleBuffer.ScrollOffsetLines, 0, engine.ConsoleBuffer.MaxScrollOffsetLines);
+                if (engine.ConsoleBuffer.ScrollOffsetLines != targetScroll || _scrollbackOffset != targetScroll)
+                {
+                    _scrollbackOffset = targetScroll;
+                    engine.ConsoleBuffer.ScrollOffsetLines = targetScroll;
+                    InvalidateRenderedScene();
+                    InvalidateTargetCache();
+                    ScrollbackChanged?.Invoke(this, targetScroll);
+                }
 
                 bool flushRequested = engine.RedrawFlushSequence != _lastObservedFlushSeq;
                 bool isTerminalOrWait = engine.Status is EngineStepStatus.WaitingInput or EngineStepStatus.Faulted or EngineStepStatus.Completed;
@@ -181,7 +193,7 @@ public partial class HyperaSkiaControl
                     ClearHoverState();
                     _lastObservedFlushSeq = engine.RedrawFlushSequence;
                     _frozenRedrawScene = null;
-                    _lastRenderedScene = null;
+                    InvalidateRenderedScene();
                     needsRepaint = true;
                     contentChanged = true;
                     if (engine.Status == EngineStepStatus.WaitingInput)
@@ -202,7 +214,7 @@ public partial class HyperaSkiaControl
                     InvalidateTargetCache();
                     ClearHoverState();
                     _frozenRedrawScene = null;
-                    _lastRenderedScene = null;
+                    InvalidateRenderedScene();
                     needsRepaint = true;
                     contentChanged = true;
                 }
@@ -213,7 +225,7 @@ public partial class HyperaSkiaControl
                 if (newlyTracked)
                 {
                     _frozenRedrawScene = null;
-                    _lastRenderedScene = null;
+                    InvalidateRenderedScene();
                     InvalidateTargetCache();
                     _lastObservedFlushSeq = engine.RedrawFlushSequence;
                     _pendingHoverRefresh = true;
@@ -229,7 +241,7 @@ public partial class HyperaSkiaControl
                     if (RemainingTimeoutMs is long remMs && engine.UpdateTimedInputCountdown(remMs))
                     {
                         _frozenRedrawScene = null;
-                        _lastRenderedScene = null;
+                        InvalidateRenderedScene();
                         InvalidateTargetCache();
                         needsRepaint = true;
                     }
@@ -395,7 +407,7 @@ public partial class HyperaSkiaControl
         if (shouldRedraw)
         {
             _frozenRedrawScene = null;
-            _lastRenderedScene = null;
+            InvalidateRenderedScene();
             InvalidateTargetCache();
             _lastObservedFlushSeq = notification.FlushSequence;
             _ = SyncInputControllerPrompt(engine, allowPaintInvalidation: false, consumeTimeoutFlag: newlyTracked);

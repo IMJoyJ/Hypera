@@ -76,6 +76,7 @@ public partial class HyperaSkiaElement
             }
 
             bool stepped = false;
+            bool autoAdvanced = false;
 
             if (_awaitResumeTimestamp == 0)
             {
@@ -96,6 +97,7 @@ public partial class HyperaSkiaElement
                                 pendingReq.GenerationId,
                                 IsTimeout: pendingReq.Kind == InputRequestKind.TimedWait));
                             stepped = true;
+                            autoAdvanced = true;
                         }
                         else if (IsInstantNonInteractiveTimeout(pendingReq))
                         {
@@ -116,6 +118,7 @@ public partial class HyperaSkiaElement
                             _lastSubmitWasTimeout = true;
                             engine.SubmitInput(new InputResponse(pendingReq.GenerationId, IsTimeout: true));
                             stepped = true;
+                            autoAdvanced = true;
                         }
                         else
                         {
@@ -162,8 +165,17 @@ public partial class HyperaSkiaElement
 
             if (stepped)
             {
-                _scrollbackOffset = 0;
-                engine.ConsoleBuffer.ScrollOffsetLines = 0;
+                int targetScroll = (autoAdvanced || skipActive)
+                    ? 0
+                    : Math.Clamp(engine.ConsoleBuffer.ScrollOffsetLines, 0, engine.ConsoleBuffer.MaxScrollOffsetLines);
+                if (engine.ConsoleBuffer.ScrollOffsetLines != targetScroll || _scrollbackOffset != targetScroll)
+                {
+                    _scrollbackOffset = targetScroll;
+                    engine.ConsoleBuffer.ScrollOffsetLines = targetScroll;
+                    InvalidateRenderedScene();
+                    InvalidateTargetCache();
+                    ScrollbackChanged?.Invoke(this, targetScroll);
+                }
 
                 bool flushRequested = engine.RedrawFlushSequence != _lastObservedFlushSeq;
                 bool redrawAllowed = engine.CurrentRedrawMode != 0 ||
@@ -176,7 +188,7 @@ public partial class HyperaSkiaElement
                     ClearHoverState();
                     _lastObservedFlushSeq = engine.RedrawFlushSequence;
                     _frozenRedrawScene = null;
-                    _lastRenderedScene = null;
+                    InvalidateRenderedScene();
                     needsRepaint = true;
                     if (engine.Status == EngineStepStatus.WaitingInput)
                     {
@@ -194,7 +206,7 @@ public partial class HyperaSkiaElement
                 if (newlyTracked)
                 {
                     _frozenRedrawScene = null;
-                    _lastRenderedScene = null;
+                    InvalidateRenderedScene();
                     InvalidateTargetCache();
                     _lastObservedFlushSeq = engine.RedrawFlushSequence;
                     _pendingHoverRefresh = true;
@@ -281,7 +293,7 @@ public partial class HyperaSkiaElement
                 or DisplayFrameReason.Undo)
         {
             _frozenRedrawScene = null;
-            _lastRenderedScene = null;
+            InvalidateRenderedScene();
             InvalidateTargetCache();
             _lastObservedFlushSeq = notification.FlushSequence;
             _ = SyncInputControllerPrompt(engine, allowPaintInvalidation: false, consumeTimeoutFlag: newlyTracked);

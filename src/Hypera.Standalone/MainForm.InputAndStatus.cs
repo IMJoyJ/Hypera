@@ -677,12 +677,7 @@ public sealed partial class MainForm
             return;
         }
 
-        int linesPerNotch = Math.Max(1, _session.Engine.Options.ScrollHeight);
-        int deltaLines = (e.Delta / 120) * linesPerNotch;
-        if (deltaLines != 0)
-        {
-            _skiaView.ScrollBy(deltaLines);
-        }
+        _skiaView.HandleMouseWheelDelta(e.Delta);
 
         if (e is HandledMouseEventArgs handled)
         {

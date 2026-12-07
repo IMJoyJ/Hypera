@@ -203,17 +203,44 @@ public partial class HyperaSkiaElement
         LogicalPointerUp?.Invoke(this, new WpfLogicalPointerEventArgs(pt, inside, e.ChangedButton));
     }
 
+    /// <summary>
+    /// Accumulates raw WPF mouse wheel delta units (120 per standard notch) and scrolls
+    /// by <see cref="InputPreferences.MouseWheelScrollLines"/> per whole notch.
+    /// </summary>
+    public int HandleMouseWheelDelta(int wheelDelta)
+    {
+        if (wheelDelta == 0)
+        {
+            return 0;
+        }
+
+        if (_mouseWheelDeltaRemainder != 0 && Math.Sign(_mouseWheelDeltaRemainder) != Math.Sign(wheelDelta))
+        {
+            _mouseWheelDeltaRemainder = 0;
+        }
+
+        long total = (long)_mouseWheelDeltaRemainder + wheelDelta;
+        int notches = (int)(total / 120L);
+        _mouseWheelDeltaRemainder = (int)(total % 120L);
+        if (notches == 0)
+        {
+            return 0;
+        }
+
+        int linesPerNotch = Math.Clamp(
+            _inputController.Preferences.MouseWheelScrollLines,
+            InputPreferences.MinMouseWheelScrollLines,
+            InputPreferences.MaxMouseWheelScrollLines);
+        int deltaLines = notches * linesPerNotch;
+        ScrollBy(deltaLines);
+        return deltaLines;
+    }
+
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         base.OnMouseWheel(e);
         LogicalPoint pt = MapDipToLogical(e.GetPosition(this), out bool inside);
-        int linesPerNotch = Math.Max(1, _engine?.Options.ScrollHeight ?? 1);
-        int deltaLines = (e.Delta / 120) * linesPerNotch;
-        if (deltaLines != 0)
-        {
-            ScrollBy(deltaLines);
-        }
-
+        HandleMouseWheelDelta(e.Delta);
         LogicalPointerWheel?.Invoke(this, new WpfLogicalPointerEventArgs(pt, inside, null, e.Delta));
     }
 
@@ -399,7 +426,7 @@ public partial class HyperaSkiaElement
                effective.MatchesKeyboard(GameAction.ToggleFullscreen, chord);
     }
 
-    private void UpdateHoverState(EmueraEngine engine, LogicalPoint pt, bool inside)
+    private void UpdateHoverState(EmueraEngine engine, LogicalPoint pt, bool inside, bool allowInvalidate = true)
     {
         if (inside)
         {
@@ -409,7 +436,7 @@ public partial class HyperaSkiaElement
 
         if (!inside || !engine.Options.UseMouse)
         {
-            if (ClearHoverState())
+            if (ClearHoverState() && allowInvalidate)
             {
                 InvalidateVisual();
             }
@@ -417,10 +444,7 @@ public partial class HyperaSkiaElement
             return;
         }
 
-        ConsoleScene scene = _lastRenderedScene ?? engine.ConsoleBuffer.CaptureScene(
-            hoveredCbgButtonValue: _hoveredCbgButtonValue,
-            hoveredButton: _hoveredButton,
-            elapsedAnimationMs: engine.ElapsedAnimationMs);
+        ConsoleScene scene = GetOrCaptureCurrentScene(engine);
 
         ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(
             scene,
@@ -463,7 +487,7 @@ public partial class HyperaSkiaElement
         bool interactive = hit.HasActiveButton || hit.ActiveCbgButton is not null || hit.HasCbgButtonMapHit || hit.HasSrcMapHit;
         Cursor = interactive ? Cursors.Hand : null;
 
-        if (buttonChanged || tooltipChanged)
+        if ((buttonChanged || tooltipChanged) && allowInvalidate)
         {
             InvalidateVisual();
         }
@@ -561,10 +585,7 @@ public partial class HyperaSkiaElement
             return false;
         }
 
-        ConsoleScene scene = _lastRenderedScene ?? engine.ConsoleBuffer.CaptureScene(
-            hoveredCbgButtonValue: _hoveredCbgButtonValue,
-            hoveredButton: _hoveredButton,
-            elapsedAnimationMs: engine.ElapsedAnimationMs);
+        ConsoleScene scene = GetOrCaptureCurrentScene(engine);
         ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(scene, pt.X, pt.Y, engine.Graphics, engine.Sprites);
         InputHitTestSlots hitSlots = hit.ToInputHitTestSlots(mouseButton: mouseBtnCode);
 

@@ -3,6 +3,7 @@ using System.Windows;
 using System.Windows.Input;
 using System.Windows.Media;
 using Hypera.Input.Models;
+using Hypera.Input.State;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using SkiaSharp;
@@ -47,49 +48,119 @@ public partial class HyperaSkiaElement
             }
             else
             {
+                int bufferScroll = engine.ConsoleBuffer.ScrollOffsetLines;
                 scene = engine.ConsoleBuffer.CaptureScene(
                     hoveredCbgButtonValue: _hoveredCbgButtonValue,
                     hoveredButton: _hoveredButton,
                     elapsedAnimationMs: elapsedMs);
                 _lastRenderedScene = scene;
+                _lastRenderedSceneScrollOffset = bufferScroll;
+                _lastRenderedSceneConsoleVersion = engine.ConsoleBuffer.VisualMutationVersion;
 
-                // When freshly entering WaitingInput while the cursor is already resting over a button,
-                // evaluate hover immediately so the button highlights without requiring mouse jitter.
+                bool scrollChangedExternally = _scrollbackOffset != bufferScroll;
+                if (scrollChangedExternally)
+                {
+                    _scrollbackOffset = bufferScroll;
+                    InvalidateTargetCache();
+                }
+
+                if (engine.Status == EngineStepStatus.WaitingInput &&
+                    !_isSyncingScrollPrompt &&
+                    (scrollChangedExternally ||
+                     (_inputController.SceneFocus is { Kind: SceneFocusKind.ConsoleButton, Target: not null } &&
+                      (!_hasTargetCache || _targetCacheKey.ScrollOffsetLines != bufferScroll))))
+                {
+                    _isSyncingScrollPrompt = true;
+                    try
+                    {
+                        _ = SyncInputControllerPrompt(engine, allowPaintInvalidation: false);
+                    }
+                    finally
+                    {
+                        _isSyncingScrollPrompt = false;
+                    }
+
+                    if (!ReferenceEquals(scene.HoveredButton, _hoveredButton) ||
+                        scene.HoveredCbgButtonValue != _hoveredCbgButtonValue ||
+                        !Equals(scene.Tooltip, engine.ConsoleBuffer.Tooltip))
+                    {
+                        scene = scene with
+                        {
+                            HoveredButton = _hoveredButton,
+                            HoveredCbgButtonValue = _hoveredCbgButtonValue,
+                            Tooltip = engine.ConsoleBuffer.Tooltip,
+                        };
+                        _lastRenderedScene = scene;
+                        _lastRenderedSceneScrollOffset = bufferScroll;
+                        _lastRenderedSceneConsoleVersion = engine.ConsoleBuffer.VisualMutationVersion;
+                    }
+                }
+
+                // When freshly entering WaitingInput or scrolling while the cursor rests over the viewport,
+                // evaluate hover immediately so buttons highlight/unhighlight without requiring mouse jitter.
                 if (_pendingHoverRefresh && engine.Status == EngineStepStatus.WaitingInput && engine.Options.UseMouse)
                 {
                     _pendingHoverRefresh = false;
-                    if (_inputController.LastInputDevice != LastInputDevice.Gamepad && !_inputController.Osk.IsOpen && IsMouseOver)
+                    if (_inputController.LastInputDevice != LastInputDevice.Gamepad && !_inputController.Osk.IsOpen)
                     {
-                        Point dipPt = Mouse.GetPosition(this);
-                        LogicalPoint logicalPt = MapDipToLogical(dipPt, out bool inside);
-                        if (inside)
+                        if (IsMouseOver)
                         {
-                            ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(
-                                scene,
-                                logicalPt.X,
-                                logicalPt.Y,
-                                engine.Graphics,
-                                engine.Sprites);
-                            bool interactive = hit.HasActiveButton || hit.ActiveCbgButton is not null || hit.HasCbgButtonMapHit || hit.HasSrcMapHit;
-                            if (!_isFocusDrivenHover || hit.HasActiveButton || hit.ActiveCbgButton is not null)
+                            Point dipPt = Mouse.GetPosition(this);
+                            LogicalPoint logicalPt = MapDipToLogical(dipPt, out bool inside);
+                            if (inside)
                             {
-                                _hoveredButton = hit.ActiveButton;
-                                _hoveredCbgButtonValue = hit.ActiveCbgButton?.ButtonValue;
-                                _isFocusDrivenHover = false;
-                                engine.HoveredButtonValue = _hoveredButton is not null
-                                    ? _hoveredButton.StringValue
-                                    : _hoveredCbgButtonValue.HasValue
-                                        ? _hoveredCbgButtonValue.Value.ToString(CultureInfo.InvariantCulture)
-                                        : string.Empty;
-                                scene = scene with
+                                ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(
+                                    scene,
+                                    logicalPt.X,
+                                    logicalPt.Y,
+                                    engine.Graphics,
+                                    engine.Sprites);
+                                bool interactive = hit.HasActiveButton || hit.ActiveCbgButton is not null || hit.HasCbgButtonMapHit || hit.HasSrcMapHit;
+                                if (!_isFocusDrivenHover || hit.HasActiveButton || hit.ActiveCbgButton is not null)
                                 {
-                                    HoveredButton = _hoveredButton,
-                                    HoveredCbgButtonValue = _hoveredCbgButtonValue,
-                                };
-                                _lastRenderedScene = scene;
-                            }
+                                    _hoveredButton = hit.ActiveButton;
+                                    _hoveredCbgButtonValue = hit.ActiveCbgButton?.ButtonValue;
+                                    _isFocusDrivenHover = false;
+                                    engine.HoveredButtonValue = _hoveredButton is not null
+                                        ? _hoveredButton.StringValue
+                                        : _hoveredCbgButtonValue.HasValue
+                                            ? _hoveredCbgButtonValue.Value.ToString(CultureInfo.InvariantCulture)
+                                            : string.Empty;
+                                    if (!string.Equals(engine.ConsoleBuffer.Tooltip.ActiveText, hit.TooltipText, StringComparison.Ordinal))
+                                    {
+                                        engine.ConsoleBuffer.Tooltip = engine.ConsoleBuffer.Tooltip with
+                                        {
+                                            ActiveText = hit.TooltipText,
+                                            AnchorX = logicalPt.X,
+                                            AnchorY = logicalPt.Y,
+                                        };
+                                    }
 
-                            Cursor = interactive ? Cursors.Hand : null;
+                                    scene = scene with
+                                    {
+                                        HoveredButton = _hoveredButton,
+                                        HoveredCbgButtonValue = _hoveredCbgButtonValue,
+                                        Tooltip = engine.ConsoleBuffer.Tooltip,
+                                    };
+                                    _lastRenderedScene = scene;
+                                    _lastRenderedSceneScrollOffset = bufferScroll;
+                                    _lastRenderedSceneConsoleVersion = engine.ConsoleBuffer.VisualMutationVersion;
+                                }
+
+                                Cursor = interactive ? Cursors.Hand : null;
+                            }
+                        }
+                        else if (!_isFocusDrivenHover && ClearHoverState())
+                        {
+                            scene = scene with
+                            {
+                                HoveredButton = null,
+                                HoveredCbgButtonValue = null,
+                                Tooltip = engine.ConsoleBuffer.Tooltip,
+                            };
+                            _lastRenderedScene = scene;
+                            _lastRenderedSceneScrollOffset = bufferScroll;
+                            _lastRenderedSceneConsoleVersion = engine.ConsoleBuffer.VisualMutationVersion;
                         }
                     }
                 }

@@ -184,6 +184,7 @@ public sealed class InputSettingsForm : Form
     private RadioButton _legacyModeRadio = null!;
     private RadioButton _modernModeRadio = null!;
     private CheckBox _oskWithMouseCheck = null!;
+    private NumericUpDown _mouseWheelLinesNumeric = null!;
     private NumericUpDown _undoMaxStepsNumeric = null!;
 
     // Gamepad tab controls
@@ -1130,7 +1131,50 @@ public sealed class InputSettingsForm : Form
         AddAutoRow(oskBody, CreateHintLabel(L("settings.input.osk.useWhenUsingMouseHint"), ownerTab, stack, leftIndentLogical: 24));
         AddAutoRow(stack, oskCard);
 
-        // 3. Undo History card
+        // 3. Scrolling card
+        Panel scrollCard = CreateSectionCard(L("settings.input.scroll.section"), out TableLayoutPanel scrollBody);
+        var scrollRow = SuspendForBuild(new FlowLayoutPanel
+        {
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            FlowDirection = FlowDirection.LeftToRight,
+            WrapContents = true,
+            BackColor = Color.Transparent,
+        });
+        RegisterDpiMetric(dpi => scrollRow.Margin = ScalePadding(0, 2, 0, 4, dpi));
+        var scrollLabel = new Label
+        {
+            Text = L("settings.input.scroll.mouseWheelLines"),
+            AutoSize = true,
+            ForeColor = TextPrimary,
+            Anchor = AnchorStyles.Left,
+            UseMnemonic = false,
+        };
+        RegisterDpiMetric(dpi => scrollLabel.Margin = ScalePadding(0, 2, 12, 2, dpi));
+        scrollRow.Controls.Add(scrollLabel);
+        _mouseWheelLinesNumeric = CreateNumeric(
+            min: InputPreferences.MinMouseWheelScrollLines,
+            max: InputPreferences.MaxMouseWheelScrollLines,
+            increment: 1m,
+            decimals: 0,
+            logicalWidth: 92);
+        _mouseWheelLinesNumeric.Anchor = AnchorStyles.Left;
+        _mouseWheelLinesNumeric.ValueChanged += (_, _) =>
+        {
+            if (!_syncingControls)
+            {
+                _workingPrefs.MouseWheelScrollLines = Math.Clamp(
+                    (int)_mouseWheelLinesNumeric.Value,
+                    InputPreferences.MinMouseWheelScrollLines,
+                    InputPreferences.MaxMouseWheelScrollLines);
+            }
+        };
+        scrollRow.Controls.Add(_mouseWheelLinesNumeric);
+        AddAutoRow(scrollBody, scrollRow);
+        AddAutoRow(scrollBody, CreateHintLabel(L("settings.input.scroll.mouseWheelLinesHint"), ownerTab, stack));
+        AddAutoRow(stack, scrollCard);
+
+        // 4. Undo History card
         Panel undoCard = CreateSectionCard(L("settings.input.section.undoHistory"), out TableLayoutPanel undoBody);
         var undoRow = SuspendForBuild(new FlowLayoutPanel
         {
@@ -1165,7 +1209,7 @@ public sealed class InputSettingsForm : Form
         AddAutoRow(undoBody, CreateHintLabel(L("settings.input.undo.maxStepsHint"), ownerTab, stack));
         AddAutoRow(stack, undoCard);
 
-        // 4. Import / Export JSON card
+        // 5. Import / Export JSON card
         Panel ioCard = CreateSectionCard(L("settings.input.section.importExport"), out TableLayoutPanel ioBody, isLast: true);
         var ioRow = SuspendForBuild(new FlowLayoutPanel
         {
@@ -1831,6 +1875,10 @@ public sealed class InputSettingsForm : Form
             _legacyModeRadio.Checked = _workingPrefs.KeyboardMode == KeyboardInputMode.Legacy;
             _modernModeRadio.Checked = _workingPrefs.KeyboardMode == KeyboardInputMode.Modern;
             _oskWithMouseCheck.Checked = _workingPrefs.UseVirtualKeyboardWhenUsingMouse;
+            _mouseWheelLinesNumeric.Value = Math.Clamp(
+                _workingPrefs.MouseWheelScrollLines,
+                InputPreferences.MinMouseWheelScrollLines,
+                InputPreferences.MaxMouseWheelScrollLines);
             _undoMaxStepsNumeric.Value = Math.Clamp(_workingUndoMaxSteps, 0, 100);
 
             _gamepadEnabledCheck.Checked = _workingPrefs.GamepadEnabled;
@@ -2732,6 +2780,10 @@ public sealed class InputSettingsForm : Form
     private bool TryCommitWorkingState(bool closingAfterCommit)
     {
         CancelActiveCapture();
+        _workingPrefs.MouseWheelScrollLines = Math.Clamp(
+            (int)_mouseWheelLinesNumeric.Value,
+            InputPreferences.MinMouseWheelScrollLines,
+            InputPreferences.MaxMouseWheelScrollLines);
         if (_hasValidationErrors)
         {
             SetFooterStatus(L("settings.input.validation.hasConflicts"), TextError);

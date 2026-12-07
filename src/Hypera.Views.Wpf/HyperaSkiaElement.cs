@@ -35,11 +35,14 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
     private SkiaFrameCompositor? _engineCompositor;
     private DisplaySnapshot? _currentSnapshot;
     private ConsoleScene? _lastRenderedScene;
+    private int _lastRenderedSceneScrollOffset = -1;
+    private long _lastRenderedSceneConsoleVersion = -1;
     private ConsoleScene? _frozenRedrawScene;
     private HtmlButtonContext? _hoveredButton;
     private int? _hoveredCbgButtonValue;
     private bool _pendingHoverRefresh;
     private int _scrollbackOffset;
+    private int _mouseWheelDeltaRemainder;
     private long _trackedGenerationId = -1;
     private long _lastObservedFlushSeq = -1;
     private long _timeoutDeadlineTimestamp;
@@ -86,7 +89,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
             _engineCompositor = null;
 
             _engine = value;
-            _lastRenderedScene = null;
+            InvalidateRenderedScene();
             _frozenRedrawScene = null;
             _hoveredButton = null;
             _hoveredCbgButtonValue = null;
@@ -98,6 +101,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
             _awaitResumeTimestamp = 0;
             _lastPaintElapsedMs = 0;
             _scrollbackOffset = 0;
+            _mouseWheelDeltaRemainder = 0;
             _inputBuffer.Clear();
 
             if (_engine is not null)
@@ -155,6 +159,9 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
 
                 _scrollbackOffset = clamped;
                 _engine.ConsoleBuffer.ScrollOffsetLines = clamped;
+                InvalidateRenderedScene();
+                InvalidateTargetCache();
+                RefreshFocusAndHoverAfterScroll(_engine);
                 ScrollbackChanged?.Invoke(this, clamped);
                 InvalidateVisual();
                 return;
@@ -229,8 +236,9 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
         _timeoutDeadlineTimestamp = 0;
         _awaitResumeTimestamp = 0;
         _frozenRedrawScene = null;
-        _lastRenderedScene = null;
+        InvalidateRenderedScene();
         _scrollbackOffset = 0;
+        _mouseWheelDeltaRemainder = 0;
         engine.ConsoleBuffer.ScrollOffsetLines = 0;
         _lastObservedFlushSeq = engine.RedrawFlushSequence;
         ClearHoverState();

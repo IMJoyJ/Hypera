@@ -16,7 +16,8 @@ namespace Hypera.Views.Wpf;
 
 public partial class HyperaSkiaElement
 {
-    private const long IdleGamepadProbeIntervalMs = 750L;
+    // Slightly above Win32XInputGamepadProvider's 750ms backoff so DispatcherTimer jitter never skips a probe cycle.
+    private const long IdleGamepadProbeIntervalMs = 775L;
     private const double MaxGamepadDeltaMs = 100.0;
 
     private readonly record struct TargetCacheKey(
@@ -67,7 +68,9 @@ public partial class HyperaSkiaElement
 
     private Window? _hostWindow;
     private bool _isHostWindowActive;
+    private bool _isHandlingHostDeactivate;
     private bool? _explicitWindowActive;
+    private bool _isSyncingScrollPrompt;
     private bool _isImeComposing;
     private bool _suppressNextTextInput;
     private bool _suppressHoverCommandCallback;
@@ -619,7 +622,19 @@ public partial class HyperaSkiaElement
         base.OnLostKeyboardFocus(e);
         _isImeComposing = false;
         _suppressNextTextInput = false;
-        if (!IsCapturingBinding)
+        if (IsCapturingBinding)
+        {
+            return;
+        }
+
+        // Preserve gamepad skip/repeaters and right-stick scroll accumulator when focus moves
+        // to a sibling control inside the same active host Window.
+        bool stayedInActiveHost = _hostWindow is not null &&
+                                  !_isHandlingHostDeactivate &&
+                                  (_isHostWindowActive || _hostWindow.IsActive) &&
+                                  e.NewFocus is DependencyObject next &&
+                                  ReferenceEquals(Window.GetWindow(next), _hostWindow);
+        if (!stayedInActiveHost)
         {
             NotifyFocusLost();
         }
@@ -629,6 +644,8 @@ public partial class HyperaSkiaElement
     {
         base.OnGotKeyboardFocus(e);
         ApplyModernImeMode();
+        SyncGamepadWindowActive();
+        UpdateFrameTimerState();
     }
 
     private void AttachHostWindow(Window? window)
@@ -673,15 +690,23 @@ public partial class HyperaSkiaElement
 
     private void OnHostWindowDeactivated(object? sender, EventArgs e)
     {
-        _isHostWindowActive = false;
-        _isImeComposing = false;
-        if (!IsCapturingBinding)
+        _isHandlingHostDeactivate = true;
+        try
         {
-            NotifyFocusLost();
-        }
+            _isHostWindowActive = false;
+            _isImeComposing = false;
+            if (!IsCapturingBinding)
+            {
+                NotifyFocusLost();
+            }
 
-        SyncGamepadWindowActive();
-        UpdateFrameTimerState();
+            SyncGamepadWindowActive();
+            UpdateFrameTimerState();
+        }
+        finally
+        {
+            _isHandlingHostDeactivate = false;
+        }
     }
 
     private bool IsGamepadPollingWindowActive()
@@ -696,7 +721,18 @@ public partial class HyperaSkiaElement
             return _isHostWindowActive || IsAnyWpfWindowActive();
         }
 
-        return _hostWindow is null || _isHostWindowActive;
+        if (_hostWindow is null || _isHostWindowActive)
+        {
+            return true;
+        }
+
+        if (!_isHandlingHostDeactivate && _hostWindow.IsActive)
+        {
+            _isHostWindowActive = true;
+            return true;
+        }
+
+        return false;
     }
 
     private static bool IsAnyWpfWindowActive()
@@ -805,6 +841,73 @@ public partial class HyperaSkiaElement
         NotifyInputStateChangedIfNeeded();
     }
 
+    private void InvalidateRenderedScene()
+    {
+        _lastRenderedScene = null;
+        _lastRenderedSceneScrollOffset = -1;
+        _lastRenderedSceneConsoleVersion = -1;
+    }
+
+    private ConsoleScene GetOrCaptureCurrentScene(EmueraEngine engine)
+    {
+        int currentScroll = engine.ConsoleBuffer.ScrollOffsetLines;
+        long currentVersion = engine.ConsoleBuffer.VisualMutationVersion;
+        if (_lastRenderedScene is { } cached &&
+            _lastRenderedSceneScrollOffset == currentScroll &&
+            _lastRenderedSceneConsoleVersion == currentVersion &&
+            cached.Viewport == engine.Viewport)
+        {
+            return cached;
+        }
+
+        ConsoleScene captured = engine.ConsoleBuffer.CaptureScene(
+            hoveredCbgButtonValue: _hoveredCbgButtonValue,
+            hoveredButton: _hoveredButton,
+            elapsedAnimationMs: engine.ElapsedAnimationMs);
+        _lastRenderedScene = captured;
+        _lastRenderedSceneScrollOffset = currentScroll;
+        _lastRenderedSceneConsoleVersion = currentVersion;
+        return captured;
+    }
+
+    private void RefreshFocusAndHoverAfterScroll(EmueraEngine engine)
+    {
+        if (_isSyncingScrollPrompt)
+        {
+            return;
+        }
+
+        _isSyncingScrollPrompt = true;
+        try
+        {
+            if (engine.Status == EngineStepStatus.WaitingInput)
+            {
+                _ = SyncInputControllerPrompt(engine, allowPaintInvalidation: false);
+                if (_inputController.PointerMode == PointerControlMode.VirtualCursor && !_inputController.Osk.IsOpen)
+                {
+                    _isFocusDrivenHover = false;
+                    UpdateHoverState(
+                        engine,
+                        new LogicalPoint(_inputController.VirtualCursorX, _inputController.VirtualCursorY),
+                        inside: true,
+                        allowInvalidate: false);
+                }
+                else if (!_isFocusDrivenHover)
+                {
+                    _pendingHoverRefresh = true;
+                }
+            }
+            else if (!_isFocusDrivenHover && ClearHoverState())
+            {
+                _pendingHoverRefresh = false;
+            }
+        }
+        finally
+        {
+            _isSyncingScrollPrompt = false;
+        }
+    }
+
     private void InvalidateTargetCache()
     {
         _hasTargetCache = false;
@@ -871,13 +974,14 @@ public partial class HyperaSkiaElement
             return _cachedTargets;
         }
 
-        ConsoleScene scene = _lastRenderedScene ?? engine.ConsoleBuffer.CaptureScene(
-            hoveredCbgButtonValue: _hoveredCbgButtonValue,
-            hoveredButton: _hoveredButton,
-            elapsedAnimationMs: engine.ElapsedAnimationMs);
-        _lastRenderedScene ??= scene;
+        ConsoleScene scene = GetOrCaptureCurrentScene(engine);
 
-        _cachedTargets = ConsoleButtonNavigator.CollectTargets(scene, engine.Graphics, engine.Sprites, filterOccluded: true);
+        _cachedTargets = ConsoleButtonNavigator.CollectActiveTargets(
+            engine.ConsoleBuffer,
+            scene,
+            engine.Graphics,
+            engine.Sprites,
+            filterOccluded: true);
         _targetCacheKey = key;
         _hasTargetCache = true;
         return _cachedTargets;
@@ -1119,7 +1223,7 @@ public partial class HyperaSkiaElement
         !_inputController.Osk.IsOpen &&
         _inputController.PointerMode == PointerControlMode.Focus &&
         _inputController.SceneFocus.Kind == SceneFocusKind.ConsoleButton &&
-        _inputController.SceneFocus.Target is not null;
+        _inputController.SceneFocus.Target is { IsVisible: true };
 
     private bool ShouldShowSoftwareCursor() => _inputController.Preferences.PointerCursor switch
     {
@@ -1143,6 +1247,7 @@ public partial class HyperaSkiaElement
         commands.Clear();
 
         bool wakeEngineForSkip = false;
+        bool scrollChangedInBatch = false;
 
         for (int i = 0; i < batch.Length; i++)
         {
@@ -1194,7 +1299,7 @@ public partial class HyperaSkiaElement
                 case InputCommandKind.ActivateFocusedButton:
                     anyHandled = true;
                     if (cmd.Target is { } activeTarget && _engine is { } actEng && AutoSubmitEngineInput &&
-                        TryActivateFocusedTarget(actEng, activeTarget, allowPump))
+                        TryActivateFocusedTarget(actEng, activeTarget, allowPump, forceRefreshTarget: scrollChangedInBatch))
                     {
                         needsRepaint = true;
                     }
@@ -1260,14 +1365,46 @@ public partial class HyperaSkiaElement
                     break;
 
                 case InputCommandKind.Scroll:
+                {
                     anyHandled = true;
+                    int prevScroll = ScrollbackOffset;
                     ScrollBy(cmd.IntValue);
+                    if (ScrollbackOffset != prevScroll)
+                    {
+                        scrollChangedInBatch = true;
+                        needsRepaint = true;
+                    }
+
                     break;
+                }
+
+                case InputCommandKind.SetScrollOffset:
+                {
+                    anyHandled = true;
+                    int prevScroll = ScrollbackOffset;
+                    ScrollbackOffset = cmd.IntValue;
+                    if (ScrollbackOffset != prevScroll)
+                    {
+                        scrollChangedInBatch = true;
+                        needsRepaint = true;
+                    }
+
+                    break;
+                }
 
                 case InputCommandKind.ScrollToBottom:
+                {
                     anyHandled = true;
+                    int prevScroll = ScrollbackOffset;
                     ScrollToBottom();
+                    if (ScrollbackOffset != prevScroll)
+                    {
+                        scrollChangedInBatch = true;
+                        needsRepaint = true;
+                    }
+
                     break;
+                }
 
                 case InputCommandKind.Undo:
                     anyHandled = true;
@@ -1422,41 +1559,66 @@ public partial class HyperaSkiaElement
         return anyHandled;
     }
 
-    private bool TryActivateFocusedTarget(EmueraEngine engine, ConsoleFocusableTarget target, bool allowPump)
+    private bool TryActivateFocusedTarget(
+        EmueraEngine engine,
+        ConsoleFocusableTarget target,
+        bool allowPump,
+        bool forceRefreshTarget = false)
     {
         if (engine.Status != EngineStepStatus.WaitingInput || engine.PendingInputRequest is not { } req)
         {
             return false;
         }
 
-        ConsoleScene scene = _lastRenderedScene ?? engine.ConsoleBuffer.CaptureScene(
-            hoveredCbgButtonValue: _hoveredCbgButtonValue,
-            hoveredButton: _hoveredButton,
-            elapsedAnimationMs: engine.ElapsedAnimationMs);
+        ConsoleFocusableTarget resolvedTarget = target;
+        if (forceRefreshTarget || !target.IsVisible)
+        {
+            IReadOnlyList<ConsoleFocusableTarget> freshTargets = GetOrCollectFocusableTargets(engine, req);
+            ConsoleFocusableTarget? liveMatch = null;
+            for (int i = 0; i < freshTargets.Count; i++)
+            {
+                ConsoleFocusableTarget candidate = freshTargets[i];
+                if (candidate.Matches(target))
+                {
+                    liveMatch = candidate;
+                    if (candidate.IsVisible)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            if (liveMatch is not null)
+            {
+                resolvedTarget = liveMatch;
+            }
+        }
+
+        ConsoleScene scene = GetOrCaptureCurrentScene(engine);
 
         ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(
             scene,
-            target.ActivationPoint.X,
-            target.ActivationPoint.Y,
+            resolvedTarget.ActivationPoint.X,
+            resolvedTarget.ActivationPoint.Y,
             engine.Graphics,
             engine.Sprites);
         InputHitTestSlots hitSlots = hit.ToInputHitTestSlots(mouseButton: 1);
 
         InputResponse? response = null;
-        if (target.Kind == FocusableTargetKind.HtmlButton && target.HtmlButton is { } htmlBtn)
+        if (resolvedTarget.Kind == FocusableTargetKind.HtmlButton && resolvedTarget.HtmlButton is { } htmlBtn)
         {
             response = htmlBtn.IsInteger
                 ? new InputResponse(req.GenerationId, IntValue: htmlBtn.IntValue, StringValue: htmlBtn.StringValue, HitTest: hitSlots)
                 : new InputResponse(req.GenerationId, StringValue: htmlBtn.StringValue, HitTest: hitSlots);
         }
-        else if (target.Kind == FocusableTargetKind.CbgButton && target.CbgButton is { } cbgBtn)
+        else if (resolvedTarget.Kind == FocusableTargetKind.CbgButton && resolvedTarget.CbgButton is { } cbgBtn)
         {
             response = new InputResponse(req.GenerationId, IntValue: cbgBtn.ButtonValue, HitTest: hitSlots);
         }
 
         if (response is null)
         {
-            return TrySubmitPointerToEngine(engine, target.ActivationPoint, inside: true, MouseButton.Left, allowPump);
+            return TrySubmitPointerToEngine(engine, resolvedTarget.ActivationPoint, inside: true, MouseButton.Left, allowPump);
         }
 
         engine.SubmitInput(response);
@@ -1520,16 +1682,24 @@ public partial class HyperaSkiaElement
 
     private bool ApplyFocusTargetToHover(EmueraEngine engine, ConsoleFocusableTarget target)
     {
+        _isFocusDrivenHover = true;
+        if (!target.IsVisible)
+        {
+            return ClearHoverState();
+        }
+
         HtmlButtonContext? nextBtn = target.Kind == FocusableTargetKind.HtmlButton ? target.HtmlButton : null;
         int? nextCbg = target.CbgButtonValue;
         string? nextTooltip = target.TooltipText;
 
         bool buttonChanged = !ReferenceEquals(_hoveredButton, nextBtn) || _hoveredCbgButtonValue != nextCbg;
-        bool tooltipChanged = !string.Equals(engine.ConsoleBuffer.Tooltip.ActiveText, nextTooltip, StringComparison.Ordinal);
+        bool tooltipTextChanged = !string.Equals(engine.ConsoleBuffer.Tooltip.ActiveText, nextTooltip, StringComparison.Ordinal);
+        bool tooltipAnchorChanged = !string.IsNullOrEmpty(nextTooltip) &&
+                                    (MathF.Abs(engine.ConsoleBuffer.Tooltip.AnchorX - target.ActivationPoint.X) >= 0.5f ||
+                                     MathF.Abs(engine.ConsoleBuffer.Tooltip.AnchorY - target.ActivationPoint.Y) >= 0.5f);
 
         _hoveredButton = nextBtn;
         _hoveredCbgButtonValue = nextCbg;
-        _isFocusDrivenHover = true;
 
         engine.HoveredButtonValue = nextBtn is not null
             ? nextBtn.StringValue
@@ -1537,7 +1707,7 @@ public partial class HyperaSkiaElement
                 ? nextCbg.Value.ToString(CultureInfo.InvariantCulture)
                 : string.Empty;
 
-        if (tooltipChanged)
+        if (tooltipTextChanged || tooltipAnchorChanged)
         {
             engine.ConsoleBuffer.Tooltip = engine.ConsoleBuffer.Tooltip with
             {
@@ -1547,7 +1717,7 @@ public partial class HyperaSkiaElement
             };
         }
 
-        return buttonChanged || tooltipChanged;
+        return buttonChanged || tooltipTextChanged || tooltipAnchorChanged;
     }
 
     private void RemoveLastInputChar()
@@ -1663,9 +1833,9 @@ public partial class HyperaSkiaElement
             canvas.Scale(box.Scale, box.Scale);
             canvas.ClipRect(new SKRect(0f, 0f, viewport.LogicalWidth, viewport.LogicalHeight));
 
-            if (showFocus && _inputController.SceneFocus.Target is { } focusTarget)
+            if (showFocus && _inputController.SceneFocus.Target is { IsVisible: true } focusTarget)
             {
-                InputOverlayRenderer.DrawFocusOutline(canvas, focusTarget.Bounds);
+                InputOverlayRenderer.DrawFocusOutline(canvas, focusTarget.EffectiveDrawBounds);
             }
 
             if (showScroll)

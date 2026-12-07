@@ -221,7 +221,11 @@ public sealed partial class MainForm : Form
         _helpMenu.DropDownItems.Add(_aboutMenuItem);
 
         _menuStrip.Items.AddRange([_fileMenu, _editMenu, BuildSaveStateMenu(), _viewMenu, _debugMenu, _helpMenu]);
-        _menuStrip.MenuActivate += (_, _) => _isMenuOpen = true;
+        _menuStrip.MenuActivate += (_, _) =>
+        {
+            _isMenuOpen = true;
+            _skiaView?.NotifyFocusLost();
+        };
         _menuStrip.MenuDeactivate += (_, _) =>
         {
             _isMenuOpen = false;
