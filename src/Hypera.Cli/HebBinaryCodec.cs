@@ -13,4 +13,7 @@ public static class HebBinaryCodec
 
     public static BytecodeModule Read(Stream source) =>
         BytecodeSerializer.Deserialize(source);
+
+    public static BytecodeModule Read(Stream source, BytecodeReadOptions? options) =>
+        BytecodeSerializer.Deserialize(source, options);
 }

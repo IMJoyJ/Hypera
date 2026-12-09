@@ -37,6 +37,18 @@ public sealed record PackRequest(
 public sealed record PackProgress(string StageKey, string? Detail = null);
 
 /// <summary>
+/// Captures a non-fatal pack-time soft resource cap exceedance on the embedded bytecode module.
+/// Packing still succeeds, while runtimes with default soft limits will prompt the user or require <c>--allow-large-package</c>.
+/// </summary>
+public sealed record PackSoftLimitWarning(
+    string ResourceKey,
+    string EntryPath,
+    long ActualValue,
+    long LimitValue,
+    long UncompressedBytes,
+    long? CompressedBytes);
+
+/// <summary>
 /// Captures the complete outcome of a compile + pack operation, including compile diagnostics or runtime errors.
 /// </summary>
 public sealed record PackResult(
@@ -54,7 +66,10 @@ public sealed record PackResult(
     string? ValidationErrorKey = null,
     string? ErrorMessage = null,
     Exception? Exception = null,
-    IReadOnlyList<(string Key, string Value)>? AppliedCompilerOverrides = null)
+    IReadOnlyList<(string Key, string Value)>? AppliedCompilerOverrides = null,
+    IReadOnlyList<PackSoftLimitWarning>? SoftLimitWarnings = null)
 {
     public bool HasCompileFailure => !Success && Exception is EmueraCompileException;
+
+    public int InfoCount => Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Info);
 }

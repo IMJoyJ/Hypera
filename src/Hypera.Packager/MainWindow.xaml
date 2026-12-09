@@ -202,6 +202,23 @@
                               Margin="0,0,0,6" />
                 </WrapPanel>
 
+                <StackPanel Margin="0,0,0,10">
+                    <TextBlock x:Name="OptimizationProfileLabelText"
+                               FontSize="12"
+                               FontWeight="SemiBold"
+                               Foreground="{StaticResource TextSecondaryBrush}"
+                               Margin="0,0,0,4" />
+                    <ComboBox x:Name="OptimizationProfileComboBox"
+                              Height="30"
+                              Style="{StaticResource ModernComboBoxStyle}"
+                              SelectedIndex="1"
+                              SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                        <ComboBoxItem x:Name="OptProfileDebugUnoptimizedItem" Tag="DebugUnoptimized" />
+                        <ComboBoxItem x:Name="OptProfileDebugOptimizedItem" Tag="DebugOptimized" />
+                        <ComboBoxItem x:Name="OptProfileReleaseItem" Tag="Release" />
+                    </ComboBox>
+                </StackPanel>
+
                 <Grid Margin="0,0,0,10">
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="*" />
@@ -292,7 +309,7 @@
                           IsExpanded="False"
                           Margin="0,0,0,10">
                     <StackPanel>
-                        <ScrollViewer MaxHeight="165" VerticalScrollBarVisibility="Auto">
+                        <ScrollViewer MaxHeight="195" VerticalScrollBarVisibility="Auto">
                             <Grid Margin="0,2,6,4">
                                 <Grid.ColumnDefinitions>
                                     <ColumnDefinition Width="*" />
@@ -300,6 +317,10 @@
                                     <ColumnDefinition Width="*" />
                                 </Grid.ColumnDefinitions>
                                 <Grid.RowDefinitions>
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="6" />
+                                    <RowDefinition Height="Auto" />
+                                    <RowDefinition Height="6" />
                                     <RowDefinition Height="Auto" />
                                     <RowDefinition Height="6" />
                                     <RowDefinition Height="Auto" />
@@ -406,7 +427,41 @@
                                         <ComboBoxItem x:Name="SifEramakerItem" Tag="Eramaker" />
                                     </ComboBox>
                                 </StackPanel>
-                                <StackPanel Grid.Row="10" Grid.Column="2" VerticalAlignment="Bottom">
+                                <StackPanel Grid.Row="10" Grid.Column="2">
+                                    <TextBlock x:Name="OptCompactInstructionsLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="CompactInstructionsComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem x:Name="CompactInstructionsAutoItem" Tag="Auto" />
+                                        <ComboBoxItem x:Name="CompactInstructionsOnItem" Tag="True" />
+                                        <ComboBoxItem x:Name="CompactInstructionsOffItem" Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="12" Grid.Column="0">
+                                    <TextBlock x:Name="OptStripDebugStatementsLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="StripDebugStatementsComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Row="12" Grid.Column="2">
+                                    <TextBlock x:Name="OptAdceElideBoundsChecksLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="AdceElideBoundsChecksComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+
+                                <StackPanel Grid.Row="14" Grid.Column="0">
+                                    <TextBlock x:Name="OptForceDiscardDeadArgParamsLabelText" FontSize="11.5" Foreground="{StaticResource TextSecondaryBrush}" Margin="0,0,0,3" />
+                                    <ComboBox x:Name="ForceDiscardDeadArgParamsComboBox" Height="28" Style="{StaticResource ModernComboBoxStyle}" SelectedIndex="0" SelectionChanged="CompilerOverrideComboBox_SelectionChanged">
+                                        <ComboBoxItem Tag="Default" />
+                                        <ComboBoxItem Tag="True" />
+                                        <ComboBoxItem Tag="False" />
+                                    </ComboBox>
+                                </StackPanel>
+                                <StackPanel Grid.Row="14" Grid.Column="2" VerticalAlignment="Bottom">
                                     <Button x:Name="ResetCompilerOverridesButton"
                                             Style="{StaticResource SecondaryButtonStyle}"
                                             Padding="10,4"

@@ -20,6 +20,7 @@
     <ProjectReference Include="..\..\src\Hypera.Standalone\Hypera.Standalone.csproj" ReferenceOutputAssembly="false" SkipGetTargetFrameworkProperties="true" GlobalPropertiesToRemove="TargetFramework" Condition="$([MSBuild]::IsOSPlatform('Windows'))" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="..\..\src\Hypera.Cli\ResourceLimitPromptHelper.cs" Link="Hosts\ResourceLimitPromptHelper.cs" />
     <Compile Include="..\..\src\Hypera.Standalone\StandaloneSaveStateController.cs" Link="Hosts\StandaloneSaveStateController.cs" />
   </ItemGroup>
 </Project>

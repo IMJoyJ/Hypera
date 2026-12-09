@@ -66,7 +66,7 @@ public static class Program
         {
             stdout.WriteLine(
                 $"[Hypera.Packager] Packed '{result.SourceDirectory}' ({result.EntryCount} entries, {result.OutputSizeBytes} bytes, compiledOnly={launch.CompiledOnly}) -> '{result.OutputHepPath}'.");
-            if (result.WarningCount > 0)
+            if (result.WarningCount > 0 || result.InfoCount > 0 || result.SoftLimitWarnings is { Count: > 0 })
             {
                 stdout.WriteLine(DiagnosticFormatter.FormatResult(result, launch.LanguageCode));
             }
@@ -106,7 +106,14 @@ public static class Program
         stdout.WriteLine("  -o, --output <path.hep>   Output .hep file path (default: <parent>/<dir>.hep)");
         stdout.WriteLine("  --compiled-only           Strip ERB/ERH/sav/binaries (default)");
         stdout.WriteLine("  --no-compiled-only        Include raw ERB/ERH source files");
-        stdout.WriteLine("  --no-compress             Disable Deflate compression");
+        stdout.WriteLine("  --no-compress                     Disable Zstd compression");
+        stdout.WriteLine("  --profile <debug-unoptimized|debug|release>  Bytecode optimization tier (aliases: o0, o1, debug-optimized; default: debug)");
+        stdout.WriteLine("  --debug-unoptimized               Shorthand for --profile debug-unoptimized (O0)");
+        stdout.WriteLine("  --release                         Shorthand for --profile release (omits line source map)");
+        stdout.WriteLine("  --strip-debug-statements / --no-strip-debug-statements          Strip DEBUGPRINT/DEBUGCLEAR calls");
+        stdout.WriteLine("  --adce-elide-bounds-checks / --no-adce-elide-bounds-checks      Allow ADCE to elide unused array reads/bounds checks");
+        stdout.WriteLine("  --force-discard-dead-arg-params / --no-force-discard-dead-arg-params  Allow discarding dead optional ARG defaults");
+        stdout.WriteLine("  --compact-instructions / --no-compact-instructions              Override AoS-Compact PC-rel instruction encoding");
         stdout.WriteLine("  --new-random                      Force UseNewRandom = true");
         stdout.WriteLine("  --old-random                      Force UseNewRandom = false (Old SFMT)");
         stdout.WriteLine("  --reduce-arg-on-load <no|once|yes> Override ReduceArgumentOnLoad (NO / ONCE / YES)");

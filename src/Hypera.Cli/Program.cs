@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -56,7 +57,14 @@ public static class Program
 
     private static int RunBundledExecutable(string exePath, BundleTrailer trailer, string[] args)
     {
-        if (!TryParseRunFlags(args, out string? headlessFramesDir, out List<string> inputs, out KeyboardInputMode? inputModeOverride, out string? flagError))
+        if (!TryParseRunFlags(
+                args,
+                out string? headlessFramesDir,
+                out List<string> inputs,
+                out KeyboardInputMode? inputModeOverride,
+                out bool allowLargePackage,
+                out int decodeParallelism,
+                out string? flagError))
         {
             Console.Error.WriteLine($"[hypera] {flagError}");
             return 2;
@@ -70,51 +78,68 @@ public static class Program
         UndoPreference? undoPreference = CliInputPreferencesStore.LoadUndoPreferenceForDirectory(
             baseDir,
             AppContext.BaseDirectory);
+        (HepReadOptions hepReadOptions, BytecodeReadOptions bytecodeReadOptions) =
+            ResourceLimitPromptHelper.CreateReadOptions(allowLargePackage, decodeParallelism);
 
-        using MemoryStream payloadStream = SingleFileBundler.ExtractPayloadToMemory(exePath, trailer);
-        using var host = new AnsiConsoleHost(
-            headlessFramesDir: headlessFramesDir,
-            scriptedInputs: inputs,
-            inputPreferences: inputPreferences);
-
-        if (trailer.PayloadKind == BundlePayloadKind.Heb)
+        try
         {
-            BytecodeModule module = HebBinaryCodec.Read(payloadStream);
-            using var vfs = new PhysicalDirectoryVfs(baseDir);
-            using HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
-                vfs,
-                ownsVfs: false,
-                options: CreateCliLoadOptions(),
-                preloadedModule: module);
-            ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
-            return host.RunHost(gameHost);
-        }
+            using MemoryStream payloadStream = SingleFileBundler.ExtractPayloadToMemory(exePath, trailer);
+            using var host = new AnsiConsoleHost(
+                headlessFramesDir: headlessFramesDir,
+                scriptedInputs: inputs,
+                inputPreferences: inputPreferences);
 
-        if (trailer.PayloadKind == BundlePayloadKind.Hep)
+            if (trailer.PayloadKind == BundlePayloadKind.Heb)
+            {
+                BytecodeModule module = HebBinaryCodec.Read(payloadStream, bytecodeReadOptions);
+                using var vfs = new PhysicalDirectoryVfs(baseDir);
+                using HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
+                    vfs,
+                    ownsVfs: false,
+                    options: CreateCliLoadOptions(hepReadOptions, bytecodeReadOptions),
+                    preloadedModule: module);
+                ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
+                return host.RunHost(gameHost);
+            }
+
+            if (trailer.PayloadKind == BundlePayloadKind.Hep)
+            {
+                using HyperaGameHost gameHost = HyperaGameHost.LoadFromHepStream(
+                    payloadStream,
+                    exePath,
+                    leaveOpen: true,
+                    options: CreateCliLoadOptions(hepReadOptions, bytecodeReadOptions));
+                ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
+                return host.RunHost(gameHost);
+            }
+
+            Console.Error.WriteLine("[hypera] Embedded HYPRBNDL payload is neither .heb nor .hep.");
+            return 1;
+        }
+        catch (EmueraCompileException ex)
         {
-            using HyperaGameHost gameHost = HyperaGameHost.LoadFromHepStream(
-                payloadStream,
-                exePath,
-                leaveOpen: true,
-                options: CreateCliLoadOptions());
-            ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
-            return host.RunHost(gameHost);
+            return ReportCompileDiagnostics(ex);
         }
-
-        Console.Error.WriteLine("[hypera] Embedded HYPRBNDL payload is neither .heb nor .hep.");
-        return 1;
+        catch (Exception ex) when (IsHandledRuntimeException(ex))
+        {
+            return ReportRuntimeFailure(ex);
+        }
     }
 
-    private static HyperaGameLoadOptions CreateCliLoadOptions() => new()
+    private static HyperaGameLoadOptions CreateCliLoadOptions(
+        HepReadOptions? hepReadOptions = null,
+        BytecodeReadOptions? bytecodeReadOptions = null) => new()
     {
         DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
+        HepReadOptions = hepReadOptions,
+        BytecodeReadOptions = bytecodeReadOptions,
     };
 
     private static int HandleRun(string[] args)
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>] [--input-mode <legacy|modern>]");
+            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--allow-large-package] [--decode-parallelism <N>]");
             return 2;
         }
 
@@ -125,15 +150,27 @@ public static class Program
             return 2;
         }
 
-        if (!TryParseRunFlags(args[1..], out string? headlessFramesDir, out List<string> inputs, out KeyboardInputMode? inputModeOverride, out string? flagError))
+        if (!TryParseRunFlags(
+                args[1..],
+                out string? headlessFramesDir,
+                out List<string> inputs,
+                out KeyboardInputMode? inputModeOverride,
+                out bool allowLargePackage,
+                out int decodeParallelism,
+                out string? flagError))
         {
             Console.Error.WriteLine($"[hypera] {flagError}");
             return 2;
         }
 
+        (HepReadOptions hepReadOptions, BytecodeReadOptions bytecodeReadOptions) =
+            ResourceLimitPromptHelper.CreateReadOptions(allowLargePackage, decodeParallelism);
+
         try
         {
-            using HyperaGameHost gameHost = HyperaGameHost.Load(targetPath, CreateCliLoadOptions());
+            using HyperaGameHost gameHost = HyperaGameHost.Load(
+                targetPath,
+                CreateCliLoadOptions(hepReadOptions, bytecodeReadOptions));
             string? preferredConfigDir = ResolvePreferredConfigDirectory(targetPath, gameHost);
             InputPreferences inputPreferences = CliInputPreferencesStore.LoadForDirectory(
                 preferredConfigDir,
@@ -153,6 +190,10 @@ public static class Program
         catch (EmueraCompileException ex)
         {
             return ReportCompileDiagnostics(ex);
+        }
+        catch (Exception ex) when (IsHandledRuntimeException(ex))
+        {
+            return ReportRuntimeFailure(ex);
         }
     }
 
@@ -179,7 +220,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera compile <game-directory> [-o <output.heb>] [--new-random | --old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>]");
+            Console.Error.WriteLine("Usage: hypera compile <game-directory> [-o <output.heb>] [--profile <debug-unoptimized|debug|release>] [--debug-unoptimized|--release] [--strip-debug-statements|--no-strip-debug-statements] [--adce-elide-bounds-checks|--no-adce-elide-bounds-checks] [--force-discard-dead-arg-params|--no-force-discard-dead-arg-params] [--compact-instructions|--no-compact-instructions] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>]");
             return 2;
         }
 
@@ -221,21 +262,40 @@ public static class Program
             return 2;
         }
 
+        if (!TryParseOptimizationOverrides(
+                flagArgs,
+                out BytecodeOptimizationProfile? optimizationProfileOverride,
+                out bool? stripDebugStatementsOverride,
+                out bool? adceElideBoundsChecksOverride,
+                out bool? forceDiscardDeadArgParamsOverride,
+                out bool? compactInstructionsOverride,
+                out string? optimizationError))
+        {
+            Console.Error.WriteLine($"[hypera] {optimizationError}");
+            return 2;
+        }
+
         if (!TryParseCompilerOptionsJson(flagArgs, out CompilerOptionsOverride? jsonOverride, out string? jsonError))
         {
             Console.Error.WriteLine($"[hypera] {jsonError}");
             return 2;
         }
 
-        CompilerOptionsOverride? mergedOverride = MergeExtraOverrides(jsonOverride, compatiErrorLineOverride);
+        CompilerOptionsOverride? mergedOverride = MergeExtraOverrides(
+            jsonOverride,
+            compatiErrorLineOverride,
+            optimizationProfileOverride,
+            stripDebugStatementsOverride,
+            adceElideBoundsChecksOverride,
+            forceDiscardDeadArgParamsOverride,
+            compactInstructionsOverride);
         bool includeDotDirs = HasIncludeDotDirsFlag(flagArgs);
         string outputPath = ParseOptionValue(flagArgs, "-o", "--output")
             ?? Path.Combine(Path.GetFullPath(sourceDir), "game.heb");
 
-        CompilationResult compilation;
         try
         {
-            compilation = CliCompilerBridge.CompileDirectoryWithResult(
+            CompilationResult compilation = CliCompilerBridge.CompileDirectoryWithResult(
                 sourceDir,
                 useNewRandomOverride,
                 includeDotDirs,
@@ -243,32 +303,40 @@ public static class Program
                 skiaRealOverride,
                 fnNotFoundOverride,
                 mergedOverride);
+
+            BytecodeModule module = compilation.Module;
+            int warningCount = compilation.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
+
+            string? outDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
+            if (!string.IsNullOrEmpty(outDir))
+            {
+                Directory.CreateDirectory(outDir);
+            }
+
+            using (var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                HebBinaryCodec.Write(fs, module);
+            }
+
+            Console.WriteLine($"[hypera] Compiled {module.Functions.Length} functions ({module.Instructions.Length} instructions, {warningCount} warning(s)) -> '{outputPath}'.");
+            ReportInfoDiagnostics(compilation.Diagnostics);
+            return 0;
         }
         catch (EmueraCompileException ex)
         {
             return ReportCompileDiagnostics(ex);
         }
-
-        BytecodeModule module = compilation.Module;
-        int warningCount = compilation.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
-
-        string? outDir = Path.GetDirectoryName(Path.GetFullPath(outputPath));
-        if (!string.IsNullOrEmpty(outDir))
+        catch (Exception ex) when (IsHandledRuntimeException(ex))
         {
-            Directory.CreateDirectory(outDir);
+            return ReportRuntimeFailure(ex);
         }
-
-        using var fs = new FileStream(outputPath, FileMode.Create, FileAccess.Write, FileShare.None);
-        HebBinaryCodec.Write(fs, module);
-        Console.WriteLine($"[hypera] Compiled {module.Functions.Length} functions ({module.Instructions.Length} instructions, {warningCount} warning(s)) -> '{outputPath}'.");
-        return 0;
     }
 
     private static int HandlePack(string[] args)
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera pack <game-directory> [-o <output.hep>] [--no-compress] [--compiled-only] [--new-random | --old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>] [--exclude <path>]...");
+            Console.Error.WriteLine("Usage: hypera pack <game-directory> [-o <output.hep>] [--no-compress] [--compiled-only] [--profile <debug-unoptimized|debug|release>] [--debug-unoptimized|--release] [--strip-debug-statements|--no-strip-debug-statements] [--adce-elide-bounds-checks|--no-adce-elide-bounds-checks] [--force-discard-dead-arg-params|--no-force-discard-dead-arg-params] [--compact-instructions|--no-compact-instructions] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>] [--exclude <path>]...");
             return 2;
         }
 
@@ -310,13 +378,33 @@ public static class Program
             return 2;
         }
 
+        if (!TryParseOptimizationOverrides(
+                flagArgs,
+                out BytecodeOptimizationProfile? optimizationProfileOverride,
+                out bool? stripDebugStatementsOverride,
+                out bool? adceElideBoundsChecksOverride,
+                out bool? forceDiscardDeadArgParamsOverride,
+                out bool? compactInstructionsOverride,
+                out string? optimizationError))
+        {
+            Console.Error.WriteLine($"[hypera] {optimizationError}");
+            return 2;
+        }
+
         if (!TryParseCompilerOptionsJson(flagArgs, out CompilerOptionsOverride? jsonOverride, out string? jsonError))
         {
             Console.Error.WriteLine($"[hypera] {jsonError}");
             return 2;
         }
 
-        CompilerOptionsOverride? mergedOverride = MergeExtraOverrides(jsonOverride, compatiErrorLineOverride);
+        CompilerOptionsOverride? mergedOverride = MergeExtraOverrides(
+            jsonOverride,
+            compatiErrorLineOverride,
+            optimizationProfileOverride,
+            stripDebugStatementsOverride,
+            adceElideBoundsChecksOverride,
+            forceDiscardDeadArgParamsOverride,
+            compactInstructionsOverride);
         string outputPath = ParseOptionValue(flagArgs, "-o", "--output")
             ?? Path.Combine(Directory.GetCurrentDirectory(), Path.GetFileName(Path.GetFullPath(sourceDir).TrimEnd('\\', '/')) + ".hep");
         bool compress = !args.Contains("--no-compress", StringComparer.OrdinalIgnoreCase);
@@ -325,10 +413,9 @@ public static class Program
         bool includeDotDirs = HasIncludeDotDirsFlag(flagArgs) || (mergedOverride?.IncludeDotDirectories == true);
         List<string> excludes = ParseOptionValues(flagArgs, "--exclude", "-x");
 
-        CompilationResult compilation;
         try
         {
-            compilation = CliCompilerBridge.CompileDirectoryWithResult(
+            CompilationResult compilation = CliCompilerBridge.CompileDirectoryWithResult(
                 sourceDir,
                 useNewRandomOverride,
                 includeDotDirs,
@@ -336,59 +423,66 @@ public static class Program
                 skiaRealOverride,
                 fnNotFoundOverride,
                 mergedOverride);
+
+            BytecodeModule? module = compilation.Module;
+            int warningCount = compilation.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
+
+            if (module.Functions.Length == 0 && module.Instructions.Length == 0)
+            {
+                module = null;
+            }
+
+            Func<string, bool>? filter = null;
+            if (compiledOnly)
+            {
+                filter = HepPackageWriter.CreateCompiledDistributionFilter(excludes, includeDotDirs);
+            }
+            else if (excludes.Count > 0)
+            {
+                var excludeSet = excludes
+                    .Where(static e => !string.IsNullOrWhiteSpace(e))
+                    .Select(static e => VfsPathNormalizer.Normalize(e))
+                    .Where(static e => e.Length > 0)
+                    .ToList();
+                filter = normalizedPath =>
+                {
+                    foreach (string ex in excludeSet)
+                    {
+                        if (normalizedPath.Equals(ex, StringComparison.OrdinalIgnoreCase) ||
+                            normalizedPath.StartsWith(ex + "/", StringComparison.OrdinalIgnoreCase))
+                        {
+                            return false;
+                        }
+                    }
+
+                    return true;
+                };
+            }
+
+            ArchivePackageHeader header = HepPackageCodec.PackDirectory(
+                sourceDir,
+                outputPath,
+                out long prebuiltBytecodeUncompressedBytes,
+                compress,
+                module,
+                filter,
+                includeDotDirs,
+                compiledOnly);
+            long sizeBytes = new FileInfo(outputPath).Length;
+            Console.WriteLine(
+                $"[hypera] Packed '{sourceDir}' ({header.EntryCount} entries, {sizeBytes:N0} bytes, compiledOnly={compiledOnly}, {warningCount} warning(s)) -> '{outputPath}'.");
+            ReportInfoDiagnostics(compilation.Diagnostics);
+            ReportPackSoftLimitWarnings(outputPath, module, prebuiltBytecodeUncompressedBytes);
+            return 0;
         }
         catch (EmueraCompileException ex)
         {
             return ReportCompileDiagnostics(ex);
         }
-
-        BytecodeModule? module = compilation.Module;
-        int warningCount = compilation.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
-
-        if (module.Functions.Length == 0 && module.Instructions.Length == 0)
+        catch (Exception ex) when (IsHandledRuntimeException(ex))
         {
-            module = null;
+            return ReportRuntimeFailure(ex);
         }
-
-        Func<string, bool>? filter = null;
-        if (compiledOnly)
-        {
-            filter = HepPackageWriter.CreateCompiledDistributionFilter(excludes, includeDotDirs);
-        }
-        else if (excludes.Count > 0)
-        {
-            var excludeSet = excludes
-                .Where(static e => !string.IsNullOrWhiteSpace(e))
-                .Select(static e => VfsPathNormalizer.Normalize(e))
-                .Where(static e => e.Length > 0)
-                .ToList();
-            filter = normalizedPath =>
-            {
-                foreach (string ex in excludeSet)
-                {
-                    if (normalizedPath.Equals(ex, StringComparison.OrdinalIgnoreCase) ||
-                        normalizedPath.StartsWith(ex + "/", StringComparison.OrdinalIgnoreCase))
-                    {
-                        return false;
-                    }
-                }
-
-                return true;
-            };
-        }
-
-        ArchivePackageHeader header = HepPackageCodec.PackDirectory(
-            sourceDir,
-            outputPath,
-            compress,
-            module,
-            filter,
-            includeDotDirs,
-            compiledOnly);
-        long sizeBytes = new FileInfo(outputPath).Length;
-        Console.WriteLine(
-            $"[hypera] Packed '{sourceDir}' ({header.EntryCount} entries, {sizeBytes:N0} bytes, compiledOnly={compiledOnly}, {warningCount} warning(s)) -> '{outputPath}'.");
-        return 0;
     }
 
     private static int HandleBundle(string[] args)
@@ -416,9 +510,16 @@ public static class Program
                 Path.GetFileNameWithoutExtension(sourcePayload) + ".exe");
         }
 
-        BundleTrailer trailer = SingleFileBundler.PackBundle(sourcePayload, hostTemplate, outputExe);
-        Console.WriteLine($"[hypera] Bundled '{sourcePayload}' ({trailer.PayloadLength} bytes, {trailer.PayloadKind}) -> '{outputExe}' (offset={trailer.PayloadOffset}).");
-        return 0;
+        try
+        {
+            BundleTrailer trailer = SingleFileBundler.PackBundle(sourcePayload, hostTemplate, outputExe);
+            Console.WriteLine($"[hypera] Bundled '{sourcePayload}' ({trailer.PayloadLength} bytes, {trailer.PayloadKind}) -> '{outputExe}' (offset={trailer.PayloadOffset}).");
+            return 0;
+        }
+        catch (Exception ex) when (IsHandledRuntimeException(ex))
+        {
+            return ReportRuntimeFailure(ex);
+        }
     }
 
     internal static bool TryParseRunFlags(
@@ -426,11 +527,30 @@ public static class Program
         out string? headlessFramesDir,
         out List<string> inputs,
         out KeyboardInputMode? inputModeOverride,
+        out string? error) =>
+        TryParseRunFlags(
+            args,
+            out headlessFramesDir,
+            out inputs,
+            out inputModeOverride,
+            out _,
+            out _,
+            out error);
+
+    internal static bool TryParseRunFlags(
+        string[] args,
+        out string? headlessFramesDir,
+        out List<string> inputs,
+        out KeyboardInputMode? inputModeOverride,
+        out bool allowLargePackage,
+        out int decodeParallelism,
         out string? error)
     {
         headlessFramesDir = null;
         inputs = [];
         inputModeOverride = null;
+        allowLargePackage = false;
+        decodeParallelism = 0;
         error = null;
 
         for (int i = 0; i < args.Length; i++)
@@ -443,6 +563,31 @@ public static class Program
             else if (arg is "--input" && i + 1 < args.Length)
             {
                 inputs.Add(args[++i]);
+            }
+            else if (arg.Equals("--allow-large-package", StringComparison.OrdinalIgnoreCase))
+            {
+                allowLargePackage = true;
+            }
+            else if (arg.Equals("--decode-parallelism", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    error = "Missing value for '--decode-parallelism'. Expected a non-negative integer (0 = auto, 1 = single-threaded).";
+                    return false;
+                }
+
+                if (!TryParseDecodeParallelism(args[++i], out decodeParallelism, out error))
+                {
+                    return false;
+                }
+            }
+            else if (arg.StartsWith("--decode-parallelism=", StringComparison.OrdinalIgnoreCase))
+            {
+                string rawParallelism = arg["--decode-parallelism=".Length..];
+                if (!TryParseDecodeParallelism(rawParallelism, out decodeParallelism, out error))
+                {
+                    return false;
+                }
             }
             else if (arg.Equals("--input-mode", StringComparison.OrdinalIgnoreCase))
             {
@@ -472,6 +617,27 @@ public static class Program
         }
 
         return true;
+    }
+
+    private static bool TryParseDecodeParallelism(string raw, out int parallelism, out string? error)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            parallelism = 0;
+            error = "Missing value for '--decode-parallelism'. Expected a non-negative integer (0 = auto, 1 = single-threaded).";
+            return false;
+        }
+
+        if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) && parsed >= 0)
+        {
+            parallelism = parsed;
+            error = null;
+            return true;
+        }
+
+        parallelism = 0;
+        error = $"Invalid value '{raw}' for '--decode-parallelism'. Expected a non-negative integer (0 = auto, 1 = single-threaded).";
+        return false;
     }
 
     private static bool TryParseKeyboardInputMode(string raw, out KeyboardInputMode mode, out string? error)
@@ -776,11 +942,308 @@ public static class Program
         return true;
     }
 
+    private static bool TryParseOptimizationOverrides(
+        string[] args,
+        out BytecodeOptimizationProfile? profile,
+        out bool? stripDebugStatements,
+        out bool? adceElideBoundsChecks,
+        out bool? forceDiscardDeadArgParams,
+        out bool? compactInstructions,
+        out string? error)
+    {
+        profile = null;
+        stripDebugStatements = null;
+        adceElideBoundsChecks = null;
+        forceDiscardDeadArgParams = null;
+        compactInstructions = null;
+        error = null;
+
+        string? firstProfileSource = null;
+        bool hasStripDebug = false;
+        bool hasNoStripDebug = false;
+        bool hasAdceElide = false;
+        bool hasNoAdceElide = false;
+        bool hasForceDiscard = false;
+        bool hasNoForceDiscard = false;
+        bool hasCompact = false;
+        bool hasNoCompact = false;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            string arg = args[i];
+            if (IsSeparateValueCompileOption(arg))
+            {
+                i++;
+                continue;
+            }
+
+            if (arg.Equals("--profile", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    error = "Missing value for '--profile'. Expected one of: debug-unoptimized (o0), debug (debug-optimized, o1), release.";
+                    return false;
+                }
+
+                string raw = args[++i];
+                if (!TryParseOptimizationProfileValue(raw, out BytecodeOptimizationProfile parsed))
+                {
+                    error = $"Invalid value '{raw}' for '--profile'. Expected one of: debug-unoptimized (o0), debug (debug-optimized, o1), release.";
+                    return false;
+                }
+
+                if (!TryAssignProfile(ref profile, ref firstProfileSource, parsed, $"--profile {raw}", out error))
+                {
+                    return false;
+                }
+            }
+            else if (arg.StartsWith("--profile=", StringComparison.OrdinalIgnoreCase))
+            {
+                string raw = arg["--profile=".Length..];
+                if (string.IsNullOrWhiteSpace(raw))
+                {
+                    error = "Missing value for '--profile'. Expected one of: debug-unoptimized (o0), debug (debug-optimized, o1), release.";
+                    return false;
+                }
+
+                if (!TryParseOptimizationProfileValue(raw, out BytecodeOptimizationProfile parsed))
+                {
+                    error = $"Invalid value '{raw}' for '--profile'. Expected one of: debug-unoptimized (o0), debug (debug-optimized, o1), release.";
+                    return false;
+                }
+
+                if (!TryAssignProfile(ref profile, ref firstProfileSource, parsed, arg, out error))
+                {
+                    return false;
+                }
+            }
+            else if (arg.Equals("--debug-unoptimized", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryAssignProfile(ref profile, ref firstProfileSource, BytecodeOptimizationProfile.DebugUnoptimized, "--debug-unoptimized", out error))
+                {
+                    return false;
+                }
+            }
+            else if (arg.Equals("--release", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryAssignProfile(ref profile, ref firstProfileSource, BytecodeOptimizationProfile.Release, "--release", out error))
+                {
+                    return false;
+                }
+            }
+            else if (arg.Equals("--strip-debug-statements", StringComparison.OrdinalIgnoreCase))
+            {
+                hasStripDebug = true;
+            }
+            else if (arg.Equals("--no-strip-debug-statements", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoStripDebug = true;
+            }
+            else if (arg.Equals("--adce-elide-bounds-checks", StringComparison.OrdinalIgnoreCase))
+            {
+                hasAdceElide = true;
+            }
+            else if (arg.Equals("--no-adce-elide-bounds-checks", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoAdceElide = true;
+            }
+            else if (arg.Equals("--force-discard-dead-arg-params", StringComparison.OrdinalIgnoreCase))
+            {
+                hasForceDiscard = true;
+            }
+            else if (arg.Equals("--no-force-discard-dead-arg-params", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoForceDiscard = true;
+            }
+            else if (arg.Equals("--compact-instructions", StringComparison.OrdinalIgnoreCase))
+            {
+                hasCompact = true;
+            }
+            else if (arg.Equals("--no-compact-instructions", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoCompact = true;
+            }
+        }
+
+        if (hasStripDebug && hasNoStripDebug)
+        {
+            error = "Cannot specify both '--strip-debug-statements' and '--no-strip-debug-statements' at the same time.";
+            return false;
+        }
+
+        if (hasAdceElide && hasNoAdceElide)
+        {
+            error = "Cannot specify both '--adce-elide-bounds-checks' and '--no-adce-elide-bounds-checks' at the same time.";
+            return false;
+        }
+
+        if (hasForceDiscard && hasNoForceDiscard)
+        {
+            error = "Cannot specify both '--force-discard-dead-arg-params' and '--no-force-discard-dead-arg-params' at the same time.";
+            return false;
+        }
+
+        if (hasCompact && hasNoCompact)
+        {
+            error = "Cannot specify both '--compact-instructions' and '--no-compact-instructions' at the same time.";
+            return false;
+        }
+
+        stripDebugStatements = hasStripDebug ? true : hasNoStripDebug ? false : null;
+        adceElideBoundsChecks = hasAdceElide ? true : hasNoAdceElide ? false : null;
+        forceDiscardDeadArgParams = hasForceDiscard ? true : hasNoForceDiscard ? false : null;
+        compactInstructions = hasCompact ? true : hasNoCompact ? false : null;
+        return true;
+    }
+
+    private static bool IsSeparateValueCompileOption(string arg) =>
+        arg.Equals("-o", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("--output", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("-x", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("--exclude", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("--reduce-arg-on-load", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("--function-not-found", StringComparison.OrdinalIgnoreCase) ||
+        arg.Equals("--compiler-options-json", StringComparison.OrdinalIgnoreCase);
+
+    private static bool TryParseOptimizationProfileValue(string raw, out BytecodeOptimizationProfile profile)
+    {
+        if (raw.Equals("debug-unoptimized", StringComparison.OrdinalIgnoreCase) ||
+            raw.Equals("o0", StringComparison.OrdinalIgnoreCase))
+        {
+            profile = BytecodeOptimizationProfile.DebugUnoptimized;
+            return true;
+        }
+
+        if (raw.Equals("debug", StringComparison.OrdinalIgnoreCase) ||
+            raw.Equals("debug-optimized", StringComparison.OrdinalIgnoreCase) ||
+            raw.Equals("o1", StringComparison.OrdinalIgnoreCase))
+        {
+            profile = BytecodeOptimizationProfile.DebugOptimized;
+            return true;
+        }
+
+        if (raw.Equals("release", StringComparison.OrdinalIgnoreCase))
+        {
+            profile = BytecodeOptimizationProfile.Release;
+            return true;
+        }
+
+        profile = default;
+        return false;
+    }
+
+    private static bool TryAssignProfile(
+        ref BytecodeOptimizationProfile? current,
+        ref string? firstSource,
+        BytecodeOptimizationProfile next,
+        string nextSource,
+        out string? error)
+    {
+        if (current is BytecodeOptimizationProfile existing && existing != next)
+        {
+            error = $"Conflicting optimization profile flags: '{firstSource}' and '{nextSource}' specify different profiles.";
+            return false;
+        }
+
+        current = next;
+        firstSource ??= nextSource;
+        error = null;
+        return true;
+    }
+
+    private static bool IsHandledRuntimeException(Exception ex) =>
+        ex is ResourceLimitExceededException
+            or InvalidDataException
+            or UnauthorizedAccessException
+            or IOException
+            or ArgumentException;
+
+    private static int ReportRuntimeFailure(Exception ex)
+    {
+        switch (ex)
+        {
+            case ResourceLimitExceededException limitEx:
+                Console.Error.WriteLine($"[hypera] {ResourceLimitPromptHelper.FormatExceptionMessage(limitEx)}");
+                return 1;
+
+            case InvalidDataException dataEx:
+                Console.Error.WriteLine($"[hypera] Invalid data: {dataEx.Message}");
+                return 1;
+
+            case UnauthorizedAccessException accessEx:
+                Console.Error.WriteLine($"[hypera] Access denied: {accessEx.Message}");
+                return 1;
+
+            case IOException ioEx:
+                Console.Error.WriteLine($"[hypera] I/O error: {ioEx.Message}");
+                return 1;
+
+            default:
+                Console.Error.WriteLine($"[hypera] {ex.Message}");
+                return 1;
+        }
+    }
+
+    private static void ReportInfoDiagnostics(IReadOnlyList<Diagnostic> diagnostics)
+    {
+        foreach (Diagnostic diagnostic in diagnostics)
+        {
+            if (diagnostic.Severity == DiagnosticSeverity.Info)
+            {
+                Console.WriteLine($"[hypera] info: {diagnostic}");
+            }
+        }
+    }
+
+    private static void ReportPackSoftLimitWarnings(
+        string outputHepPath,
+        BytecodeModule? module,
+        long uncompressedHebBytes)
+    {
+        if (module is null || uncompressedHebBytes <= 0)
+        {
+            return;
+        }
+
+        bool exceedsAny =
+            uncompressedHebBytes > HepReadOptions.Default.MaxSingleEntryUncompressedBytes ||
+            module.Instructions.Length > BytecodeReadOptions.Default.MaxInstructionCount ||
+            module.StaticVariables.Length > BytecodeReadOptions.Default.MaxStaticVariableCount;
+        if (!exceedsAny)
+        {
+            return;
+        }
+
+        long? compressedHebBytes = ResourceLimitPromptHelper.TryReadPackedEntryCompressedBytes(
+            outputHepPath,
+            HepPackageCodec.EmbeddedModuleVirtualPath);
+        IReadOnlyList<string> warnings = ResourceLimitPromptHelper.BuildPackSoftLimitWarnings(
+            module,
+            uncompressedHebBytes,
+            compressedHebBytes,
+            HepPackageCodec.EmbeddedModuleVirtualPath);
+        foreach (string warning in warnings)
+        {
+            Console.WriteLine($"[hypera] warning: {warning}");
+        }
+    }
+
     private static CompilerOptionsOverride? MergeExtraOverrides(
         CompilerOptionsOverride? jsonOverride,
-        bool? compatiErrorLineOverride)
+        bool? compatiErrorLineOverride,
+        BytecodeOptimizationProfile? optimizationProfileOverride,
+        bool? stripDebugStatementsOverride,
+        bool? adceElideBoundsChecksOverride,
+        bool? forceDiscardDeadArgParamsOverride,
+        bool? compactInstructionsOverride)
     {
-        if (jsonOverride is null && !compatiErrorLineOverride.HasValue)
+        if (jsonOverride is null &&
+            !compatiErrorLineOverride.HasValue &&
+            !optimizationProfileOverride.HasValue &&
+            !stripDebugStatementsOverride.HasValue &&
+            !adceElideBoundsChecksOverride.HasValue &&
+            !forceDiscardDeadArgParamsOverride.HasValue &&
+            !compactInstructionsOverride.HasValue)
         {
             return null;
         }
@@ -788,6 +1251,11 @@ public static class Program
         CompilerOptionsOverride merged = (jsonOverride ?? new CompilerOptionsOverride()) with
         {
             CompatiErrorLine = compatiErrorLineOverride ?? jsonOverride?.CompatiErrorLine,
+            OptimizationProfile = optimizationProfileOverride ?? jsonOverride?.OptimizationProfile,
+            StripDebugStatements = stripDebugStatementsOverride ?? jsonOverride?.StripDebugStatements,
+            AdceElideBoundsChecks = adceElideBoundsChecksOverride ?? jsonOverride?.AdceElideBoundsChecks,
+            ForceDiscardDeadArgParams = forceDiscardDeadArgParamsOverride ?? jsonOverride?.ForceDiscardDeadArgParams,
+            CompactInstructions = compactInstructionsOverride ?? jsonOverride?.CompactInstructions,
         };
         return merged.HasAnyOverride ? merged : null;
     }
@@ -801,10 +1269,32 @@ public static class Program
         Console.WriteLine("Hypera Engine CLI (hypera)");
         Console.WriteLine();
         Console.WriteLine("Usage:");
-        Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>]  Run a game directory, .heb, .hep, or .zip");
-        Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>]  Compile scripts to .heb bytecode");
-        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--compiled-only] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--compati-error-line|--no-compati-error-line] [--include-dot-dirs] [--compiler-options-json <json>] [--exclude <p>]  Pack into a .hep archive");
+        Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--allow-large-package] [--decode-parallelism <N>]  Run a game directory, .heb, .hep, or .zip");
+        Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [compile-options]  Compile scripts to HEB v4 bytecode (.heb)");
+        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--no-compress] [--compiled-only] [compile-options] [--exclude <p>]  Pack into a .hep archive (Zstd)");
         Console.WriteLine("  hypera bundle <heb-or-hep> --host <exe> -o <Game.exe>  Create single-file HYPRBNDL executable");
+        Console.WriteLine();
+        Console.WriteLine("Optimization & bytecode options (compile / pack):");
+        Console.WriteLine("  --profile <debug-unoptimized|debug|release>  Bytecode optimization tier (aliases: o0, o1, debug-optimized; default: debug)");
+        Console.WriteLine("  --debug-unoptimized                          Shorthand for --profile debug-unoptimized (O0)");
+        Console.WriteLine("  --release                                    Shorthand for --profile release (omits line source map)");
+        Console.WriteLine("  --strip-debug-statements / --no-strip-debug-statements          Strip DEBUGPRINT/DEBUGCLEAR calls");
+        Console.WriteLine("  --adce-elide-bounds-checks / --no-adce-elide-bounds-checks      Allow ADCE to elide unused array reads/bounds checks");
+        Console.WriteLine("  --force-discard-dead-arg-params / --no-force-discard-dead-arg-params  Allow discarding dead optional ARG defaults");
+        Console.WriteLine("  --compact-instructions / --no-compact-instructions              Override AoS-Compact PC-rel instruction encoding");
+        Console.WriteLine();
+        Console.WriteLine("Compatibility & compiler options (compile / pack):");
+        Console.WriteLine("  --new-random / --old-random                  Override UseNewRandom");
+        Console.WriteLine("  --reduce-arg-on-load <no|once|yes>           Override ReduceArgumentOnLoad");
+        Console.WriteLine("  --function-not-found <ignore|later|once|display>  Override FunctionNotFoundWarning");
+        Console.WriteLine("  --skia-real / --no-skia-real                 Enable/disable SkiaRealNumericProfile");
+        Console.WriteLine("  --compati-error-line / --no-compati-error-line  Enable/disable CompatiErrorLine");
+        Console.WriteLine("  --include-dot-dirs                           Include dot-prefixed directories (alias: --include-vcs)");
+        Console.WriteLine("  --compiler-options-json <json>               Apply CompilerOptionsOverride JSON (CLI flags win)");
+        Console.WriteLine();
+        Console.WriteLine("Run / resource limit options (run / bundled exe):");
+        Console.WriteLine("  --allow-large-package                        Approve soft .hep/.heb resource caps without prompting");
+        Console.WriteLine("  --decode-parallelism <N>                     Max HEB v4 section decode threads (0 = auto, 1 = single-threaded)");
         Console.WriteLine();
         Console.WriteLine("Directory filtering:");
         Console.WriteLine("  Dot-prefixed directories (.git, .hg, .svn, .github, .vs, .vscode, etc.) are excluded by default during");

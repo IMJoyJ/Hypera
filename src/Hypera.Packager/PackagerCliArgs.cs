@@ -63,6 +63,16 @@ public static class PackagerCliArgs
         bool hasNoCompatiErrorLine = false;
         bool hasUseScopedVar = false;
         bool hasNoUseScopedVar = false;
+        bool hasStripDebugStatements = false;
+        bool hasNoStripDebugStatements = false;
+        bool hasAdceElideBoundsChecks = false;
+        bool hasNoAdceElideBoundsChecks = false;
+        bool hasForceDiscardDeadArgParams = false;
+        bool hasNoForceDiscardDeadArgParams = false;
+        bool hasCompactInstructions = false;
+        bool hasNoCompactInstructions = false;
+        BytecodeOptimizationProfile? optimizationProfile = null;
+        string? firstProfileSource = null;
         ReduceArgumentOnLoadFlag? reduceArgOnLoad = null;
         DisplayWarningFlag? functionNotFoundWarning = null;
         CompilerOptionsOverride? jsonBaseOverride = null;
@@ -185,6 +195,94 @@ public static class PackagerCliArgs
             if (arg.Equals("--no-use-scoped-var", StringComparison.OrdinalIgnoreCase))
             {
                 hasNoUseScopedVar = true;
+                continue;
+            }
+
+            if (arg.Equals("--debug-unoptimized", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryAssignProfile(ref optimizationProfile, ref firstProfileSource, BytecodeOptimizationProfile.DebugUnoptimized, "--debug-unoptimized", out string? profileConflict))
+                {
+                    return Invalid(profileConflict!);
+                }
+
+                continue;
+            }
+
+            if (arg.Equals("--release", StringComparison.OrdinalIgnoreCase))
+            {
+                if (!TryAssignProfile(ref optimizationProfile, ref firstProfileSource, BytecodeOptimizationProfile.Release, "--release", out string? profileConflict))
+                {
+                    return Invalid(profileConflict!);
+                }
+
+                continue;
+            }
+
+            if (TryReadOptionValue(args, ref i, "--profile", out string? rawProfile, out bool missingProfile))
+            {
+                if (missingProfile)
+                {
+                    return Invalid("Missing value for '--profile'. Expected one of: debug-unoptimized (o0), debug (debug-optimized, o1), release.");
+                }
+
+                if (!TryParseOptimizationProfile(rawProfile!, out BytecodeOptimizationProfile parsedProfile))
+                {
+                    return Invalid($"Invalid value '{rawProfile}' for '--profile'. Expected one of: debug-unoptimized (o0), debug (debug-optimized, o1), release.");
+                }
+
+                if (!TryAssignProfile(ref optimizationProfile, ref firstProfileSource, parsedProfile, $"--profile {rawProfile}", out string? profileConflict))
+                {
+                    return Invalid(profileConflict!);
+                }
+
+                continue;
+            }
+
+            if (arg.Equals("--strip-debug-statements", StringComparison.OrdinalIgnoreCase))
+            {
+                hasStripDebugStatements = true;
+                continue;
+            }
+
+            if (arg.Equals("--no-strip-debug-statements", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoStripDebugStatements = true;
+                continue;
+            }
+
+            if (arg.Equals("--adce-elide-bounds-checks", StringComparison.OrdinalIgnoreCase))
+            {
+                hasAdceElideBoundsChecks = true;
+                continue;
+            }
+
+            if (arg.Equals("--no-adce-elide-bounds-checks", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoAdceElideBoundsChecks = true;
+                continue;
+            }
+
+            if (arg.Equals("--force-discard-dead-arg-params", StringComparison.OrdinalIgnoreCase))
+            {
+                hasForceDiscardDeadArgParams = true;
+                continue;
+            }
+
+            if (arg.Equals("--no-force-discard-dead-arg-params", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoForceDiscardDeadArgParams = true;
+                continue;
+            }
+
+            if (arg.Equals("--compact-instructions", StringComparison.OrdinalIgnoreCase))
+            {
+                hasCompactInstructions = true;
+                continue;
+            }
+
+            if (arg.Equals("--no-compact-instructions", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoCompactInstructions = true;
                 continue;
             }
 
@@ -312,6 +410,26 @@ public static class PackagerCliArgs
             return Invalid("Cannot specify both '--use-scoped-var' and '--no-use-scoped-var' at the same time.");
         }
 
+        if (hasStripDebugStatements && hasNoStripDebugStatements)
+        {
+            return Invalid("Cannot specify both '--strip-debug-statements' and '--no-strip-debug-statements' at the same time.");
+        }
+
+        if (hasAdceElideBoundsChecks && hasNoAdceElideBoundsChecks)
+        {
+            return Invalid("Cannot specify both '--adce-elide-bounds-checks' and '--no-adce-elide-bounds-checks' at the same time.");
+        }
+
+        if (hasForceDiscardDeadArgParams && hasNoForceDiscardDeadArgParams)
+        {
+            return Invalid("Cannot specify both '--force-discard-dead-arg-params' and '--no-force-discard-dead-arg-params' at the same time.");
+        }
+
+        if (hasCompactInstructions && hasNoCompactInstructions)
+        {
+            return Invalid("Cannot specify both '--compact-instructions' and '--no-compact-instructions' at the same time.");
+        }
+
         var cliOverlay = new CompilerOptionsOverride
         {
             UseNewRandom = hasNewRandom ? true : hasOldRandom ? false : null,
@@ -321,6 +439,11 @@ public static class PackagerCliArgs
             SkiaRealNumericProfile = hasSkiaReal ? true : hasNoSkiaReal ? false : null,
             CompatiErrorLine = hasCompatiErrorLine ? true : hasNoCompatiErrorLine ? false : null,
             UseScopedVariableInstruction = hasUseScopedVar ? true : hasNoUseScopedVar ? false : null,
+            OptimizationProfile = optimizationProfile,
+            StripDebugStatements = hasStripDebugStatements ? true : hasNoStripDebugStatements ? false : null,
+            AdceElideBoundsChecks = hasAdceElideBoundsChecks ? true : hasNoAdceElideBoundsChecks ? false : null,
+            ForceDiscardDeadArgParams = hasForceDiscardDeadArgParams ? true : hasNoForceDiscardDeadArgParams ? false : null,
+            CompactInstructions = hasCompactInstructions ? true : hasNoCompactInstructions ? false : null,
         };
 
         CompilerOptionsOverride merged = (jsonBaseOverride ?? new CompilerOptionsOverride()).MergeWith(cliOverlay);
@@ -338,7 +461,7 @@ public static class PackagerCliArgs
         {
             if (string.IsNullOrWhiteSpace(positionalPath))
             {
-                return Invalid("Usage: Hypera.Packager --cli-pack <game-directory> [-o <output.hep>] [--no-compress] [--no-compiled-only] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--include-dot-dirs] [--exclude <path>]");
+                return Invalid("Usage: Hypera.Packager --cli-pack <game-directory> [-o <output.hep>] [--no-compress] [--no-compiled-only] [--profile <debug-unoptimized|debug|release>] [--debug-unoptimized|--release] [--strip-debug-statements|--no-strip-debug-statements] [--adce-elide-bounds-checks|--no-adce-elide-bounds-checks] [--force-discard-dead-arg-params|--no-force-discard-dead-arg-params] [--compact-instructions|--no-compact-instructions] [--new-random|--old-random] [--reduce-arg-on-load <no|once|yes>] [--function-not-found <ignore|later|once|display>] [--skia-real|--no-skia-real] [--include-dot-dirs] [--exclude <path>]");
             }
 
             string resolvedSource = TryGetFullPath(positionalPath);
@@ -482,6 +605,52 @@ public static class PackagerCliArgs
 
         result = default;
         return false;
+    }
+
+    private static bool TryParseOptimizationProfile(string raw, out BytecodeOptimizationProfile result)
+    {
+        if (raw.Equals("debug-unoptimized", StringComparison.OrdinalIgnoreCase) ||
+            raw.Equals("o0", StringComparison.OrdinalIgnoreCase))
+        {
+            result = BytecodeOptimizationProfile.DebugUnoptimized;
+            return true;
+        }
+
+        if (raw.Equals("debug", StringComparison.OrdinalIgnoreCase) ||
+            raw.Equals("debug-optimized", StringComparison.OrdinalIgnoreCase) ||
+            raw.Equals("o1", StringComparison.OrdinalIgnoreCase))
+        {
+            result = BytecodeOptimizationProfile.DebugOptimized;
+            return true;
+        }
+
+        if (raw.Equals("release", StringComparison.OrdinalIgnoreCase))
+        {
+            result = BytecodeOptimizationProfile.Release;
+            return true;
+        }
+
+        result = default;
+        return false;
+    }
+
+    private static bool TryAssignProfile(
+        ref BytecodeOptimizationProfile? current,
+        ref string? firstSource,
+        BytecodeOptimizationProfile next,
+        string nextSource,
+        out string? error)
+    {
+        if (current is BytecodeOptimizationProfile existing && existing != next)
+        {
+            error = $"Conflicting optimization profile flags: '{firstSource}' and '{nextSource}' specify different profiles.";
+            return false;
+        }
+
+        current = next;
+        firstSource ??= nextSource;
+        error = null;
+        return true;
     }
 
     private static PackagerLaunchOptions Invalid(string message) =>

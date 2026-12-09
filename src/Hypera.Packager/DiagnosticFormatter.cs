@@ -1,6 +1,8 @@
+using System.Globalization;
 using System.Text;
 using Hypera.Diagnostics;
 using Hypera.Localization;
+using Hypera.VirtualFs;
 
 namespace Hypera.Packager;
 
@@ -27,7 +29,22 @@ public static class DiagnosticFormatter
                 ? PackagerStrings.Format(lang, "SummaryBytecode", result.FunctionCount, result.InstructionCount)
                 : PackagerStrings.Get(lang, "SummaryBytecodeNone"));
             sb.AppendLine(PackagerStrings.Format(lang, "SummaryWarnings", result.WarningCount));
+            if (result.InfoCount > 0)
+            {
+                sb.AppendLine(PackagerStrings.Format(lang, "SummaryInfo", result.InfoCount));
+            }
+
             AppendAppliedOverrides(sb, result.AppliedCompilerOverrides, lang);
+
+            if (result.SoftLimitWarnings is { Count: > 0 } softLimitWarnings)
+            {
+                sb.AppendLine();
+                sb.AppendLine(PackagerStrings.Get(lang, "SummarySoftLimitWarningsHeader"));
+                foreach (PackSoftLimitWarning warning in softLimitWarnings)
+                {
+                    sb.AppendLine(FormatSoftLimitWarning(warning, lang));
+                }
+            }
 
             if (result.Diagnostics.Count > 0)
             {
@@ -123,6 +140,43 @@ public static class DiagnosticFormatter
         }
 
         return PackagerStrings.Format(lang, "StatusError", GetLocalizedErrorMessage(result, lang));
+    }
+
+    public static string FormatSoftLimitWarning(PackSoftLimitWarning warning, string? languageCode = null)
+    {
+        ArgumentNullException.ThrowIfNull(warning);
+        string lang = PackagerStrings.NormalizeLanguage(languageCode);
+
+        string actualText = warning.ResourceKey == "SoftLimitWarningEntrySize"
+            ? PackagerPathHelper.FormatByteSize(warning.ActualValue)
+            : warning.ActualValue.ToString("N0", CultureInfo.InvariantCulture);
+        string limitText = warning.ResourceKey == "SoftLimitWarningEntrySize"
+            ? PackagerPathHelper.FormatByteSize(warning.LimitValue)
+            : warning.LimitValue.ToString("N0", CultureInfo.InvariantCulture);
+
+        string sizeDetail;
+        if (warning.CompressedBytes is long compressed)
+        {
+            double ratio = ResourceLimitPolicy.ComputeCompressionRatio(warning.UncompressedBytes, compressed);
+            string ratioText = double.IsPositiveInfinity(ratio)
+                ? "inf"
+                : string.Create(CultureInfo.InvariantCulture, $"{ratio:0.00}x");
+            sizeDetail = PackagerStrings.Format(
+                lang,
+                "SoftLimitSizeWithRatio",
+                PackagerPathHelper.FormatByteSize(compressed),
+                PackagerPathHelper.FormatByteSize(warning.UncompressedBytes),
+                ratioText);
+        }
+        else
+        {
+            sizeDetail = PackagerStrings.Format(
+                lang,
+                "SoftLimitSizeUncompressedOnly",
+                PackagerPathHelper.FormatByteSize(warning.UncompressedBytes));
+        }
+
+        return PackagerStrings.Format(lang, warning.ResourceKey, warning.EntryPath, actualText, limitText, sizeDetail);
     }
 
     private static void AppendAppliedOverrides(

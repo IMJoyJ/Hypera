@@ -62,6 +62,13 @@ public partial class MainWindow : Window
                 },
             };
 
+            OptimizationProfileComboBox.SelectedIndex = o?.OptimizationProfile switch
+            {
+                BytecodeOptimizationProfile.DebugUnoptimized => 0,
+                BytecodeOptimizationProfile.Release => 2,
+                _ => 1,
+            };
+
             SetTriStateBoolIndex(SkiaRealProfileComboBox, o?.SkiaRealNumericProfile);
             ReduceArgOnLoadComboBox.SelectedIndex = o?.ReduceArgumentOnLoad switch
             {
@@ -95,6 +102,10 @@ public partial class MainWindow : Window
                 SifBlankLineBehavior.EramakerBlankLineConsumesCondition => 2,
                 _ => 0,
             };
+            SetTriStateBoolIndex(CompactInstructionsComboBox, o?.CompactInstructions);
+            SetTriStateBoolIndex(StripDebugStatementsComboBox, o?.StripDebugStatements);
+            SetTriStateBoolIndex(AdceElideBoundsChecksComboBox, o?.AdceElideBoundsChecks);
+            SetTriStateBoolIndex(ForceDiscardDeadArgParamsComboBox, o?.ForceDiscardDeadArgParams);
 
             if (_launchOptions.ExcludePaths is { Count: > 0 } excludes)
             {
@@ -183,6 +194,11 @@ public partial class MainWindow : Window
         CompressCheckBox.ToolTip = PackagerStrings.Get(lang, "CompressTooltip");
         IncludeDotDirsCheckBox.Content = PackagerStrings.Get(lang, "IncludeDotDirsLabel");
         IncludeDotDirsCheckBox.ToolTip = PackagerStrings.Get(lang, "IncludeDotDirsTooltip");
+        OptimizationProfileLabelText.Text = PackagerStrings.Get(lang, "OptimizationProfileLabel");
+        OptimizationProfileComboBox.ToolTip = PackagerStrings.Get(lang, "OptimizationProfileTooltip");
+        OptProfileDebugUnoptimizedItem.Content = PackagerStrings.Get(lang, "OptimizationProfileDebugUnoptimized");
+        OptProfileDebugOptimizedItem.Content = PackagerStrings.Get(lang, "OptimizationProfileDebugOptimized");
+        OptProfileReleaseItem.Content = PackagerStrings.Get(lang, "OptimizationProfileRelease");
         RandomModeLabelText.Text = PackagerStrings.Get(lang, "RandomModeLabel");
         RandomModeComboBox.ToolTip = PackagerStrings.Get(lang, "RandomModeTooltip");
         RandomFollowItem.Content = PackagerStrings.Get(lang, "RandomModeFollow");
@@ -233,6 +249,24 @@ public partial class MainWindow : Window
         SifFollowItem.Content = PackagerStrings.Get(lang, "CompilerFollowGame");
         SifStandardItem.Content = PackagerStrings.Get(lang, "OptSifBlankLineStandard");
         SifEramakerItem.Content = PackagerStrings.Get(lang, "OptSifBlankLineEramaker");
+
+        OptCompactInstructionsLabelText.Text = PackagerStrings.Get(lang, "OptCompactInstructionsLabel");
+        CompactInstructionsComboBox.ToolTip = PackagerStrings.Get(lang, "OptCompactInstructionsTooltip");
+        CompactInstructionsAutoItem.Content = PackagerStrings.Get(lang, "CompilerAuto");
+        CompactInstructionsOnItem.Content = PackagerStrings.Get(lang, "CompilerEnabled");
+        CompactInstructionsOffItem.Content = PackagerStrings.Get(lang, "CompilerDisabled");
+
+        OptStripDebugStatementsLabelText.Text = PackagerStrings.Get(lang, "OptStripDebugStatementsLabel");
+        StripDebugStatementsComboBox.ToolTip = PackagerStrings.Get(lang, "OptStripDebugStatementsTooltip");
+        LocalizeTriStateBoolComboBox(StripDebugStatementsComboBox, lang);
+
+        OptAdceElideBoundsChecksLabelText.Text = PackagerStrings.Get(lang, "OptAdceElideBoundsChecksLabel");
+        AdceElideBoundsChecksComboBox.ToolTip = PackagerStrings.Get(lang, "OptAdceElideBoundsChecksTooltip");
+        LocalizeTriStateBoolComboBox(AdceElideBoundsChecksComboBox, lang);
+
+        OptForceDiscardDeadArgParamsLabelText.Text = PackagerStrings.Get(lang, "OptForceDiscardDeadArgParamsLabel");
+        ForceDiscardDeadArgParamsComboBox.ToolTip = PackagerStrings.Get(lang, "OptForceDiscardDeadArgParamsTooltip");
+        LocalizeTriStateBoolComboBox(ForceDiscardDeadArgParamsComboBox, lang);
 
         ResetCompilerOverridesButton.Content = PackagerStrings.Get(lang, "ResetCompilerOverridesButton");
         ResetCompilerOverridesButton.ToolTip = PackagerStrings.Get(lang, "ResetCompilerOverridesTooltip");
@@ -561,6 +595,7 @@ public partial class MainWindow : Window
         CompiledOnlyCheckBox.IsEnabled = !packing;
         CompressCheckBox.IsEnabled = !packing;
         IncludeDotDirsCheckBox.IsEnabled = !packing;
+        OptimizationProfileComboBox.IsEnabled = !packing;
         RandomModeComboBox.IsEnabled = !packing;
         SkiaRealProfileComboBox.IsEnabled = !packing;
         ReduceArgOnLoadComboBox.IsEnabled = !packing;
@@ -577,6 +612,10 @@ public partial class MainWindow : Window
         UseButtonFocusBgComboBox.IsEnabled = !packing;
         IgnoreCaseComboBox.IsEnabled = !packing;
         SifBlankLineComboBox.IsEnabled = !packing;
+        CompactInstructionsComboBox.IsEnabled = !packing;
+        StripDebugStatementsComboBox.IsEnabled = !packing;
+        AdceElideBoundsChecksComboBox.IsEnabled = !packing;
+        ForceDiscardDeadArgParamsComboBox.IsEnabled = !packing;
         ResetCompilerOverridesButton.IsEnabled = !packing;
         ExcludesTextBox.IsEnabled = !packing;
 
@@ -610,6 +649,7 @@ public partial class MainWindow : Window
         {
             _baseCompilerOptionsOverride = null;
             IncludeDotDirsCheckBox.IsChecked = false;
+            OptimizationProfileComboBox.SelectedIndex = 1;
             RandomModeComboBox.SelectedIndex = 0;
             SkiaRealProfileComboBox.SelectedIndex = 0;
             ReduceArgOnLoadComboBox.SelectedIndex = 0;
@@ -625,6 +665,10 @@ public partial class MainWindow : Window
             UseButtonFocusBgComboBox.SelectedIndex = 0;
             IgnoreCaseComboBox.SelectedIndex = 0;
             SifBlankLineComboBox.SelectedIndex = 0;
+            CompactInstructionsComboBox.SelectedIndex = 0;
+            StripDebugStatementsComboBox.SelectedIndex = 0;
+            AdceElideBoundsChecksComboBox.SelectedIndex = 0;
+            ForceDiscardDeadArgParamsComboBox.SelectedIndex = 0;
         }
         finally
         {
@@ -678,6 +722,18 @@ public partial class MainWindow : Window
                 2 => SifBlankLineBehavior.EramakerBlankLineConsumesCondition,
                 _ => null,
             },
+            OptimizationProfile = OptimizationProfileComboBox.SelectedIndex switch
+            {
+                0 => BytecodeOptimizationProfile.DebugUnoptimized,
+                2 => BytecodeOptimizationProfile.Release,
+                _ => _baseCompilerOptionsOverride?.OptimizationProfile == BytecodeOptimizationProfile.DebugOptimized
+                    ? BytecodeOptimizationProfile.DebugOptimized
+                    : null,
+            },
+            CompactInstructions = GetTriStateBoolValue(CompactInstructionsComboBox),
+            StripDebugStatements = GetTriStateBoolValue(StripDebugStatementsComboBox),
+            AdceElideBoundsChecks = GetTriStateBoolValue(AdceElideBoundsChecksComboBox),
+            ForceDiscardDeadArgParams = GetTriStateBoolValue(ForceDiscardDeadArgParamsComboBox),
         };
 
         return combined.HasAnyOverride ? combined : null;
@@ -697,6 +753,10 @@ public partial class MainWindow : Window
         if (GetTriStateBoolValue(UseButtonFocusBgComboBox).HasValue) count++;
         if (GetTriStateBoolValue(IgnoreCaseComboBox).HasValue) count++;
         if (SifBlankLineComboBox.SelectedIndex > 0) count++;
+        if (GetTriStateBoolValue(CompactInstructionsComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(StripDebugStatementsComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(AdceElideBoundsChecksComboBox).HasValue) count++;
+        if (GetTriStateBoolValue(ForceDiscardDeadArgParamsComboBox).HasValue) count++;
 
         AdvancedCompilerExpander.Header = count > 0
             ? PackagerStrings.Format(_currentLanguage, "AdvancedCompilerHeaderCount", count)

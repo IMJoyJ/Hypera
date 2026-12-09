@@ -1,4 +1,5 @@
 using System.IO;
+using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Data;
@@ -123,9 +124,21 @@ public static class PackagerService
             progress?.Report(new PackProgress("StagePacking"));
 
             bool hasBytecode = compileResult.Module.Functions.Length > 0 || compileResult.Module.Instructions.Length > 0;
-            ReadOnlyMemory<byte>? prebuiltBytes = hasBytecode
-                ? BytecodeSerializer.Serialize(compileResult.Module)
-                : null;
+            ReadOnlyMemory<byte>? prebuiltBytes = null;
+            long uncompressedHebBytes = 0L;
+            if (hasBytecode)
+            {
+                byte[] raw = BytecodeSerializer.Serialize(compileResult.Module);
+                if (raw.Length > 0)
+                {
+                    prebuiltBytes = raw;
+                    uncompressedHebBytes = raw.LongLength;
+                }
+                else
+                {
+                    hasBytecode = false;
+                }
+            }
 
             Func<string, bool>? filter = BuildIncludeFilter(
                 sourceDir,
@@ -153,6 +166,10 @@ public static class PackagerService
 
             long sizeBytes = new FileInfo(outputHepPath).Length;
             int warnings = compileResult.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
+            IReadOnlyList<PackSoftLimitWarning>? softLimitWarnings = BuildPackSoftLimitWarnings(
+                outputHepPath,
+                hasBytecode ? compileResult.Module : null,
+                uncompressedHebBytes);
 
             return new PackResult(
                 Success: true,
@@ -166,7 +183,8 @@ public static class PackagerService
                 WarningCount: warnings,
                 ErrorCount: 0,
                 Diagnostics: compileResult.Diagnostics,
-                AppliedCompilerOverrides: appliedOverrides);
+                AppliedCompilerOverrides: appliedOverrides,
+                SoftLimitWarnings: softLimitWarnings);
         }
         catch (OperationCanceledException)
         {
@@ -305,6 +323,107 @@ public static class PackagerService
 
             return true;
         };
+    }
+
+    internal static IReadOnlyList<PackSoftLimitWarning> EvaluateSoftLimitWarnings(
+        BytecodeModule module,
+        long uncompressedHebBytes,
+        long? compressedHebBytes,
+        string entryPath = HepPackageWriter.DefaultPrebuiltBytecodePath,
+        long? maxSingleEntryUncompressedBytes = null,
+        int? maxInstructionCount = null,
+        int? maxStaticVariableCount = null)
+    {
+        ArgumentNullException.ThrowIfNull(module);
+        long entryCap = maxSingleEntryUncompressedBytes ?? HepReadOptions.Default.MaxSingleEntryUncompressedBytes;
+        int insnCap = maxInstructionCount ?? BytecodeReadOptions.Default.MaxInstructionCount;
+        int staticCap = maxStaticVariableCount ?? BytecodeReadOptions.Default.MaxStaticVariableCount;
+
+        var list = new List<PackSoftLimitWarning>();
+        if (uncompressedHebBytes > entryCap)
+        {
+            list.Add(new PackSoftLimitWarning(
+                "SoftLimitWarningEntrySize",
+                entryPath,
+                uncompressedHebBytes,
+                entryCap,
+                uncompressedHebBytes,
+                compressedHebBytes));
+        }
+
+        if (module.Instructions.Length > insnCap)
+        {
+            list.Add(new PackSoftLimitWarning(
+                "SoftLimitWarningInstructionCount",
+                entryPath,
+                module.Instructions.Length,
+                insnCap,
+                uncompressedHebBytes,
+                compressedHebBytes));
+        }
+
+        if (module.StaticVariables.Length > staticCap)
+        {
+            list.Add(new PackSoftLimitWarning(
+                "SoftLimitWarningStaticVarCount",
+                entryPath,
+                module.StaticVariables.Length,
+                staticCap,
+                uncompressedHebBytes,
+                compressedHebBytes));
+        }
+
+        return list;
+    }
+
+    private static IReadOnlyList<PackSoftLimitWarning>? BuildPackSoftLimitWarnings(
+        string outputHepPath,
+        BytecodeModule? module,
+        long uncompressedHebBytes)
+    {
+        if (module is null || uncompressedHebBytes <= 0)
+        {
+            return null;
+        }
+
+        bool exceedsAny =
+            uncompressedHebBytes > HepReadOptions.Default.MaxSingleEntryUncompressedBytes ||
+            module.Instructions.Length > BytecodeReadOptions.Default.MaxInstructionCount ||
+            module.StaticVariables.Length > BytecodeReadOptions.Default.MaxStaticVariableCount;
+        if (!exceedsAny)
+        {
+            return null;
+        }
+
+        long? compressedBytes = TryReadPackedEntryCompressedBytes(
+            outputHepPath,
+            HepPackageWriter.DefaultPrebuiltBytecodePath);
+        IReadOnlyList<PackSoftLimitWarning> warnings = EvaluateSoftLimitWarnings(
+            module,
+            uncompressedHebBytes,
+            compressedBytes,
+            HepPackageWriter.DefaultPrebuiltBytecodePath);
+        return warnings.Count > 0 ? warnings : null;
+    }
+
+    private static long? TryReadPackedEntryCompressedBytes(string hepPath, string entryVirtualPath)
+    {
+        try
+        {
+            var opts = new HepReadOptions { SoftLimitApprovalCallback = static _ => true };
+            using var vfs = new HepArchiveVfs(hepPath, options: opts);
+            if (vfs.TryGetDescriptor(entryVirtualPath, out ArchiveEntryDescriptor descriptor) &&
+                descriptor.StoredByteLength <= long.MaxValue)
+            {
+                return (long)descriptor.StoredByteLength;
+            }
+        }
+        catch
+        {
+            // Non-fatal: pack succeeded; report warning without compressed size detail.
+        }
+
+        return null;
     }
 
     private static PackResult ValidationFailure(string sourceDir, string outputPath, string key, string fallbackMessage) =>
