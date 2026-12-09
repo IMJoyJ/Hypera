@@ -43,7 +43,7 @@ internal static unsafe class LibretroExports
             return plus > 0 ? info.InformationalVersion[..plus] : info.InformationalVersion;
         }
 
-        return typeof(LibretroExports).Assembly.GetName().Version?.ToString(3) ?? "3.2.0";
+        return typeof(LibretroExports).Assembly.GetName().Version?.ToString(3) ?? "4.0.0";
     }
 
     private static byte* AllocUtf8(string text) => (byte*)Marshal.StringToCoTaskMemUTF8(text);
