@@ -1,6 +1,9 @@
 # Hypera.Libretro (`hypera_libretro`)
 
-Experimental `.NET 10` NativeAOT `libretro` core for running Emuera / eramaker games inside RetroArch using `.hep` packages, precompiled `.heb` bytecode, or `.zip` archives as ROM images.
+Experimental `.NET 10` NativeAOT `libretro` core for running Emuera / eramaker games inside RetroArch using `.hep` packages, precompiled `.heb` v4 bytecode, or `.zip` archives as ROM images.
+
+> [!IMPORTANT]
+> **v4.0.0 Breaking Upgrade Notice (`.heb` v4)**: `.heb` bytecode has been upgraded from v3 to **v4**. Standalone v3 `.heb` files and `.hep` packages containing a prebuilt v3 `game.heb` are cleanly rejected and must be recompiled/repacked with Hypera v4.0.0 (`hypera` CLI or `Hypera.Packager`). Source `.erb`/`.csv` files and traditional `.sav` saves remain compatible; `.hss` save-state SHA-256 module fingerprints are scoped to both format version and optimization profile.
 
 ## Installing from GitHub Releases or Building (Windows x64 NativeAOT)
 
@@ -84,6 +87,8 @@ Input handling is built on Hypera's shared NativeAOT-compatible [`Hypera.Input`]
 - `hypera_savestate_compression` (`1|3|6`)
 - `hypera_sprite_cache_mb` (`128|64|256|512`)
 - `hypera_step_budget_ms` (`12|8|16|24`)
+- `hypera_allow_large_package` (`disabled|enabled`, default `disabled`) — controls soft resource-limit overrides for oversized `.hep` entries or `.heb` v4 modules; defaults to **fail-safe deny** (non-blocking — never opens a modal dialog inside `retro_load_game`). When a soft cap is hit while `disabled`, the core logs entry path, compressed size, uncompressed size, compression ratio, and limit vs. actual values (with an OSD/log hint to enable `hypera_allow_large_package`) and cleanly returns load failure. Hard structural/CRC/overflow limits (`ResourceLimitPolicy`) are always enforced and cannot be bypassed.
+- `hypera_decode_parallelism` (`auto|1|2|4`, default `auto`) — bounds pure-CPU `.heb` v4 section decoding and static verification parallelism (`auto` maps to `0`, bounded by host CPU cores; `1` forces strictly single-threaded decode). Archive decompression I/O always runs sequentially via streaming `BoundedCrcDecompressionStream`.
 
 ## Known NativeAOT Notes
 

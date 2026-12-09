@@ -13,10 +13,10 @@
 
 ## 核心特性与架构亮点
 
-- **零全局可变状态（Zero `GlobalStatic`）**：所有变量表、角色表、控制台缓冲、随机数生成器（SFMT-19937）、图形句柄、自定义字体与音频状态严格隶属于单个 `EmueraEngine` 实例；同一进程可并发运行多个互不干扰的引擎实例，并零拷贝共享不可变的编译产物 `BytecodeModule`。
-- **严格多遍静态编译（4-Pass Compiler）**：完整覆盖 Emuera / EM+EE / Emuera.NET 的 **304 条指令**、**270 个内置方法**与 **171 个内置变量**；支持混合 Shift-JIS / UTF-8 / GB18030 自动编码识别、`*#*` 优先目录、`#DIM`/`#DIMS`（`CONST`/`SAVEDATA`/`CHARADATA`/`GLOBAL`/`DYNAMIC`/`REF`）、`_Rename.csv` / `_Replace.csv` / `*.erd` / `*.als` / `VarExt*.csv`，以及 `;!;`、`CompatiCALLNAME`、`CompatiRAND`、`SIF` 空行等 eramaker 兼容开关。
-- **高性能平坦 16 字节寄存器虚拟机**：
-  - 所有字节码采用固定 16 字节 blittable `Instruction` 布局，配合 `long[]` / `string[]` 双类型分离寄存器组实现零装箱执行。
+- **零全局可变状态（Zero `GlobalStatic`）**：所有变量表、角色表、控制台缓冲、随机数生成器（SFMT-19937）、图形句柄、自定义字体与音频状态严格隶属于单个 `EmueraEngine` 实例；同一进程可并发运行多个互不干扰的引擎实例，并零拷贝共享不可变的 `.heb` v4 编译产物 `BytecodeModule`（内部 `SharedFunctionBindingPlan` 与惰性 `StringComparison.Ordinal` `StringJumpTable` 哈希表均无锁共享）。
+- **严格多遍静态编译（4-Pass Compiler）与三档优化**：完整覆盖 Emuera / EM+EE / Emuera.NET 的 **304 条指令**、**270 个内置方法**与 **171 个内置变量**；内置三档 `BytecodeOptimizationProfile`（`debug-unoptimized` / 默认 `debug` / `release`）与显式高级开关；支持混合 Shift-JIS / UTF-8 / GB18030 自动编码识别、`*#*` 优先目录、`#DIM`/`#DIMS`（`CONST`/`SAVEDATA`/`CHARADATA`/`GLOBAL`/`DYNAMIC`/`REF`）、`_Rename.csv` / `_Replace.csv` / `*.erd` / `*.als` / `VarExt*.csv`，以及 `;!;`、`CompatiCALLNAME`、`CompatiRAND`、`SIF` 空行等 eramaker 兼容开关。
+- **高性能平坦 16 字节寄存器虚拟机（`.heb` v4）**：
+  - 运行期采用固定 16 字节 blittable `Instruction` 布局（177 个活跃操作码）与 `long[]` / `string[]` 双类型分离寄存器组实现零装箱执行；磁盘线格式默认采用 `AoS-Compact PC-rel` 紧凑编码、独立位置无关 `JumpTables`（稠密整数 / 有序稀疏整数 / 惰性 `Ordinal` 字符串表）、`MetaV4NoDup` 去重元数据、保序 `StringConstants` SoA Blob 与 SoA delta+ZigZag `SourceMap`。
   - 内置 `ForInit`/`ForStep`、`RepeatInit`/`RepeatStep` 循环超指令与 `Span<T>` / `Vector<long>` SIMD 数组运算：**1,000,000 次紧密循环在 Release 下约 ~25 ms**。
   - **无栈协程挂起**：执行 `INPUT` / `ONEINPUT` / `TINPUT` / `BINPUT` / `INPUTMOUSEKEY` / `WAIT` / `AWAIT` 时零阻塞 OS 线程，立即返回 `EngineStepStatus.WaitingInput` 或 `Yielded`，并通过代数校验（`GenerationId`）安全过滤过期输入。
   - **惰性内存分配与写时复制撤销（CoW Undo）**：变量表、角色数组、符号表与精灵解码均按需惰性物化，配合有界 LRU 缓存降低大型工程内存占用与冷启动耗时；支持回合级写时复制快照回退（`TryUndo()`）。
@@ -30,11 +30,39 @@
   - **19 项可配置键位与平台默认值**：支持键盘 + 手柄（含 `Select+R1` 等组合键）录制、同作用域冲突检测与基于差分的持久化；即时存档默认快捷键按宿主区分（桌面 / MAUI 为 `F2`/`F4`/`F6`/`F7`，浏览器 Web 为 `Alt+Shift+S`/`L`/`[`/`]`）。
   - **内嵌三语 CJK 软键盘（`.hime` 惰性词库）**：提供 `123` / `abc` / `ABC` / `#+=` / `拼` / `あ`（含 `Ro` 罗马音→汉字） / `ア` / `NAME` 标签（Libretro Windows 端保留原生 `IME` 弹窗按钮），内嵌 Zstd 压缩 `.hime` 词库（首次查询才惰性解压，总计约 1.68 MiB，仅采用 Apache-2.0 / BSD-3-Clause 许可来源，详见 [`THIRD-PARTY-NOTICES.txt`](THIRD-PARTY-NOTICES.txt)）并支持外部目录覆盖。
 - **统一即时存档（`.hss`）、只读 VFS 与兼容存档持久化**：
-  - 统一通过 `IVirtualFileSystem` 挂载散装目录（`PhysicalDirectoryVfs`）、单文件索引资源包 `.hep` v2（`HepArchiveVfs` / `HepPackageWriter`，80 字节头、默认 Zstd + 自动字典、Manifest JSON、CNSA 2.0 SHA-512 与可选 ML-DSA-87 签名，向下兼容读取 `.hep` v1）以及 `.zip`（`ZipArchiveVfs`），并支持运行期外部目录 Overlay 覆盖。
+  - 统一通过 `IVirtualFileSystem` 挂载散装目录（`PhysicalDirectoryVfs`）、单文件索引资源包 `.hep` v2（`HepArchiveVfs` / 原子临时文件写入的 `HepPackageWriter`，80 字节头、默认 Zstd + 自动字典、Manifest JSON、CNSA 2.0 SHA-512 与可选 ML-DSA-87 签名，向下兼容读取 `.hep` v1）以及 `.zip`（`ZipArchiveVfs`），支持流式 `BoundedCrcDecompressionStream`（顺序 I/O、EOF `+1B` 炸弹探测与 CRC-32 校验）、无头解耦的软/硬资源上限与运行期外部目录 Overlay 覆盖。
   - **两级 `.hss` 即时存档（`EngineSaveState` / `SaveStateCodec`）**：统一 `"HSS1"` 二进制格式（明文 JSON 元数据头 + CRC-32 + Zstd 压缩区段），在 `Hypera.Standalone`（10 槽位 `F2`/`F4`/`F6`/`F7`）、`Hypera.Web.UI` / `Hypera.Maui`（10 槽位 IndexedDB / 本地磁盘）、`Hypera.Server` 二进制 HTTP 端点、`Hypera.Libretro`（RetroArch `.state`）与 `Hypera.Mcp` 间完全互通。
   - 支持传统文本 `.sav`、二进制 `.sav`（Ebdb RLE 压缩）与 GZip 压缩二进制 `.sav`（完整持久化角色表、`#DIM SAVEDATA`/`CHARADATA` 以及 `DataTable` / `XML` / `MAP` VarExt 容器），写入隔离的可写用户存储目录。
 - **NativeAOT 就绪与多形态生态**：Manifest 与配置存储全面采用 `System.Text.Json` 源生成（Source Generation）；提供 Windows x64 NativeAOT **Libretro 核心**（`Hypera.Libretro`）、独立 WPF **HEP 打包工具**（`Hypera.Packager`）与面向 AI 代理/自动化 QA 的 stdio **MCP 服务器**（`Hypera.Mcp`）。
 - **旧版 `CALLSHARP` 插件二进制兼容**：`Hypera.LegacyPluginShim`（输出 `Emuera.dll`）通过可回收 `AssemblyLoadContext` 与 `AsyncLocal` 引擎作用域，确保旧版 C# 插件在多实例并发下零串扰运行并支持卸载。
+
+---
+
+## v4.0.0 升级提示与 HEB v4 编译优化
+
+> [!IMPORTANT]
+> **破坏性升级说明（`.heb` v3 → v4）**：Hypera `v4.0.0` 将 `.heb` 字节码格式升级至 **v4**。旧版 v3 `.heb` 文件以及内含预编译 v3 `game.heb` 的 `.hep` 资源包在加载时会被清晰拒绝，**需要重新编译/重新打包**。原始 `.erb` / `.csv` 脚本与传统 `.sav` 存档保持兼容；`.hss` 即时存档的 SHA-256 模块指纹按字节码版本与优化档位隔离。
+
+### 三档优化配置（`BytecodeOptimizationProfile`）
+
+| 档位（CLI `--profile`） | 别称 / 快捷参数 | 源码映射（`SourceMap`） | 默认指令线编码 | 核心优化行为 |
+| --- | --- | --- | --- | --- |
+| `debug-unoptimized` | `o0` / `--debug-unoptimized` | 全量逐行 | 平坦 `AoS16` | 关闭全部优化，用于调试与差分校验 |
+| `debug` **（默认）** | `debug-optimized` / `o1` | 全量逐行（SoA delta+ZigZag varint） | `AoS-Compact PC-rel` | 全部无损优化 + Tier 1 无异常 ADCE |
+| `release` | `--release` | 仅函数头 `(HeaderFileId, HeaderLineNo)` | `AoS-Compact PC-rel` | Strict ICF、Tier 2 保边界 ADCE（4-bit `validCharaMask` + 规范单指令守卫）、全程序动态反射门控的死内置形参裁剪（`ParamBindKind.Discard`；保守跳过/固定时发出 `ERA1902` `Info` 诊断） |
+
+> `release` 档位下静态 `__LINE__` / `__FILE__` 已在编译期折叠；动态 `GETVAR("__LINE__")` 会回退至所在函数头行号。
+
+### 显式高级优化开关与流式资源上限
+
+- **可选高级编译开关**（均支持 `--no-*` 显式关闭）：
+  - `--strip-debug-statements`：剥离 `DEBUGPRINT*` 等调试语句。
+  - `--adce-elide-bounds-checks`：启用 Tier 3 ADCE，消除已丢弃纯分支上的无副作用越界检查（发出 `ERA1901` `Info` 汇总诊断）。
+  - `--force-discard-dead-arg-params`：即使存在无约束动态变量反射，也强制丢弃未使用的内置 `ARG`/`ARGS` 形参。
+  - `--compact-instructions`：手动覆盖 `AoS-Compact PC-rel`（开启）或平坦 `AoS16`（关闭）。
+- **流式加载、并行解码与软/硬资源上限**：
+  - `.hep` 解压 I/O 通过 `BoundedCrcDecompressionStream` 单线程顺序流式完成（不物化整块 `byte[]`）；纯 CPU 区段解码与静态校验可通过 `--decode-parallelism <N>`（`0` 自动，`1` 单线程）控制。
+  - 硬上限（结构损坏、溢出、CRC 校验失败、CLR ~2 GiB `byte[]` 天花板）不可绕过；软上限默认 **fail-safe 拒绝**（`Hypera.Server` 默认 `MaxDecodeParallelism = 1` 且 `AllowSoftLimitOverride = false`）。单人宿主（CLI / `Hypera.Standalone` / `Hypera.Maui`）在交互模式下弹出/提示确认，展示**压缩体积、解压体积、压缩倍率与限额/实测值**，并支持按包指纹记忆已批准阈值；非交互环境或批处理可通过 `--allow-large-package` 显式放行。
 
 ---
 
@@ -151,24 +179,26 @@ dotnet build Hypera.slnx -c Release
 # 查看版本号
 hypera --version
 
-# 1. 直接运行散装游戏目录、.heb 字节码、.hep 资源包或 .zip 压缩包
+# 1. 直接运行散装游戏目录、.heb v4 字节码、.hep 资源包或 .zip 压缩包
 #    --input-mode <legacy|modern> 可覆盖 config.json 中的键盘模式（亦支持 --input-mode=<val>）
-hypera run <path> [--headless-frames <png_dir>] [--input <val>] [--input-mode <legacy|modern>]
+#    --allow-large-package 显式放行软资源上限；--decode-parallelism <N> 控制解码/校验并行度（0=自动，1=单线程）
+hypera run <path> [--headless-frames <png_dir>] [--input <val>] [--input-mode <legacy|modern>] [--allow-large-package] [--decode-parallelism <N>]
 
-# 2. 将 ERH/ERB 静态编译为 .heb 字节码（魔数 "HEBC"）
+# 2. 将 ERH/ERB 静态编译为 .heb v4 字节码（魔数 "HEBC"）
+#    --profile <debug-unoptimized|debug|release>（别名 o0/o1/debug-optimized；快捷参数 --debug-unoptimized / --release）
 #    默认排除 .git/.hg/.svn/.github/.vs/.vscode 等点号开头目录，必要时可加 --include-dot-dirs（别名 --include-vcs）
-hypera compile <game_dir> -o game.heb [--new-random|--old-random] [--include-dot-dirs]
+hypera compile <game_dir> -o game.heb [--profile <debug-unoptimized|debug|release>] [--strip-debug-statements|--no-strip-debug-statements] [--adce-elide-bounds-checks|--no-adce-elide-bounds-checks] [--force-discard-dead-arg-params|--no-force-discard-dead-arg-params] [--compact-instructions|--no-compact-instructions] [--new-random|--old-random] [--include-dot-dirs]
 
-# 3. 将资产、配置、字体与预编译 .heb 字节码打包为单文件 .hep（魔数 "HEPK"）
-#    --compiled-only 可剥离原始 ERB/ERH 源码仅保留预编译字节码与资源；--exclude 可排除指定目录/文件
+# 3. 将资产、配置、字体与预编译 .heb v4 字节码打包为单文件 .hep v2（魔数 "HEPK"，Zstd + 原子临时文件写入）
+#    支持与 compile 相同的 --profile 与高级优化开关；--compiled-only 剥离原始 ERB/ERH 源码；--exclude 排除指定路径
 #    默认自动排除所有点号开头目录（VCS/IDE 元数据），传 --include-dot-dirs（别名 --include-vcs）可显式包含
-hypera pack <game_dir> -o game.hep [--no-compress] [--compiled-only] [--include-dot-dirs] [--exclude <path>]
+hypera pack <game_dir> -o game.hep [--profile <debug-unoptimized|debug|release>] [--no-compress] [--compiled-only] [--strip-debug-statements|--no-strip-debug-statements] [--adce-elide-bounds-checks|--no-adce-elide-bounds-checks] [--force-discard-dead-arg-params|--no-force-discard-dead-arg-params] [--compact-instructions|--no-compact-instructions] [--include-dot-dirs] [--exclude <path>]
 
 # 4. 追加 24 字节 HYPRBNDL 尾部生成独立可执行单文件包（启动时自动识别并挂载）
 hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe
 ```
 
-> 交互式运行默认使用 `legacy` 模式（只读读取同目录/存档目录 `config.json` 中的 `"input"` 与 `"undo"` 节点，不改动文件）；切至 `modern` 后支持方向键 + `Z`/`Space`/`Enter` 确认 + `X`/`Esc` 切回文本输入（**不支持** `Ctrl` 快进）。从源码直接运行 CLI 时，可将上方 `hypera` 替换为 `dotnet run --project src/Hypera.Cli -c Release --`。
+> 交互式运行默认使用 `legacy` 模式（只读读取同目录/存档目录 `config.json` 中的 `"input"` 与 `"undo"` 节点，不改动文件）；切至 `modern` 后支持方向键 + `Z`/`Space`/`Enter` 确认 + `X`/`Esc` 切回文本输入（**不支持** `Ctrl` 快进）。交互终端遇到软资源上限时会展示压缩体积、解压体积与压缩倍率并询问单次放行或按包指纹记住；重定向/非交互环境下默认 fail-safe 拒绝（除非指定 `--allow-large-package`）。从源码直接运行 CLI 时，可将上方 `hypera` 替换为 `dotnet run --project src/Hypera.Cli -c Release --`。
 
 ---
 
@@ -183,9 +213,10 @@ hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe
 2. **外部 Overlay 与词库覆盖**：挂载 `.hep` 或 `.zip` 时无需解包，直接在同目录放置自定义 `emuera.config` 或 `resources/` 差分文件即可自动覆盖合并（可通过 `--no-overlay` 关闭）；在 `<saveDir>/ime/` 或 `<appBaseDir>/ime/` 放置 `zh_pinyin.hime` / `ja_kana.hime` 可覆盖内置 OSK 词库。
 3. **宿主配置与存档**：`config.json` 统一持久化窗口状态（`"window"`）、撤销步数（`"undo"`）与输入偏好（`"input"`），互不覆盖；存档默认保存在同目录 `sav/`（支持 `--save-dir <dir>` 自定义）。
 4. **可配置快捷键与手柄设置**：通过菜单 **`编辑 → 设置...`（`Edit → Settings...`）** 切换 `Legacy`/`Modern` 键盘模式并自定义全部 19 项键盘与 Win32 XInput 手柄绑定（输入栏右侧附带紧凑 `↵` / `⌨` 按钮与 `NAV`/`INPUT`/`PAD` 徽标）。默认快捷键：`F2` 即时存档（`.hss`）、`F4` 即时读档、`F6` / `F7` 切换 10 个即时存档槽位、`Ctrl+Z` / `Alt+←` 回合撤销、`F11` 全屏、`F12` 实时 Debug 控制台、`Ctrl+O` 打开游戏包、`Ctrl+R` 重启、`Ctrl+S` 导出日志、`Ctrl+M` 静音、按住鼠标右键快进。
-5. **无头烟雾验帧（CI / 回归测试）**：
+5. **大包软上限确认与无头烟雾验帧（CI / 回归测试）**：
+   - 交互桌面模式下若触发软资源上限，会弹出本地化确认框展示压缩体积、解压体积、压缩倍率与限额/实测值，支持单次允许或按包指纹长期记住；`--headless-smoke` 非交互模式下默认 fail-safe 拒绝，可按需传入 `--allow-large-package` 与 `--decode-parallelism <N>`（`0` 自动，`1` 单线程）。
    ```powershell
-   Hypera.Standalone.exe <target> --headless-smoke output.png [--input 0] [--debug]
+   Hypera.Standalone.exe <target> --headless-smoke output.png [--input 0] [--debug] [--allow-large-package] [--decode-parallelism <N>]
    ```
 
 ---
@@ -194,28 +225,29 @@ hypera bundle game.hep --host path/to/Hypera.Standalone.exe -o Game.exe
 
 ### 1. `Hypera.Packager` 独立打包工具（Windows）
 
-单文件 WPF 桌面应用，用于将 Emuera/ERB 游戏目录编译打包为 `.hep` v2（支持拖拽文件夹与 `%1` 右键/快捷方式传入），同时提供适用于 CI 的无头 CLI 模式：
+单文件 WPF 桌面应用，用于将 Emuera/ERB 游戏目录编译打包为 `.hep` v2（内含 `.heb` v4，采用 **Zstd** 压缩与原子临时文件写入，而非旧版 Deflate；支持拖拽文件夹与 `%1` 右键/快捷方式传入）。GUI 界面内置三语（`en` / `ja` / `zh-CN`）的三档 `BytecodeOptimizationProfile` 下拉选择与高级优化开关，同时提供适用于 CI 的无头 CLI 模式：
 
 ```powershell
-Hypera.Packager.exe --cli-pack <game_dir> -o game.hep [--compiled-only|--no-compiled-only] [--no-compress] [--skia-real] [--reduce-arg-on-load no|once|yes] [--function-not-found ignore|later|once|display] [--lang ja|zh-CN|en]
+Hypera.Packager.exe --cli-pack <game_dir> -o game.hep [--profile <debug-unoptimized|debug|release>] [--debug-unoptimized|--release] [--strip-debug-statements|--no-strip-debug-statements] [--adce-elide-bounds-checks|--no-adce-elide-bounds-checks] [--force-discard-dead-arg-params|--no-force-discard-dead-arg-params] [--compact-instructions|--no-compact-instructions] [--compiled-only|--no-compiled-only] [--no-compress] [--skia-real] [--reduce-arg-on-load no|once|yes] [--function-not-found ignore|later|once|display] [--lang ja|zh-CN|en]
 ```
 
 ### 2. `Hypera.Libretro` RetroArch 核心（NativeAOT）
 
-实验性 `.NET 10` NativeAOT `libretro` 核心，直接以 `.hep` / `.heb` / `.zip` 作为 ROM 运行游戏（伴生库隔离在 `cores/hypera/` 中，默认附带 `config/Hypera/Hypera.cfg` 禁用全局 Rewind 以免大型作品 `.hss` 抓取导致手柄短按丢帧，推荐使用 `X` 键回合撤销）。
+实验性 `.NET 10` NativeAOT `libretro` 核心，直接以 `.hep` / `.heb` v4 / `.zip` 作为 ROM 运行游戏（伴生库隔离在 `cores/hypera/` 中，默认附带 `config/Hypera/Hypera.cfg` 禁用全局 Rewind 以免大型作品 `.hss` 抓取导致手柄短按丢帧，推荐使用 `X` 键回合撤销）。
 
 - **输入**：基于共享 `Hypera.Input` 的 RetroPad 十字键空间焦点导航（`ConsoleButtonNavigator`）+ 左摇杆虚拟鼠标、指针/触控手势、完整 UTF-32 物理键盘、8 标签三语内置 Skia 软键盘（`123`/`abc`/`ABC`/`#+=`/`拼`/`あ`+罗马音/`ア`/`NAME`，支持 `<system_dir>/hypera/ime/*.hime` 外部词库覆盖）与可选原生 Win32 `IME` 弹窗（支持系统输入法与 `Ctrl+V`）。
 - **音频与存档**：内置纯托管 `NLayer`（MP3）+ `NVorbis`（OGG Vorbis）解码器；RetroArch 即时存档复用 `.hss` 编解码器与 Epoch 缓存。
-- 完整安装目录结构、按键映射与 13 项核心选项请参阅 [`src/Hypera.Libretro/README.md`](src/Hypera.Libretro/README.md)。
+- **非阻塞资源上限**：核心选项新增 `hypera_allow_large_package`（默认 `disabled` fail-safe 拒绝 | `enabled`）与 `hypera_decode_parallelism`（`auto` | `1` | `2` | `4`），加载超限时永不阻塞弹窗。
+- 完整安装目录结构、按键映射与 **15 项**核心选项请参阅 [`src/Hypera.Libretro/README.md`](src/Hypera.Libretro/README.md)。
 
 ### 3. `Hypera.Mcp` 无头自动化 QA 服务器（stdio MCP）
 
 ```powershell
-dotnet run --project src/Hypera.Mcp -c Release -- [--max-sessions 4]
+dotnet run --project src/Hypera.Mcp -c Release -- [--max-sessions 4] [--allow-large-package] [--decode-parallelism <N>]
 ```
 
-- 通过标准 stdio JSON-RPC 提供服务（`stdout` 严格保留给协议帧，全部日志输出至 `stderr`），也支持环境变量 `HYPERA_MCP_MAX_SESSIONS`。
-- 提供 **14 个 MCP 工具**：会话与交互（`load_hep`、`input`、`get_screen`、`screenshot`、`list_sessions`、`end_session`）、状态检查与快照导出（`inspect_vars`、`snapshot`、`restore`、`export_snapshot`、`import_snapshot`、`export_transcript`、`list_session_files`、`export_session_file`）。
+- 通过标准 stdio JSON-RPC 提供服务（`stdout` 严格保留给协议帧，全部日志输出至 `stderr`），支持环境变量 `HYPERA_MCP_MAX_SESSIONS`；多会话场景下 `--decode-parallelism` 默认为 `1`（单线程解码以避免线程池争抢），`--allow-large-package` 默认为 `false`（fail-safe 拒绝）。
+- 提供 **14 个 MCP 工具**：会话与交互（`load_hep` [支持可选 `allowLargePackage`，默认 `false`]、`input`、`get_screen`、`screenshot`、`list_sessions`、`end_session`）、状态检查与快照导出（`inspect_vars`、`snapshot`、`restore`、`export_snapshot`、`import_snapshot`、`export_transcript`、`list_session_files`、`export_session_file`）。
 
 ---
 
@@ -311,7 +343,7 @@ dotnet run --project src/Hypera.Server -c Release
 
 - **主机模式**：`PlatformHostMode.MultiUserServer`，采用 SQLite WAL（`data/hypera.db`）与 HTTP-only Cookie 鉴权（`/api/auth/register`、`/api/auth/login`、`/api/auth/logout`）。
 - **首位自动管理员**：空库下注册的首位用户自动晋升为 `Admin`；普通用户上传的 `.zip` 经并行编译后进入 `PendingReview` 审核队列，管理员审核通过后进入公共池并可标记内含二进制（`.dll`/`.exe` 等）的 `(SHA-256, ByteSize)` 信誉状态。
-- **流式下载与即时存档端点**：`/api/downloads/source/{submissionId}` 严格校验 `AllowSourceDownload` 权限；`/api/downloads/saves/{appId}/zip` 导出当前用户在该应用下的全部存档；`GET` / `POST /api/sessions/{sessionId}/savestate`（上限 64 MiB）提供 `.hss` 二进制即时存档导入导出（配合 `Hypera.Web.UI` 10 槽位 IndexedDB / MAUI 本地磁盘即时存档栏）。
+- **流式下载、并发安全与即时存档端点**：默认配置 `MaxDecodeParallelism = 1` 与 `AllowSoftLimitOverride = false`（面向不可信多用户严格 fail-safe 拒绝超限资源包，且跨并发会话无锁共享 `BytecodeModule` 缓存 `SharedFunctionBindingPlan` 与惰性 `Ordinal` `StringJumpTable`）；`/api/downloads/source/{submissionId}` 严格校验 `AllowSourceDownload` 权限；`/api/downloads/saves/{appId}/zip` 导出当前用户在该应用下的全部存档；`GET` / `POST /api/sessions/{sessionId}/savestate`（上限 64 MiB）提供 `.hss` 二进制即时存档导入导出（配合 `Hypera.Web.UI` 10 槽位 IndexedDB / MAUI 本地磁盘即时存档栏）。
 
 ### 2. `Hypera.Maui`（Windows / Android 本地跨平台客户端）
 
@@ -320,13 +352,13 @@ dotnet run --project src/Hypera.Server -c Release
 dotnet run --project src/Hypera.Maui -f net10.0-windows10.0.19041.0 -c Release
 ```
 
-- 与 `Hypera.Server` 共享 100% 同一套 `Hypera.Web.UI` 与 `Hypera.Platform` 业务层，运行于 `PlatformHostMode.SingleUserLocalAdmin` 免登录本地管理员模式，上传的 `.zip` 并行编译后即时激活可玩；即时存档默认快捷键采用 `F2`/`F4`/`F6`/`F7`。
+- 与 `Hypera.Server` 共享 100% 同一套 `Hypera.Web.UI` 与 `Hypera.Platform` 业务层，运行于 `PlatformHostMode.SingleUserLocalAdmin` 免登录本地管理员模式，上传的 `.zip` 并行编译后即时激活可玩；遇到软资源上限时支持交互式确认弹窗（显示压缩体积、解压体积与压缩倍率，可单次放行或按包指纹记忆）；即时存档默认快捷键采用 `F2`/`F4`/`F6`/`F7`。
 - **Android 手柄与返回键保护**：`MainActivity` 通过 `IPlaySessionActiveTracker` 感知活动游玩会话，在游玩态拦截手柄 `Keycode.ButtonB`（透传给 WebView Gamepad API 并阻止系统合成 Back）、对控制器 `Keycode.Back` 去抖并注册 `OnBackPressedCallback`，避免按 `B` 或返回键误退应用。
 
 ### 3. `Hypera.Platform` 与 `Hypera.Web.UI`
 
-- **`Hypera.Platform`**：提供 `IAuthService`（含按用户 SQLite 持久化的 `InputPreferencesJson`）、`IAppCatalogService`（含原子化 `ForkAppWithPackageAsync` 与历史版本链重排）、`IPackagePipelineService`（启动自动拉起并行编译队列并恢复中断任务）、`IBinaryReputationService`、`IVersionResolutionService`（支持算法 β `KnownLanguagePriority`、`VersionPriority` 与 `AlwaysLastRun`）、`IUserSaveService`（按 `(UserId, AppId)` 跨版本共享并强制单应用配额）、懒加载单例 `IOskCandidateEngine`（读取 `<dataRoot>/ime/` 外部 `.hime` 覆盖）以及 `IRuntimeSessionManager`（多用户共享不可变 `BytecodeModule`、服务端缓存 `FocusableTargetDto`、`SetSessionMessageSkipAsync` 断连自动清零、单会话互斥、步数/超时防死循环熔断）。
-- **`Hypera.Web.UI`**：基于 MudBlazor 的极简 Slate & Teal 界面库。`PlayStage.razor` 直连 `GetSessionRenderStateAsync`、`ReadSessionAssetAsync` 与 `HitTestAndClickAsync`，在锁定 `LogicalViewport` 舞台上原生注册 `font/*.ttf` `@font-face`、渲染精灵/动态 WebP/`g:<id>` 画布、同步 `WebAudioTracker`（1 路 BGM + 10 路 SE），并在点击 `CBGSETBMAPG` / `<img srcm>` 时精确回填 `RESULT:3/4/6`；集成 `hyperaInput.js` 统一输入、DOM 三语软键盘 `OskOverlay.razor`（零前端词库下载）、`设置 → 输入与键位` 页签与游玩页工具栏齿轮热改键弹窗（`InputSettingsDialog.razor`；浏览器默认即时存档键为 `Alt+Shift+S`/`L`/`[`/`]`）。
+- **`Hypera.Platform`**：提供 `IAuthService`（含按用户 SQLite 持久化的 `InputPreferencesJson`）、`IAppCatalogService`（含原子化 `ForkAppWithPackageAsync` 与历史版本链重排）、`IPackagePipelineService`（启动自动拉起并行编译队列并恢复中断任务）、`IBinaryReputationService`、`IVersionResolutionService`（支持算法 β `KnownLanguagePriority`、`VersionPriority` 与 `AlwaysLastRun`）、`IUserSaveService`（按 `(UserId, AppId)` 跨版本共享并强制单应用配额）、懒加载单例 `IOskCandidateEngine`（读取 `<dataRoot>/ime/` 外部 `.hime` 覆盖）以及 `IRuntimeSessionManager`（多用户无锁共享不可变 `BytecodeModule` 及其 `SharedFunctionBindingPlan` / 惰性 `Ordinal` `StringJumpTable` 缓存、服务端缓存 `FocusableTargetDto`、`SetSessionMessageSkipAsync` 断连自动清零、单会话互斥、步数/超时防死循环熔断）。
+- **`Hypera.Web.UI`**：基于 MudBlazor 的极简 Slate & Teal 界面库。`CompilerOptionsEditor` 暴露三档 `BytecodeOptimizationProfile` 与 4 项高级优化开关（`StripDebugStatements`、`AdceElideBoundsChecks`、`ForceDiscardDeadArgParams`、`CompactInstructions`），`SubmissionDiagnosticsPanel` 独立渲染 `Info` 级优化诊断（如 `ERA1901` / `ERA1902`）。`PlayStage.razor` 直连 `GetSessionRenderStateAsync`、`ReadSessionAssetAsync` 与 `HitTestAndClickAsync`，在锁定 `LogicalViewport` 舞台上原生注册 `font/*.ttf` `@font-face`、渲染精灵/动态 WebP/`g:<id>` 画布、同步 `WebAudioTracker`（1 路 BGM + 10 路 SE），并在点击 `CBGSETBMAPG` / `<img srcm>` 时精确回填 `RESULT:3/4/6`；集成 `hyperaInput.js` 统一输入、DOM 三语软键盘 `OskOverlay.razor`（零前端词库下载）、`设置 → 输入与键位` 页签与游玩页工具栏齿轮热改键弹窗（`InputSettingsDialog.razor`；浏览器默认即时存档键为 `Alt+Shift+S`/`L`/`[`/`]`）。
 
 ### 4. 分层内嵌语言包与热插拔社区覆写（`locales/*.json`）
 
