@@ -1,0 +1,100 @@
+@using Hypera.VirtualFs
+@inject UiSessionState Ui
+
+<MudDialog>
+    <TitleContent>
+        <div class="d-flex align-center gap-2">
+            <MudIcon Icon="@Icons.Material.Filled.Warning" Color="Color.Warning" />
+            <MudText Typo="Typo.h6">@Ui.T("resourceLimit.dialogTitle")</MudText>
+        </div>
+    </TitleContent>
+    <DialogContent>
+        <MudStack Spacing="2">
+            <MudAlert Severity="Severity.Warning" Dense="true">
+                @Ui.T("resourceLimit.dialogLead")
+            </MudAlert>
+
+            <MudSimpleTable Dense="true" Outlined="true" Hover="false">
+                <tbody>
+                    <tr>
+                        <td><strong>@Ui.T("resourceLimit.fieldKind")</strong></td>
+                        <td class="hypera-mono">@Context.Kind</td>
+                    </tr>
+                    <tr>
+                        <td><strong>@Ui.T("resourceLimit.fieldEntry")</strong></td>
+                        <td class="hypera-mono" style="word-break: break-all;">@DisplayEntryPath</td>
+                    </tr>
+                    <tr>
+                        <td><strong>@Ui.T("resourceLimit.fieldActual")</strong></td>
+                        <td class="hypera-mono">@ResourceLimitMessageFormatter.FormatQuantity(Context.ActualBytesOrCount, Context.UnitLabel)</td>
+                    </tr>
+                    <tr>
+                        <td><strong>@Ui.T("resourceLimit.fieldLimit")</strong></td>
+                        <td class="hypera-mono">@ResourceLimitMessageFormatter.FormatQuantity(Context.LimitBytesOrCount, Context.UnitLabel)</td>
+                    </tr>
+                    <tr>
+                        <td><strong>@Ui.T("resourceLimit.fieldCompressed")</strong></td>
+                        <td class="hypera-mono">@ResourceLimitMessageFormatter.FormatBytes(Context.CompressedBytes)</td>
+                    </tr>
+                    <tr>
+                        <td><strong>@Ui.T("resourceLimit.fieldUncompressed")</strong></td>
+                        <td class="hypera-mono">@ResourceLimitMessageFormatter.FormatBytes(Context.UncompressedBytes)</td>
+                    </tr>
+                    <tr>
+                        <td><strong>@Ui.T("resourceLimit.fieldRatio")</strong></td>
+                        <td class="hypera-mono">@ResourceLimitMessageFormatter.FormatRatio(Context.CompressionRatio)</td>
+                    </tr>
+                    @if (!string.IsNullOrWhiteSpace(Context.PackageFingerprint))
+                    {
+                        <tr>
+                            <td><strong>@Ui.T("resourceLimit.fieldFingerprint")</strong></td>
+                            <td class="hypera-mono" style="word-break: break-all;">@Context.PackageFingerprint</td>
+                        </tr>
+                    }
+                </tbody>
+            </MudSimpleTable>
+        </MudStack>
+    </DialogContent>
+    <DialogActions>
+        <MudButton OnClick="@Cancel">@Ui.T("app.cancel")</MudButton>
+        <MudButton Variant="Variant.Outlined"
+                   Color="Color.Warning"
+                   OnClick="@AllowOnce">
+            @Ui.T("resourceLimit.allowOnce")
+        </MudButton>
+        <MudButton Variant="Variant.Filled"
+                   Color="Color.Primary"
+                   Disabled="@(!CanRemember)"
+                   OnClick="@RememberForPackage">
+            @Ui.T("resourceLimit.rememberPackage")
+        </MudButton>
+    </DialogActions>
+</MudDialog>
+
+@code {
+    public enum PromptDecision
+    {
+        Cancel = 0,
+        AllowOnce = 1,
+        RememberForPackage = 2,
+    }
+
+    [CascadingParameter]
+    private IMudDialogInstance MudDialog { get; set; } = default!;
+
+    [Parameter]
+    public ResourceLimitPromptContext Context { get; set; } = default!;
+
+    private string DisplayEntryPath => string.IsNullOrWhiteSpace(Context.EntryPath)
+        ? "(archive)"
+        : Context.EntryPath;
+
+    private bool CanRemember =>
+        ApprovedResourceLimitStore.ResolvePackageKey(Context, allowEntryFallback: false) is not null;
+
+    private void Cancel() => MudDialog.Cancel();
+
+    private void AllowOnce() => MudDialog.Close(DialogResult.Ok(PromptDecision.AllowOnce));
+
+    private void RememberForPackage() => MudDialog.Close(DialogResult.Ok(PromptDecision.RememberForPackage));
+}

@@ -1,11 +1,16 @@
 using System.Threading.Channels;
 using Hypera.Platform.Services;
 using Hypera.Runtime;
+using Hypera.VirtualFs;
+using Hypera.Web.UI.Components;
+using MudBlazor;
 
 namespace Hypera.Web.UI.Pages;
 
 public partial class PlayStage
 {
+    private const int MaxSoftLimitPromptsPerLaunch = 8;
+
     private async Task StartOrAttachSessionAsync()
     {
         if (!Ui.IsAuthenticated)
@@ -34,18 +39,26 @@ public partial class PlayStage
                 }
             }
 
-            snapshot ??= await SessionManager.StartSessionAsync(
-                userId,
-                AppId,
-                QueryVersionId,
-                QueryLanguageCode);
+            snapshot ??= await LaunchWithSoftLimitHandlingAsync(() =>
+                SessionManager.StartSessionAsync(
+                    userId,
+                    AppId,
+                    QueryVersionId,
+                    QueryLanguageCode));
+
+            if (snapshot is null)
+            {
+                _renderState = null;
+                _renderItems = [];
+                return;
+            }
 
             await RefreshRenderStateAsync(snapshot.Summary.SessionId, resetIfSessionChanged: true);
             EnsureFrameSubscription(snapshot.Summary.SessionId);
         }
         catch (Exception ex)
         {
-            _error = ex.Message;
+            _error = FormatLaunchException(ex);
             _renderState = null;
             _renderItems = [];
         }
@@ -127,11 +140,17 @@ public partial class PlayStage
         try
         {
             Guid userId = Ui.CurrentUser!.Id;
-            RuntimeSessionSnapshot snapshot = await SessionManager.RestartSessionAsync(
-                userId,
-                AppId,
-                _activeVersionId == Guid.Empty ? null : _activeVersionId,
-                string.IsNullOrWhiteSpace(_activeLanguageCode) ? null : _activeLanguageCode);
+            RuntimeSessionSnapshot? snapshot = await LaunchWithSoftLimitHandlingAsync(() =>
+                SessionManager.RestartSessionAsync(
+                    userId,
+                    AppId,
+                    _activeVersionId == Guid.Empty ? null : _activeVersionId,
+                    string.IsNullOrWhiteSpace(_activeLanguageCode) ? null : _activeLanguageCode));
+
+            if (snapshot is null)
+            {
+                return;
+            }
 
             await ResetClientSessionResourcesAsync();
             await RefreshRenderStateAsync(snapshot.Summary.SessionId, resetIfSessionChanged: true);
@@ -139,13 +158,131 @@ public partial class PlayStage
         }
         catch (Exception ex)
         {
-            _error = ex.Message;
+            _error = FormatLaunchException(ex);
         }
         finally
         {
             _busy = false;
         }
     }
+
+    private async Task<RuntimeSessionSnapshot?> LaunchWithSoftLimitHandlingAsync(
+        Func<Task<RuntimeSessionSnapshot>> launchAction)
+    {
+        HashSet<string>? oneTimeKeys = null;
+        try
+        {
+            for (int attempt = 0; attempt <= MaxSoftLimitPromptsPerLaunch; attempt++)
+            {
+                try
+                {
+                    return await launchAction();
+                }
+                catch (ResourceLimitExceededException limitEx)
+                {
+                    ResourceLimitPromptContext ctx = limitEx.Context;
+                    if (!Ui.IsLocalSingleUser || attempt == MaxSoftLimitPromptsPerLaunch)
+                    {
+                        _error = FormatResourceLimitError(ctx, includeServerHint: Ui.IsMultiUserServer);
+                        return null;
+                    }
+
+                    ResourceLimitConfirmDialog.PromptDecision decision = await ShowResourceLimitDialogAsync(ctx);
+                    if (decision == ResourceLimitConfirmDialog.PromptDecision.AllowOnce)
+                    {
+                        SoftLimitApprovals.ApproveOnce(ctx);
+                        string? pkgKey = ApprovedResourceLimitStore.ResolvePackageKey(ctx, allowEntryFallback: true);
+                        if (pkgKey is not null)
+                        {
+                            oneTimeKeys ??= new HashSet<string>(StringComparer.Ordinal);
+                            oneTimeKeys.Add(pkgKey);
+                        }
+
+                        continue;
+                    }
+
+                    if (decision == ResourceLimitConfirmDialog.PromptDecision.RememberForPackage)
+                    {
+                        SoftLimitApprovals.RememberApproval(ctx);
+                        continue;
+                    }
+
+                    _error = FormatResourceLimitError(ctx, includeServerHint: false);
+                    return null;
+                }
+                catch (InvalidDataException dataEx)
+                {
+                    _error = FormatLaunchException(dataEx);
+                    return null;
+                }
+            }
+
+            return null;
+        }
+        finally
+        {
+            if (oneTimeKeys is not null)
+            {
+                foreach (string key in oneTimeKeys)
+                {
+                    SoftLimitApprovals.ClearOneTimeApprovals(key);
+                }
+            }
+        }
+    }
+
+    private async Task<ResourceLimitConfirmDialog.PromptDecision> ShowResourceLimitDialogAsync(ResourceLimitPromptContext context)
+    {
+        var parameters = new DialogParameters<ResourceLimitConfirmDialog>
+        {
+            { x => x.Context, context },
+        };
+
+        var options = new DialogOptions
+        {
+            MaxWidth = MaxWidth.Small,
+            FullWidth = true,
+            CloseOnEscapeKey = true,
+        };
+
+        IDialogReference dialog = await DialogService.ShowAsync<ResourceLimitConfirmDialog>(
+            Ui.T("resourceLimit.dialogTitle"),
+            parameters,
+            options);
+        DialogResult? result = await dialog.Result;
+        if (result is { Canceled: false, Data: ResourceLimitConfirmDialog.PromptDecision decision })
+        {
+            return decision;
+        }
+
+        return ResourceLimitConfirmDialog.PromptDecision.Cancel;
+    }
+
+    private string FormatResourceLimitError(ResourceLimitPromptContext context, bool includeServerHint)
+    {
+        string entry = string.IsNullOrWhiteSpace(context.EntryPath) ? "(archive)" : context.EntryPath;
+        string summary = Ui.T(
+            "resourceLimit.errorSummary",
+            context.Kind.ToString(),
+            entry,
+            ResourceLimitMessageFormatter.FormatQuantity(context.ActualBytesOrCount, context.UnitLabel),
+            ResourceLimitMessageFormatter.FormatQuantity(context.LimitBytesOrCount, context.UnitLabel),
+            ResourceLimitMessageFormatter.FormatBytes(context.CompressedBytes),
+            ResourceLimitMessageFormatter.FormatBytes(context.UncompressedBytes),
+            ResourceLimitMessageFormatter.FormatRatio(context.CompressionRatio));
+
+        return includeServerHint
+            ? $"{summary} {Ui.T("resourceLimit.serverDeniedHint")}"
+            : summary;
+    }
+
+    private string FormatLaunchException(Exception ex) => ex switch
+    {
+        ResourceLimitExceededException limitEx => FormatResourceLimitError(limitEx.Context, includeServerHint: Ui.IsMultiUserServer),
+        InvalidDataException dataEx when ResourceLimitMessageFormatter.IsLegacyBytecodeVersionMessage(dataEx.Message) =>
+            Ui.T("resourceLimit.legacyBytecodeHint", ResourceLimitMessageFormatter.FormatInvalidDataMessage(dataEx)),
+        _ => ex.Message,
+    };
 
     private async Task SwitchBuildAsync(Guid versionId, string lang)
     {

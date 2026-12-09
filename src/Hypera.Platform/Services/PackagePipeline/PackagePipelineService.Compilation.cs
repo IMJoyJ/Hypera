@@ -72,6 +72,7 @@ public sealed partial class PackagePipelineService
             string hepRelPath = $"packages/{submissionId:N}.hep";
             string hepFullPath = ResolveStoragePath(hepRelPath);
             long hepByteSize;
+            string? successDiagnosticsJson = null;
 
             try
             {
@@ -107,8 +108,13 @@ public sealed partial class PackagePipelineService
                     CompilerExternalContext external = CompilerExternalContext.FromGameData(gameData, effectiveCompilerOptions.IgnoreCase);
                     var compiler = new ErbProjectCompiler(effectiveCompilerOptions, external, effectiveConfig, gameData);
                     CompilationResult compilation = compiler.CompileProject(effectiveVfs, throwOnError: true);
+                    if (compilation.Diagnostics.Any())
+                    {
+                        successDiagnosticsJson = SubmissionDiagnosticsSerializer.Serialize(compilation.Diagnostics);
+                    }
 
                     byte[] prebuiltHeb = BytecodeSerializer.Serialize(compilation.Module);
+                    ReadOnlyMemory<byte>? prebuiltBytes = prebuiltHeb.Length > 0 ? new ReadOnlyMemory<byte>(prebuiltHeb) : null;
                     Directory.CreateDirectory(_hostOptions.GetPackagesDirectory());
 
                     using var hepStream = new FileStream(hepFullPath, FileMode.Create, FileAccess.ReadWrite, FileShare.None);
@@ -122,7 +128,7 @@ public sealed partial class PackagePipelineService
                             CompiledBytecodeModule = compilation.Module,
                             CompilerOptions = effectiveCompilerOptions,
                         },
-                        prebuiltBytecode: prebuiltHeb,
+                        prebuiltBytecode: prebuiltBytes,
                         includeDotDirectories: effectiveCompilerOptions.IncludeDotDirectories);
                     hepByteSize = hepStream.Length;
                 }
@@ -144,7 +150,7 @@ public sealed partial class PackagePipelineService
 
                     submission.HepStoragePath = hepRelPath;
                     submission.HepByteSize = hepByteSize;
-                    submission.DiagnosticsJson = null;
+                    submission.DiagnosticsJson = successDiagnosticsJson;
 
                     if (autoApprove)
                     {
@@ -179,6 +185,38 @@ public sealed partial class PackagePipelineService
                 string diagJson = SubmissionDiagnosticsSerializer.Serialize(compileEx.Diagnostics);
                 await PersistCompileFailureAsync(submissionId, diagJson, clearSourceZipPath: !isSingleUserLocal).ConfigureAwait(false);
             }
+            catch (ResourceLimitExceededException limitEx)
+            {
+                TryDeleteFileQuietly(hepFullPath);
+                if (!isSingleUserLocal)
+                {
+                    await TryDeleteUnreferencedSourceZipAsync(submissionId, sourceRelPath, sourceFullPath).ConfigureAwait(false);
+                }
+
+                var limitDiag = new Diagnostic(
+                    "ERA0002",
+                    DiagnosticSeverity.Error,
+                    ResourceLimitMessageFormatter.FormatExceptionSummary(limitEx),
+                    SourceSpan.SingleLine(0, 1));
+                string diagJson = SubmissionDiagnosticsSerializer.Serialize([limitDiag]);
+                await PersistCompileFailureAsync(submissionId, diagJson, clearSourceZipPath: !isSingleUserLocal).ConfigureAwait(false);
+            }
+            catch (InvalidDataException dataEx)
+            {
+                TryDeleteFileQuietly(hepFullPath);
+                if (!isSingleUserLocal)
+                {
+                    await TryDeleteUnreferencedSourceZipAsync(submissionId, sourceRelPath, sourceFullPath).ConfigureAwait(false);
+                }
+
+                var dataDiag = new Diagnostic(
+                    "ERA0003",
+                    DiagnosticSeverity.Error,
+                    ResourceLimitMessageFormatter.FormatInvalidDataMessage(dataEx),
+                    SourceSpan.SingleLine(0, 1));
+                string diagJson = SubmissionDiagnosticsSerializer.Serialize([dataDiag]);
+                await PersistCompileFailureAsync(submissionId, diagJson, clearSourceZipPath: !isSingleUserLocal).ConfigureAwait(false);
+            }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 TryDeleteFileQuietly(hepFullPath);
@@ -211,7 +249,7 @@ public sealed partial class PackagePipelineService
         }
     }
 
-    private static IVirtualFileSystem OpenCompilationSourceVfs(
+    private IVirtualFileSystem OpenCompilationSourceVfs(
         string? sourceZipFullPath,
         string? localSourcePath,
         bool includeDotDirectories = false)
@@ -233,7 +271,7 @@ public sealed partial class PackagePipelineService
                 string ext = Path.GetExtension(localSourcePath);
                 if (ext.Equals(".hep", StringComparison.OrdinalIgnoreCase))
                 {
-                    return new HepArchiveVfs(localSourcePath);
+                    return new HepArchiveVfs(localSourcePath, options: _softLimitApprovals.CreateHepReadOptions());
                 }
 
                 if (ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))

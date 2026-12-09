@@ -49,9 +49,43 @@ public sealed class PlatformHostOptions
     /// </summary>
     public bool AutoRollbackOnError { get; set; } = true;
 
+    /// <summary>
+    /// Maximum pure-CPU bytecode decode parallelism (<c>0</c> = auto bounded by CPU,
+    /// <c>1</c> = strictly single-threaded for high-concurrency multi-user Web servers;
+    /// negative values are clamped to <c>1</c>).
+    /// </summary>
+    public int MaxDecodeParallelism { get; set; } = 0;
+
+    /// <summary>
+    /// Optional soft cap override for a single <c>.hep</c> entry's uncompressed byte size
+    /// (<see langword="null"/> uses the core default of 256 MiB).
+    /// </summary>
+    public long? MaxHepSingleEntryUncompressedBytes { get; set; }
+
+    /// <summary>
+    /// Optional soft cap override for deserialized <c>.heb</c> instruction count
+    /// (<see langword="null"/> uses the core default of 20,000,000).
+    /// </summary>
+    public int? MaxBytecodeInstructionCount { get; set; }
+
+    /// <summary>
+    /// Optional soft cap override for deserialized <c>.heb</c> static variable slot count
+    /// (<see langword="null"/> uses the core default of 500,000).
+    /// </summary>
+    public int? MaxBytecodeStaticVariableCount { get; set; }
+
+    /// <summary>
+    /// When <see langword="false"/> (default, fail-safe deny), exceeding a configurable soft resource cap
+    /// fails closed on multi-user servers and requires interactive confirmation in
+    /// <see cref="PlatformHostMode.SingleUserLocalAdmin"/> mode. Never bypasses hard structural/CLR ceilings.
+    /// </summary>
+    public bool AllowSoftLimitOverride { get; set; } = false;
+
     public string GetResolvedDataRoot() => Path.GetFullPath(DataRootDirectory);
 
     public string GetDatabaseFilePath() => Path.Combine(GetResolvedDataRoot(), "hypera.db");
+
+    public string GetApprovedResourceLimitsFilePath() => Path.Combine(GetResolvedDataRoot(), "approved-resource-limits.json");
 
     public string GetPackagesDirectory() => Path.Combine(GetResolvedDataRoot(), "packages");
 
@@ -126,6 +160,9 @@ public static class PlatformServiceCollectionExtensions
 
         services.AddScoped<HyperaDbContext>(sp =>
             sp.GetRequiredService<IDbContextFactory<HyperaDbContext>>().CreateDbContext());
+
+        services.TryAddSingleton<ApprovedResourceLimitStore>();
+        services.TryAddSingleton<ISoftLimitApprovalStore>(sp => sp.GetRequiredService<ApprovedResourceLimitStore>());
 
         services.TryAddSingleton<AuthService>();
         services.TryAddSingleton<IAuthService>(sp => sp.GetRequiredService<AuthService>());

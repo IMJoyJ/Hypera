@@ -32,6 +32,8 @@ public static class MauiProgram
         {
             options.HostMode = PlatformHostMode.SingleUserLocalAdmin;
             options.DataRootDirectory = dataRoot;
+            options.MaxDecodeParallelism = 0; // Auto parallel decode for single-user local host
+            options.AllowSoftLimitOverride = false; // Prompt interactively on soft resource limits
         });
 
         builder.Services.AddSingleton(sp =>

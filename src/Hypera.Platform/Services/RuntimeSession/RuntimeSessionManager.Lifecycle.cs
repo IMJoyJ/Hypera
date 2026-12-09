@@ -1,3 +1,4 @@
+using Hypera.Bytecode;
 using Hypera.Database.Sqlite;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
@@ -117,7 +118,10 @@ public sealed partial class RuntimeSessionManager
             string saveRootPath = _hostOptions.GetUserAppSaveDirectory(userId, appId);
             Directory.CreateDirectory(saveRootPath);
 
-            var hepVfs = new HepArchiveVfs(hepFullPath);
+            HepReadOptions hepReadOptions = _softLimitApprovals.CreateHepReadOptions();
+            BytecodeReadOptions bytecodeReadOptions = _softLimitApprovals.CreateBytecodeReadOptions();
+
+            var hepVfs = new HepArchiveVfs(hepFullPath, options: hepReadOptions);
             HyperaGameHost? host = null;
             PluginManager? pluginManager = null;
             string? extractedPluginsTempDir = null;
@@ -135,6 +139,8 @@ public sealed partial class RuntimeSessionManager
                     SharpPluginHost = allowSharpPlugins ? null : DisabledSharpPluginHost.Instance,
                     SharedPackage = sharedPackage,
                     MaxSpriteCacheBytes = 16L * 1024 * 1024,
+                    HepReadOptions = hepReadOptions,
+                    BytecodeReadOptions = bytecodeReadOptions,
                 };
 
                 host = HyperaGameHost.LoadFromVfs(
@@ -202,15 +208,39 @@ public sealed partial class RuntimeSessionManager
 
     private SharedGamePackage GetOrLoadSharedGamePackage(Guid submissionId, string hepFullPath)
     {
+        bool usedOneTimeApproval = false;
         Lazy<SharedGamePackage> lazy = _packageCache.GetOrAdd(
             submissionId,
             _ => new Lazy<SharedGamePackage>(() =>
             {
-                using var vfs = new HepArchiveVfs(hepFullPath);
-                return HyperaGameHost.LoadSharedPackage(vfs, usePrebuiltBytecode: true);
+                Action markOneTime = () => Volatile.Write(ref usedOneTimeApproval, true);
+                HepReadOptions hepOptions = _softLimitApprovals.CreateHepReadOptions(markOneTime);
+                BytecodeReadOptions bytecodeOptions = _softLimitApprovals.CreateBytecodeReadOptions(onOneTimeApprovalUsed: markOneTime);
+                using var vfs = new HepArchiveVfs(hepFullPath, options: hepOptions);
+                return HyperaGameHost.LoadSharedPackage(
+                    vfs,
+                    usePrebuiltBytecode: true,
+                    bytecodeReadOptions: bytecodeOptions);
             }, LazyThreadSafetyMode.ExecutionAndPublication));
 
-        return lazy.Value;
+        try
+        {
+            SharedGamePackage loaded = lazy.Value;
+            if (Volatile.Read(ref usedOneTimeApproval))
+            {
+                // Do not permanently cache packages loaded via a one-time soft-limit approval
+                // so a subsequent launch re-prompts unless the user chose to remember it.
+                _packageCache.TryRemove(new KeyValuePair<Guid, Lazy<SharedGamePackage>>(submissionId, lazy));
+            }
+
+            return loaded;
+        }
+        catch
+        {
+            // Never retain a faulted Lazy<T> entry (e.g. ResourceLimitExceededException before user confirmation).
+            _packageCache.TryRemove(new KeyValuePair<Guid, Lazy<SharedGamePackage>>(submissionId, lazy));
+            throw;
+        }
     }
 
     private async Task<bool> DetermineAllowSharpPluginsAsync(Guid submissionId, CancellationToken cancellationToken)

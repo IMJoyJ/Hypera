@@ -29,6 +29,7 @@ public sealed partial class PackagePipelineService : IPackagePipelineService, IA
 
     private readonly IDbContextFactory<HyperaDbContext> _dbFactory;
     private readonly PlatformHostOptions _hostOptions;
+    private readonly ISoftLimitApprovalStore _softLimitApprovals;
     private readonly SemaphoreSlim _publishGate = new(1, 1);
     private readonly Channel<Guid> _compileChannel;
     private readonly ConcurrentDictionary<Guid, TaskCompletionSource<GameLanguageSubmission>> _completionWaiters = new();
@@ -38,12 +39,14 @@ public sealed partial class PackagePipelineService : IPackagePipelineService, IA
 
     public PackagePipelineService(
         IDbContextFactory<HyperaDbContext> dbFactory,
-        PlatformHostOptions hostOptions)
+        PlatformHostOptions hostOptions,
+        ISoftLimitApprovalStore? softLimitApprovals = null)
     {
         ArgumentNullException.ThrowIfNull(dbFactory);
         ArgumentNullException.ThrowIfNull(hostOptions);
         _dbFactory = dbFactory;
         _hostOptions = hostOptions;
+        _softLimitApprovals = softLimitApprovals ?? new ApprovedResourceLimitStore(hostOptions);
 
         _compileChannel = Channel.CreateBounded<Guid>(new BoundedChannelOptions(1024)
         {

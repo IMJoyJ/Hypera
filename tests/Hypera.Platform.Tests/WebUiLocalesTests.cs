@@ -18,7 +18,7 @@ public sealed class WebUiLocalesTests
     ];
 
     [Fact]
-    public void RegisterInto_YieldsAll769DisjointKeysAcrossLocales_WithZeroDuplicates()
+    public void RegisterInto_YieldsAll796DisjointKeysAcrossLocales_WithZeroDuplicates()
     {
         Assembly coreAsm = typeof(HyperaLocalizer).Assembly;
         Assembly inputAsm = typeof(InputLocales).Assembly;
@@ -45,9 +45,9 @@ public sealed class WebUiLocalesTests
             List<string> inputKeys = ReadResourceKeys(inputAsm, $"Hypera.Input.Locales.{code}.json");
             List<string> webKeys = ReadResourceKeys(webUiAsm, $"Hypera.Web.UI.Locales.{code}.json");
 
-            Assert.Equal(296, coreKeys.Count);
+            Assert.Equal(299, coreKeys.Count);
             Assert.Equal(145, inputKeys.Count);
-            Assert.Equal(328, webKeys.Count);
+            Assert.Equal(352, webKeys.Count);
             webKeysByLocale[code] = webKeys;
 
             foreach (string scrollKey in s_scrollInputKeys)
@@ -62,7 +62,7 @@ public sealed class WebUiLocalesTests
             var union = new HashSet<string>(coreKeys, StringComparer.Ordinal);
             union.UnionWith(inputKeys);
             union.UnionWith(webKeys);
-            Assert.Equal(769, union.Count);
+            Assert.Equal(796, union.Count);
 
             foreach (string key in union)
             {

@@ -22,6 +22,7 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
     private readonly IVersionResolutionService _versionResolution;
     private readonly IBinaryReputationService _binaryReputation;
     private readonly IUserSaveService _saveService;
+    private readonly ISoftLimitApprovalStore _softLimitApprovals;
 
     private readonly ConcurrentDictionary<Guid, ManagedSession> _sessionsById = new();
     private readonly ConcurrentDictionary<(Guid UserId, Guid AppId), Guid> _activeSessionByUserApp = new();
@@ -34,7 +35,8 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
         PlatformHostOptions hostOptions,
         IVersionResolutionService versionResolution,
         IBinaryReputationService binaryReputation,
-        IUserSaveService saveService)
+        IUserSaveService saveService,
+        ISoftLimitApprovalStore? softLimitApprovals = null)
     {
         ArgumentNullException.ThrowIfNull(dbFactory);
         ArgumentNullException.ThrowIfNull(hostOptions);
@@ -47,6 +49,7 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
         _versionResolution = versionResolution;
         _binaryReputation = binaryReputation;
         _saveService = saveService;
+        _softLimitApprovals = softLimitApprovals ?? new ApprovedResourceLimitStore(hostOptions);
     }
 
     public int CachedModuleCount => _packageCache.Count;

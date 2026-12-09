@@ -189,8 +189,11 @@ public sealed partial class PackagePipelineService
         {
             bool hasPrebuilt;
             bool hasErb;
-            using (var hepVfs = new HepArchiveVfs(fullFilePath))
+            bool wantsDirectPublish = !request.ForceRecompile && !(effectiveOverride?.HasAnyOverride ?? false);
+            HepReadOptions hepReadOptions = _softLimitApprovals.CreateHepReadOptions();
+            try
             {
+                using var hepVfs = new HepArchiveVfs(fullFilePath, options: hepReadOptions);
                 if (hepVfs.FormatVersion == HepHeaderV2.CurrentVersion && !hepVfs.VerifyIntegrityDigest())
                 {
                     throw new InvalidDataException("Selected .hep v2 package failed integrity digest verification.");
@@ -198,6 +201,30 @@ public sealed partial class PackagePipelineService
 
                 hasPrebuilt = hepVfs.FileExists(HepPackageWriter.DefaultPrebuiltBytecodePath);
                 hasErb = hepVfs.EnumerateFiles(string.Empty, "*.erb", recursive: true).Any();
+
+                if (hasPrebuilt && wantsDirectPublish)
+                {
+                    ResourceLimitMessageFormatter.ValidatePrebuiltBytecodeHeader(
+                        hepVfs,
+                        HepPackageWriter.DefaultPrebuiltBytecodePath);
+                }
+            }
+            catch (ResourceLimitExceededException limitEx)
+            {
+                throw new ResourceLimitExceededException(
+                    limitEx.Context,
+                    ResourceLimitMessageFormatter.FormatExceptionSummary(limitEx),
+                    limitEx);
+            }
+            catch (InvalidDataException dataEx)
+            {
+                string formatted = ResourceLimitMessageFormatter.FormatInvalidDataMessage(dataEx);
+                if (!string.Equals(formatted, dataEx.Message, StringComparison.Ordinal))
+                {
+                    throw new InvalidDataException(formatted, dataEx);
+                }
+
+                throw;
             }
 
             if (!hasPrebuilt && !hasErb)
@@ -206,7 +233,7 @@ public sealed partial class PackagePipelineService
             }
 
             Guid submissionId = Guid.NewGuid();
-            bool directPublish = hasPrebuilt && !request.ForceRecompile && !(effectiveOverride?.HasAnyOverride ?? false);
+            bool directPublish = hasPrebuilt && wantsDirectPublish;
             if (directPublish)
             {
                 Directory.CreateDirectory(_hostOptions.GetPackagesDirectory());
@@ -417,7 +444,7 @@ public sealed partial class PackagePipelineService
             string fullHep = ResolveStoragePath(original.HepStoragePath);
             if (File.Exists(fullHep))
             {
-                using var testHep = new HepArchiveVfs(fullHep);
+                using var testHep = new HepArchiveVfs(fullHep, options: _softLimitApprovals.CreateHepReadOptions());
                 if (testHep.EnumerateFiles(string.Empty, "*.erb", recursive: true).Any())
                 {
                     localSourcePath = fullHep;

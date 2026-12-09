@@ -103,6 +103,7 @@ else
                 {
                     int errorCount = diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Error);
                     int warnCount = diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
+                    int infoCount = diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Info);
 
                     <MudExpansionPanels Class="mt-2" Dense="true" Elevation="0" Outlined="true">
                         <MudExpansionPanel Expanded="@(sub.Status == SubmissionStatus.CompileFailed)">
@@ -119,6 +120,12 @@ else
                                     {
                                         <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Text">
                                             @warnCount @Ui.T("review.warnings")
+                                        </MudChip>
+                                    }
+                                    @if (infoCount > 0)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Text">
+                                            @infoCount @Ui.T("review.infos")
                                         </MudChip>
                                     }
                                 </div>

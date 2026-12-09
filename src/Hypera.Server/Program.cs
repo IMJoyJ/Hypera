@@ -52,6 +52,11 @@ builder.Services.AddHyperaPlatformCore((sp, options) =>
     options.DataRootDirectory = configuredDataRoot;
     options.MaxUndoSteps = Math.Max(0, config.GetValue("Hypera:MaxUndoSteps", 1));
     options.AutoRollbackOnError = config.GetValue("Hypera:AutoRollbackOnError", true);
+    options.MaxDecodeParallelism = config.GetValue("Hypera:MaxDecodeParallelism", 1);
+    options.AllowSoftLimitOverride = config.GetValue("Hypera:AllowSoftLimitOverride", false);
+    options.MaxHepSingleEntryUncompressedBytes = config.GetValue<long?>("Hypera:MaxHepSingleEntryUncompressedBytes");
+    options.MaxBytecodeInstructionCount = config.GetValue<int?>("Hypera:MaxBytecodeInstructionCount");
+    options.MaxBytecodeStaticVariableCount = config.GetValue<int?>("Hypera:MaxBytecodeStaticVariableCount");
 });
 
 builder.Services.AddSingleton(sp =>

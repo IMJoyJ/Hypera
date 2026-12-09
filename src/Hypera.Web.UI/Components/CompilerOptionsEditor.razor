@@ -87,6 +87,22 @@
         <MudGrid Spacing="2" Class="pt-1">
             <MudItem xs="12" sm="6">
                 <MudSelect T="string"
+                           Value="@OptimizationProfileToChoice(EffectiveValue.OptimizationProfile)"
+                           ValueChanged="@(v => UpdateAsync(o => o with { OptimizationProfile = ChoiceToOptimizationProfile(v) }))"
+                           Label="@Ui.T("compiler.opt.OptimizationProfile")"
+                           Variant="Variant.Outlined"
+                           Margin="Margin.Dense"
+                           Dense="true"
+                           Disabled="@Disabled">
+                    <MudSelectItem Value="@("default")">@Ui.T("compiler.followGame")</MudSelectItem>
+                    <MudSelectItem Value="@("debug-unoptimized")">@Ui.T("compiler.opt.OptimizationProfile.debugUnoptimized")</MudSelectItem>
+                    <MudSelectItem Value="@("debug-optimized")">@Ui.T("compiler.opt.OptimizationProfile.debugOptimized")</MudSelectItem>
+                    <MudSelectItem Value="@("release")">@Ui.T("compiler.opt.OptimizationProfile.release")</MudSelectItem>
+                </MudSelect>
+            </MudItem>
+
+            <MudItem xs="12" sm="6">
+                <MudSelect T="string"
                            Value="@BoolToChoice(EffectiveValue.UseNewRandom)"
                            ValueChanged="@(v => UpdateAsync(o => o with { UseNewRandom = ChoiceToBool(v) }))"
                            Label="@Ui.T("compiler.opt.UseNewRandom")"
@@ -182,6 +198,10 @@
             @RenderBoolField("compiler.opt.SearchSubdirectory", EffectiveValue.SearchSubdirectory, (o, b) => o with { SearchSubdirectory = b })
             @RenderBoolField("compiler.opt.SortWithFilename", EffectiveValue.SortWithFilename, (o, b) => o with { SortWithFilename = b })
             @RenderBoolField("compiler.opt.VarsizeDimConfig", EffectiveValue.VarsizeDimConfig, (o, b) => o with { VarsizeDimConfig = b })
+            @RenderBoolField("compiler.opt.StripDebugStatements", EffectiveValue.StripDebugStatements, (o, b) => o with { StripDebugStatements = b })
+            @RenderBoolField("compiler.opt.AdceElideBoundsChecks", EffectiveValue.AdceElideBoundsChecks, (o, b) => o with { AdceElideBoundsChecks = b })
+            @RenderBoolField("compiler.opt.ForceDiscardDeadArgParams", EffectiveValue.ForceDiscardDeadArgParams, (o, b) => o with { ForceDiscardDeadArgParams = b })
+            @RenderBoolField("compiler.opt.CompactInstructions", EffectiveValue.CompactInstructions, (o, b) => o with { CompactInstructions = b })
         </MudGrid>
     };
 
@@ -279,6 +299,22 @@
         "no" => ReduceArgumentOnLoadFlag.NO,
         "once" => ReduceArgumentOnLoadFlag.ONCE,
         "yes" => ReduceArgumentOnLoadFlag.YES,
+        _ => null,
+    };
+
+    private static string OptimizationProfileToChoice(BytecodeOptimizationProfile? value) => value switch
+    {
+        BytecodeOptimizationProfile.DebugUnoptimized => "debug-unoptimized",
+        BytecodeOptimizationProfile.DebugOptimized => "debug-optimized",
+        BytecodeOptimizationProfile.Release => "release",
+        _ => "default",
+    };
+
+    private static BytecodeOptimizationProfile? ChoiceToOptimizationProfile(string? choice) => choice switch
+    {
+        "debug-unoptimized" => BytecodeOptimizationProfile.DebugUnoptimized,
+        "debug-optimized" => BytecodeOptimizationProfile.DebugOptimized,
+        "release" => BytecodeOptimizationProfile.Release,
         _ => null,
     };
 }
