@@ -60,13 +60,18 @@ public sealed class StandaloneGameSession : IDisposable
         bool isDebugMode,
         bool enableHardwareAudio,
         IProgress<GameLoadProgress>? progress = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        HepReadOptions? hepReadOptions = null,
+        BytecodeReadOptions? bytecodeReadOptions = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (target.Kind == StandaloneTargetKind.None)
         {
             throw new InvalidOperationException("No game target was specified or discovered.");
         }
+
+        HepReadOptions effectiveHepOptions = hepReadOptions ?? HepReadOptions.Default;
+        BytecodeReadOptions effectiveBytecodeOptions = bytecodeReadOptions ?? BytecodeReadOptions.Default;
 
         cancellationToken.ThrowIfCancellationRequested();
         string targetName = Path.GetFileName(target.Path);
@@ -90,7 +95,7 @@ public sealed class StandaloneGameSession : IDisposable
                     {
                         Stream subStream = SingleFileBundleCodec.OpenPayloadStream(target.Path, trailer);
                         owned.Add(subStream);
-                        var hepVfs = new HepArchiveVfs(subStream, target.Path, leaveOpen: false);
+                        var hepVfs = new HepArchiveVfs(subStream, target.Path, leaveOpen: false, options: effectiveHepOptions);
                         vfs = WrapWithOptionalOverlay(hepVfs, target.OverlayDirectory);
                     }
                     else if (trailer.PayloadKind == BundlePayloadKind.Heb)
@@ -99,7 +104,9 @@ public sealed class StandaloneGameSession : IDisposable
                         using Stream subStream = SingleFileBundleCodec.OpenPayloadStream(target.Path, trailer);
                         preloadedModule = BytecodeSerializer.Deserialize(
                             subStream,
-                            progress is null
+                            effectiveBytecodeOptions,
+                            verify: effectiveBytecodeOptions.VerifyBytecode,
+                            byteProgress: progress is null
                                 ? null
                                 : (read, total) =>
                                 {
@@ -110,7 +117,7 @@ public sealed class StandaloneGameSession : IDisposable
                                         : string.Create(CultureInfo.InvariantCulture, $"{targetName} ({read:N0} / {total:N0} B)");
                                     progress.Report(new GameLoadProgress(pct, "Loading embedded bytecode...", detail, read, total));
                                 },
-                            cancellationToken);
+                            cancellationToken: cancellationToken);
                         string dir = Path.GetDirectoryName(target.Path) ?? target.SaveDirectory;
                         vfs = new PhysicalDirectoryVfs(dir);
                     }
@@ -124,7 +131,7 @@ public sealed class StandaloneGameSession : IDisposable
 
                 case StandaloneTargetKind.HepArchive:
                 {
-                    var hepVfs = new HepArchiveVfs(target.Path);
+                    var hepVfs = new HepArchiveVfs(target.Path, options: effectiveHepOptions);
                     vfs = WrapWithOptionalOverlay(hepVfs, target.OverlayDirectory);
                     break;
                 }
@@ -143,7 +150,9 @@ public sealed class StandaloneGameSession : IDisposable
                     {
                         preloadedModule = BytecodeSerializer.Deserialize(
                             fs,
-                            progress is null
+                            effectiveBytecodeOptions,
+                            verify: effectiveBytecodeOptions.VerifyBytecode,
+                            byteProgress: progress is null
                                 ? null
                                 : (read, total) =>
                                 {
@@ -154,7 +163,7 @@ public sealed class StandaloneGameSession : IDisposable
                                         : string.Create(CultureInfo.InvariantCulture, $"{targetName} ({read:N0} / {total:N0} B)");
                                     progress.Report(new GameLoadProgress(pct, "Loading precompiled bytecode...", detail, read, total));
                                 },
-                            cancellationToken);
+                            cancellationToken: cancellationToken);
                     }
 
                     string dir = Path.GetDirectoryName(target.Path) ?? target.SaveDirectory;
@@ -188,6 +197,8 @@ public sealed class StandaloneGameSession : IDisposable
                 IsDebugMode = isDebugMode,
                 Progress = progress,
                 CancellationToken = cancellationToken,
+                HepReadOptions = effectiveHepOptions,
+                BytecodeReadOptions = effectiveBytecodeOptions,
             };
 
             HyperaGameHost host = HyperaGameHost.LoadFromVfs(
@@ -301,7 +312,17 @@ public sealed class StandaloneGameSession : IDisposable
             if (VfsPathNormalizer.GetExtension(normalized).Equals(".ico", StringComparison.OrdinalIgnoreCase))
             {
                 using Stream icoStream = Host.FileSystem.OpenRead(normalized);
-                return new Icon(icoStream);
+                if (icoStream.CanSeek)
+                {
+                    return new Icon(icoStream);
+                }
+
+                // HepArchiveVfs.OpenRead returns a forward-only BoundedCrcDecompressionStream;
+                // System.Drawing.Icon may seek/rewind while inspecting icon directory entries.
+                using var icoBuffer = new MemoryStream();
+                icoStream.CopyTo(icoBuffer);
+                icoBuffer.Position = 0;
+                return new Icon(icoBuffer);
             }
 
             using Stream imgStream = Host.FileSystem.OpenRead(normalized);
@@ -438,6 +459,181 @@ public sealed class StandaloneGameSession : IDisposable
             : "CLR Stack Trace:");
         sb.AppendLine(ex.ToString());
         return sb.ToString();
+    }
+
+    public static bool IsLegacyBytecodeVersionException(InvalidDataException ex, out string? detectedVersion)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        const string prefix = "Unsupported .heb bytecode format version ";
+        string message = ex.Message ?? string.Empty;
+        int idx = message.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+        {
+            detectedVersion = null;
+            return false;
+        }
+
+        int start = idx + prefix.Length;
+        int end = start;
+        while (end < message.Length && char.IsDigit(message[end]))
+        {
+            end++;
+        }
+
+        detectedVersion = end > start ? message[start..end] : null;
+        return true;
+    }
+
+    public static string FormatLegacyBytecodeError(InvalidDataException ex, string? targetPath, bool localize = false)
+    {
+        ArgumentNullException.ThrowIfNull(ex);
+        _ = IsLegacyBytecodeVersionException(ex, out string? detectedVersion);
+        string foundVer = string.IsNullOrWhiteSpace(detectedVersion) ? "?" : detectedVersion;
+        string expectedVer = BytecodeModuleHeader.CurrentVersion.ToString(CultureInfo.InvariantCulture);
+        string targetDisplay = string.IsNullOrWhiteSpace(targetPath) ? "(unknown)" : targetPath;
+
+        if (localize)
+        {
+            return StandaloneInputLocalization.Format(
+                "standalone.dialog.legacyBytecode.body",
+                targetDisplay,
+                foundVer,
+                expectedVer,
+                ex.Message);
+        }
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"Legacy .heb bytecode detected in '{targetDisplay}' (found v{foundVer}, expected HEB v{expectedVer}). " +
+            $"Please recompile or repackage the game for HEB v{expectedVer}.\nDetail: {ex.Message}");
+    }
+
+    public static string FormatSoftLimitSummary(
+        ResourceLimitPromptContext context,
+        string? fallbackTargetPath = null,
+        bool localize = false,
+        bool includeDeniedHint = false)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+
+        string packageDisplay = !string.IsNullOrWhiteSpace(context.PackagePath)
+            ? context.PackagePath
+            : !string.IsNullOrWhiteSpace(fallbackTargetPath)
+                ? fallbackTargetPath
+                : "(unknown)";
+        string entryDisplay = !string.IsNullOrWhiteSpace(context.EntryPath)
+            ? context.EntryPath
+            : localize
+                ? StandaloneInputLocalization.Get("standalone.dialog.softLimit.field.entryArchiveTotal")
+                : "(archive total)";
+        string compressedDisplay = FormatByteSize(context.CompressedBytes);
+        string uncompressedDisplay = FormatByteSize(context.UncompressedBytes);
+        string ratioDisplay = FormatCompressionRatio(context.CompressionRatio, context.CompressedBytes, context.UncompressedBytes, localize);
+        string limitDisplay = FormatLimitValue(context.LimitBytesOrCount, context.UnitLabel);
+        string actualDisplay = FormatLimitValue(context.ActualBytesOrCount, context.UnitLabel);
+
+        var sb = new StringBuilder();
+        if (localize)
+        {
+            sb.AppendLine(StandaloneInputLocalization.Format("standalone.dialog.softLimit.field.limitKind", context.Kind.ToString()));
+            sb.AppendLine(StandaloneInputLocalization.Format("standalone.dialog.softLimit.field.package", packageDisplay));
+            sb.AppendLine(StandaloneInputLocalization.Format("standalone.dialog.softLimit.field.entry", entryDisplay));
+            sb.AppendLine(StandaloneInputLocalization.Format("standalone.dialog.softLimit.field.compressedSize", compressedDisplay));
+            sb.AppendLine(StandaloneInputLocalization.Format("standalone.dialog.softLimit.field.uncompressedSize", uncompressedDisplay));
+            sb.AppendLine(StandaloneInputLocalization.Format("standalone.dialog.softLimit.field.compressionRatio", ratioDisplay));
+            sb.AppendLine(StandaloneInputLocalization.Format("standalone.dialog.softLimit.field.limit", limitDisplay));
+            sb.AppendLine(StandaloneInputLocalization.Format("standalone.dialog.softLimit.field.actual", actualDisplay));
+            if (!string.IsNullOrWhiteSpace(context.PackageFingerprint))
+            {
+                sb.AppendLine(StandaloneInputLocalization.Format("standalone.dialog.softLimit.field.fingerprint", context.PackageFingerprint));
+            }
+
+            if (includeDeniedHint)
+            {
+                sb.AppendLine();
+                sb.AppendLine(StandaloneInputLocalization.Get("standalone.dialog.softLimit.deniedHint"));
+            }
+        }
+        else
+        {
+            sb.AppendLine($"Limit Kind:        {context.Kind}");
+            sb.AppendLine($"Package:           {packageDisplay}");
+            sb.AppendLine($"Entry:             {entryDisplay}");
+            sb.AppendLine($"Compressed Size:   {compressedDisplay}");
+            sb.AppendLine($"Uncompressed Size: {uncompressedDisplay}");
+            sb.AppendLine($"Compression Ratio: {ratioDisplay}");
+            sb.AppendLine($"Soft Limit:        {limitDisplay}");
+            sb.AppendLine($"Actual Value:      {actualDisplay}");
+            if (!string.IsNullOrWhiteSpace(context.PackageFingerprint))
+            {
+                sb.AppendLine($"Fingerprint:       {context.PackageFingerprint}");
+            }
+
+            if (includeDeniedHint)
+            {
+                sb.AppendLine("Pass --allow-large-package to explicitly override soft resource limits in non-interactive mode.");
+            }
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    public static string FormatByteSize(long bytes)
+    {
+        if (bytes < 0)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{bytes:N0} B");
+        }
+
+        const double KiB = 1024.0;
+        const double MiB = KiB * 1024.0;
+        const double GiB = MiB * 1024.0;
+
+        if (bytes >= GiB)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{bytes / GiB:0.00} GiB ({bytes:N0} B)");
+        }
+
+        if (bytes >= MiB)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{bytes / MiB:0.00} MiB ({bytes:N0} B)");
+        }
+
+        if (bytes >= KiB)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{bytes / KiB:0.00} KiB ({bytes:N0} B)");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{bytes:N0} B");
+    }
+
+    public static string FormatCompressionRatio(double ratio, long compressedBytes, long uncompressedBytes, bool localize = false)
+    {
+        if (double.IsPositiveInfinity(ratio) || (uncompressedBytes > 0 && compressedBytes <= 0))
+        {
+            return "∞ (0 B compressed)";
+        }
+
+        if (double.IsNaN(ratio) || (uncompressedBytes <= 0 && compressedBytes <= 0))
+        {
+            return localize
+                ? StandaloneInputLocalization.Get("standalone.dialog.softLimit.field.ratioUnknown")
+                : "N/A";
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{ratio:0.00}x");
+    }
+
+    private static string FormatLimitValue(long value, string unitLabel)
+    {
+        if (string.Equals(unitLabel, "bytes", StringComparison.OrdinalIgnoreCase))
+        {
+            return FormatByteSize(value);
+        }
+
+        return string.IsNullOrWhiteSpace(unitLabel)
+            ? string.Create(CultureInfo.InvariantCulture, $"{value:N0}")
+            : string.Create(CultureInfo.InvariantCulture, $"{value:N0} {unitLabel}");
     }
 
     private static IVirtualFileSystem WrapWithOptionalOverlay(IVirtualFileSystem lowerVfs, string? overlayDirectory)

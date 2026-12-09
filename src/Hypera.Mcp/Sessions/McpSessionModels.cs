@@ -58,6 +58,8 @@ public static class McpErrorCodes
     public const string SessionDisposed = "session_disposed";
     public const string RestoreFailed = "restore_failed";
     public const string PackageLoadFailed = "package_load_failed";
+    public const string ResourceLimitExceeded = "resource_limit_exceeded";
+    public const string LegacyBytecodeVersion = "legacy_bytecode_version";
 }
 
 /// <summary>
@@ -78,6 +80,7 @@ public sealed class McpSessionException : Exception
 public static class McpSessionDefaults
 {
     public const int DefaultMaxSessions = 8;
+    public const int DefaultDecodeParallelism = 1;
     public const int DefaultIdleTimeoutSec = 900;
     public const int MaxIdleTimeoutSec = 3600;
     public const int DefaultMaxWaits = 200;
@@ -103,6 +106,7 @@ public sealed record McpLoadGameOptions
     public int MaxAnimationFrames { get; init; } = McpSessionDefaults.DefaultMaxAnimationFrames;
     public int MaxStepIterations { get; init; } = McpSessionDefaults.DefaultMaxStepIterations;
     public long MaxCowBytes { get; init; } = McpSessionDefaults.DefaultMaxCowBytes;
+    public bool AllowLargePackage { get; init; }
 }
 
 public sealed record McpInputOptions

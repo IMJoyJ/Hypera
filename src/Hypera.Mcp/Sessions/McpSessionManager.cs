@@ -28,18 +28,27 @@ public sealed class McpSessionManager : IAsyncDisposable, IDisposable
         TimeSpan? evictionSweepInterval = null,
         TimeProvider? timeProvider = null,
         DirectStorageLeaseRegistry? leaseRegistry = null,
-        SharedPackageCache? packageCache = null)
+        SharedPackageCache? packageCache = null,
+        bool allowLargePackage = false,
+        int decodeParallelism = McpSessionDefaults.DefaultDecodeParallelism)
     {
         if (maxSessions <= 0)
         {
             throw new ArgumentOutOfRangeException(nameof(maxSessions), maxSessions, "maxSessions must be positive.");
         }
 
+        if (decodeParallelism < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(decodeParallelism), decodeParallelism, "decodeParallelism must be non-negative (0 = auto, 1 = single-threaded).");
+        }
+
         MaxSessions = maxSessions;
         _timeProvider = timeProvider ?? TimeProvider.System;
         _leaseRegistry = leaseRegistry ?? DirectStorageLeaseRegistry.Default;
         _ownsPackageCache = packageCache is null;
-        _packageCache = packageCache ?? new SharedPackageCache();
+        _packageCache = packageCache ?? new SharedPackageCache(
+            defaultAllowLargePackage: allowLargePackage,
+            decodeParallelism: decodeParallelism);
 
         TimeSpan interval = evictionSweepInterval ?? DefaultSweepInterval;
         if (interval <= TimeSpan.Zero)
@@ -51,6 +60,8 @@ public sealed class McpSessionManager : IAsyncDisposable, IDisposable
     }
 
     public int MaxSessions { get; }
+    public bool AllowLargePackage => _packageCache.DefaultAllowLargePackage;
+    public int DecodeParallelism => _packageCache.DecodeParallelism;
     public int ActiveSessionCount => _sessions.Count;
     public SharedPackageCache PackageCache => _packageCache;
 

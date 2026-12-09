@@ -1,5 +1,7 @@
 using System.Globalization;
+using Hypera.Bytecode;
 using Hypera.Input.Models;
+using Hypera.VirtualFs;
 
 namespace Hypera.Libretro.Core;
 
@@ -44,6 +46,8 @@ public sealed class CoreOptions
     public const string KeySaveStateCompression = "hypera_savestate_compression";
     public const string KeySpriteCacheMb = "hypera_sprite_cache_mb";
     public const string KeyStepBudgetMs = "hypera_step_budget_ms";
+    public const string KeyAllowLargePackage = "hypera_allow_large_package";
+    public const string KeyDecodeParallelism = "hypera_decode_parallelism";
 
     public static IReadOnlyList<CoreOptionDefinition> Definitions { get; } =
     [
@@ -60,6 +64,8 @@ public sealed class CoreOptions
         new(KeySaveStateCompression, "Save State Zstd Level; 1|3|6"),
         new(KeySpriteCacheMb, "Sprite Cache Budget (MB, restart); 128|64|256|512"),
         new(KeyStepBudgetMs, "VM Frame Time Budget (ms); 12|8|16|24"),
+        new(KeyAllowLargePackage, "Allow Large Packages (Soft Limits); disabled|enabled"),
+        new(KeyDecodeParallelism, "Bytecode Decode Parallelism; auto|1|2|4"),
     ];
 
     public BButtonBehavior BButton { get; set; } = BButtonBehavior.RightClick;
@@ -75,6 +81,8 @@ public sealed class CoreOptions
     public int SaveStateCompressionLevel { get; set; } = 1;
     public int SpriteCacheBudgetMb { get; set; } = 128;
     public int StepBudgetMs { get; set; } = 12;
+    public bool AllowLargePackage { get; set; }
+    public int DecodeParallelism { get; set; }
 
     public void RefreshFrom(Func<string, string?> getVariable)
     {
@@ -126,6 +134,39 @@ public sealed class CoreOptions
         SaveStateCompressionLevel = ParseIntClamped(getVariable(KeySaveStateCompression), 1, 1, 22);
         SpriteCacheBudgetMb = ParseIntClamped(getVariable(KeySpriteCacheMb), 128, 16, 2048);
         StepBudgetMs = ParseIntClamped(getVariable(KeyStepBudgetMs), 12, 2, 50);
+        AllowLargePackage = string.Equals(getVariable(KeyAllowLargePackage)?.Trim(), "enabled", StringComparison.OrdinalIgnoreCase);
+        DecodeParallelism = ParseDecodeParallelism(getVariable(KeyDecodeParallelism));
+    }
+
+    public HepReadOptions CreateHepReadOptions(HepReadOptions? baseOptions = null) =>
+        (baseOptions ?? HepReadOptions.Default) with
+        {
+            SoftLimitApprovalCallback = AllowLargePackage ? static _ => true : null,
+        };
+
+    public BytecodeReadOptions CreateBytecodeReadOptions(BytecodeReadOptions? baseOptions = null) =>
+        (baseOptions ?? BytecodeReadOptions.Default) with
+        {
+            MaxDecodeParallelism = DecodeParallelism,
+            SoftLimitApprovalCallback = AllowLargePackage ? static _ => true : null,
+        };
+
+    private static int ParseDecodeParallelism(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return 0;
+        }
+
+        string trimmed = raw.Trim();
+        if (string.Equals(trimmed, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            return 0;
+        }
+
+        return int.TryParse(trimmed, NumberStyles.Integer, CultureInfo.InvariantCulture, out int val) && val > 0
+            ? Math.Clamp(val, 1, 64)
+            : 0;
     }
 
     private static int ParseIntClamped(string? raw, int fallback, int min, int max) =>

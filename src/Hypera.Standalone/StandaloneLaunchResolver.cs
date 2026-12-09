@@ -27,7 +27,9 @@ public sealed record StandaloneLaunchOptions(
     string? HeadlessSmokePngPath,
     IReadOnlyList<string> ScriptedInputs,
     int MaxHeadlessSteps,
-    bool AutoAdvanceTimedWaits);
+    bool AutoAdvanceTimedWaits,
+    bool AllowLargePackage = false,
+    int DecodeParallelism = 0);
 
 /// <summary>
 /// Resolves what game binary or directory <c>Hypera.Standalone</c> should execute, mirroring
@@ -45,6 +47,8 @@ public static class StandaloneLaunchResolver
 
         bool isDebug = false;
         bool useOverlay = true;
+        bool allowLargePackage = false;
+        int decodeParallelism = 0;
         string? explicitSaveDir = null;
         string? headlessSmokePng = null;
         string? explicitTarget = null;
@@ -63,6 +67,23 @@ public static class StandaloneLaunchResolver
             else if (arg.Equals("--no-overlay", StringComparison.OrdinalIgnoreCase))
             {
                 useOverlay = false;
+            }
+            else if (arg.Equals("--allow-large-package", StringComparison.OrdinalIgnoreCase))
+            {
+                allowLargePackage = true;
+            }
+            else if (arg.Equals("--decode-parallelism", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    throw new ArgumentException("Option '--decode-parallelism' requires a non-negative integer value (0 = auto, 1 = single-threaded).");
+                }
+
+                decodeParallelism = ParseDecodeParallelism(args[++i]);
+            }
+            else if (arg.StartsWith("--decode-parallelism=", StringComparison.OrdinalIgnoreCase))
+            {
+                decodeParallelism = ParseDecodeParallelism(arg["--decode-parallelism=".Length..]);
             }
             else if (arg.Equals("--no-auto-timeout", StringComparison.OrdinalIgnoreCase))
             {
@@ -108,14 +129,14 @@ public static class StandaloneLaunchResolver
                 saveDir,
                 overlayDir,
                 trailer);
-            return new StandaloneLaunchOptions(bundleTarget, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits);
+            return new StandaloneLaunchOptions(bundleTarget, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits, allowLargePackage, decodeParallelism);
         }
 
         // 2. Explicit target passed on command line (or via Explorer drag-and-drop)
         if (!string.IsNullOrWhiteSpace(explicitTarget))
         {
             StandaloneLaunchTarget target = ResolveExplicitPath(explicitTarget, explicitSaveDir, useOverlay);
-            return new StandaloneLaunchOptions(target, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits);
+            return new StandaloneLaunchOptions(target, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits, allowLargePackage, decodeParallelism);
         }
 
         // 3. Auto-discover side-by-side game binary or directory next to the executable
@@ -123,7 +144,18 @@ public static class StandaloneLaunchResolver
             ? Path.GetFileNameWithoutExtension(processPath)
             : null;
         StandaloneLaunchTarget discovered = DiscoverSideBySideTarget(resolvedBaseDir, exeStem, explicitSaveDir, useOverlay);
-        return new StandaloneLaunchOptions(discovered, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits);
+        return new StandaloneLaunchOptions(discovered, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits, allowLargePackage, decodeParallelism);
+    }
+
+    private static int ParseDecodeParallelism(string raw)
+    {
+        if (!int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < 0)
+        {
+            throw new ArgumentException(
+                $"Invalid value '{raw}' for '--decode-parallelism'. Expected a non-negative integer (0 = auto, 1 = single-threaded).");
+        }
+
+        return parsed;
     }
 
     public static StandaloneLaunchTarget ResolveExplicitPath(string rawPath, string? explicitSaveDir, bool useOverlay)

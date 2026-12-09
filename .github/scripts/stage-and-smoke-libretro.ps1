@@ -268,8 +268,8 @@ internal static unsafe class Program
 
             if (State.Quirks != 0x7UL)
                 throw new InvalidOperationException($"Cycle {cycle}: Expected quirks 0x7, got 0x{State.Quirks:X}");
-            if (State.OptionsCount != 13 || State.InputDescCount != 17)
-                throw new InvalidOperationException($"Cycle {cycle}: Expected opts=13 descs=17, got opts={State.OptionsCount} descs={State.InputDescCount}");
+            if (State.OptionsCount != 15 || State.InputDescCount != 17)
+                throw new InvalidOperationException($"Cycle {cycle}: Expected opts=15 descs=17, got opts={State.OptionsCount} descs={State.InputDescCount}");
 
             AvInfo av = default;
             getAvInfo(&av);

@@ -1,4 +1,7 @@
 using System.Text.Json;
+using Hypera.Bytecode;
+using Hypera.Runtime;
+using Hypera.VirtualFs;
 using ModelContextProtocol.Client;
 using Xunit;
 
@@ -15,6 +18,12 @@ public sealed class McpRealGameEndToEndTests
         if (!File.Exists(EraOcg2HepPath) || !Directory.Exists(EraOcg2SavDir))
         {
             // Guarded for CI environments without local ERAOCG2 game assets.
+            return;
+        }
+
+        if (HasIncompatibleEmbeddedBytecode(EraOcg2HepPath))
+        {
+            // Guarded when the local external fixture embeds a legacy pre-v4 .heb module.
             return;
         }
 
@@ -220,6 +229,54 @@ public sealed class McpRealGameEndToEndTests
         finally
         {
             McpStdioTestHarness.ForceDeleteDirectory(workDir);
+        }
+    }
+
+    private static bool HasIncompatibleEmbeddedBytecode(string hepPath)
+    {
+        try
+        {
+            var peekOptions = new HepReadOptions
+            {
+                SoftLimitApprovalCallback = static _ => true,
+            };
+            using var vfs = new HepArchiveVfs(hepPath, options: peekOptions);
+            if (!vfs.HasPrebuiltBytecode)
+            {
+                return false;
+            }
+
+            string? hebEntry = vfs.FileExists("game.heb")
+                ? "game.heb"
+                : vfs.FileExists(HyperaGameHost.LegacyEmbeddedBytecodePath)
+                    ? HyperaGameHost.LegacyEmbeddedBytecodePath
+                    : vfs.EnumerateFiles(recursive: true)
+                        .FirstOrDefault(static p => VfsPathNormalizer.GetExtension(p).Equals(".heb", StringComparison.OrdinalIgnoreCase));
+            if (hebEntry is null)
+            {
+                return false;
+            }
+
+            using Stream stream = vfs.OpenRead(hebEntry);
+            Span<byte> headerBytes = stackalloc byte[BytecodeModuleHeader.SizeInBytes];
+            int totalRead = 0;
+            while (totalRead < headerBytes.Length)
+            {
+                int read = stream.Read(headerBytes[totalRead..]);
+                if (read == 0)
+                {
+                    return true;
+                }
+
+                totalRead += read;
+            }
+
+            return !BytecodeModuleHeader.TryRead(headerBytes, out BytecodeModuleHeader header)
+                || header.Version != BytecodeModuleHeader.CurrentVersion;
+        }
+        catch (InvalidDataException)
+        {
+            return true;
         }
     }
 

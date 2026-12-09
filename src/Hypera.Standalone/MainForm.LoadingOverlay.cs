@@ -2,8 +2,11 @@ using System.ComponentModel;
 using System.Drawing;
 using System.Globalization;
 using System.Windows.Forms;
+using Hypera.Bytecode;
+using Hypera.Configuration;
 using Hypera.Diagnostics;
 using Hypera.Runtime;
+using Hypera.VirtualFs;
 
 namespace Hypera.Standalone;
 
@@ -252,6 +255,150 @@ public sealed partial class MainForm
             }
         });
 
+        string targetConfigPath = WindowStatePreferenceStore.ResolveFilePath(
+            target.SaveDirectory,
+            AppContext.BaseDirectory);
+        string approvalStorePath = PackageSoftLimitApprovalStore.ResolveFilePath(
+            targetConfigPath,
+            AppContext.BaseDirectory);
+        var cacheLock = new Lock();
+        var bgPromptLock = new Lock();
+        var onceApprovedByKind = new Dictionary<ResourceLimitKind, long>();
+        bool userCanceledSoftLimit = false;
+
+        bool ApproveSoftLimit(ResourceLimitPromptContext context)
+        {
+            if (_initialOptions.AllowLargePackage)
+            {
+                return true;
+            }
+
+            if (ct.IsCancellationRequested || loadGeneration != _loadGeneration || IsDisposed || _isClosing)
+            {
+                return false;
+            }
+
+            if (IsAlreadyApproved(context))
+            {
+                return true;
+            }
+
+            SoftLimitPromptDecision decision;
+            if (!InvokeRequired)
+            {
+                decision = ShowSoftLimitDialogOnUiThread(context);
+            }
+            else
+            {
+                lock (bgPromptLock)
+                {
+                    if (ct.IsCancellationRequested || loadGeneration != _loadGeneration || IsDisposed || _isClosing)
+                    {
+                        return false;
+                    }
+
+                    if (IsAlreadyApproved(context))
+                    {
+                        return true;
+                    }
+
+                    if (!IsHandleCreated)
+                    {
+                        return false;
+                    }
+
+                    try
+                    {
+                        decision = Invoke(() => ShowSoftLimitDialogOnUiThread(context));
+                    }
+                    catch (ObjectDisposedException)
+                    {
+                        return false;
+                    }
+                    catch (InvalidOperationException)
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            if (decision == SoftLimitPromptDecision.AllowOnce)
+            {
+                RecordOnceApproval(context);
+                return true;
+            }
+
+            if (decision == SoftLimitPromptDecision.RememberForPackage)
+            {
+                RecordOnceApproval(context);
+                _ = PackageSoftLimitApprovalStore.TryRememberApproval(approvalStorePath, context, target.Path);
+                return true;
+            }
+
+            Volatile.Write(ref userCanceledSoftLimit, true);
+            return false;
+        }
+
+        bool IsAlreadyApproved(ResourceLimitPromptContext context)
+        {
+            lock (cacheLock)
+            {
+                if (onceApprovedByKind.TryGetValue(context.Kind, out long approved) &&
+                    approved >= context.ActualBytesOrCount)
+                {
+                    return true;
+                }
+            }
+
+            return PackageSoftLimitApprovalStore.IsApproved(approvalStorePath, context, target.Path);
+        }
+
+        void RecordOnceApproval(ResourceLimitPromptContext context)
+        {
+            lock (cacheLock)
+            {
+                long existing = onceApprovedByKind.TryGetValue(context.Kind, out long current) ? current : 0L;
+                onceApprovedByKind[context.Kind] = Math.Max(existing, context.ActualBytesOrCount);
+            }
+        }
+
+        SoftLimitPromptDecision ShowSoftLimitDialogOnUiThread(ResourceLimitPromptContext context)
+        {
+            if (ct.IsCancellationRequested || loadGeneration != _loadGeneration || IsDisposed || _isClosing)
+            {
+                return SoftLimitPromptDecision.Cancel;
+            }
+
+            bool wasTimerEnabled = !_loadingAnimTimerDisposed && _loadingAnimTimer.Enabled;
+            if (wasTimerEnabled)
+            {
+                _loadingAnimTimer.Stop();
+            }
+
+            try
+            {
+                using var dlg = new SoftLimitConfirmationDialog(context, fallbackTargetPath: target.Path);
+                return dlg.ShowPrompt(this);
+            }
+            finally
+            {
+                if (wasTimerEnabled && !_loadingAnimTimerDisposed && !IsDisposed && _loadingOverlayPanel.Visible)
+                {
+                    _loadingAnimTimer.Start();
+                }
+            }
+        }
+
+        var hepReadOptions = new HepReadOptions
+        {
+            SoftLimitApprovalCallback = ApproveSoftLimit,
+        };
+        var bytecodeReadOptions = new BytecodeReadOptions
+        {
+            SoftLimitApprovalCallback = ApproveSoftLimit,
+            MaxDecodeParallelism = _initialOptions.DecodeParallelism,
+        };
+
         try
         {
             StandaloneGameSession session = await Task.Run(
@@ -260,7 +407,9 @@ public sealed partial class MainForm
                     isDebugMode: isDebugMode,
                     enableHardwareAudio: true,
                     progress: progress,
-                    cancellationToken: ct),
+                    cancellationToken: ct,
+                    hepReadOptions: hepReadOptions,
+                    bytecodeReadOptions: bytecodeReadOptions),
                 ct);
 
             if (ct.IsCancellationRequested || loadGeneration != _loadGeneration || IsDisposed)
@@ -308,6 +457,47 @@ public sealed partial class MainForm
                 using var dlg = new DiagnosticsDialog(
                     StandaloneInputLocalization.Get("standalone.dialog.compileDiagnostics.title"),
                     report);
+                dlg.ShowDialog(this);
+            }
+        }
+        catch (ResourceLimitExceededException limitEx)
+        {
+            if (loadGeneration == _loadGeneration && !IsDisposed)
+            {
+                HideLoadingOverlay();
+                _isLoading = false;
+                SetInputBarInteractiveEnabled(false);
+                if (Volatile.Read(ref userCanceledSoftLimit))
+                {
+                    SetNonSessionStatus("standalone.status.canceled");
+                }
+                else
+                {
+                    SetNonSessionStatus("standalone.status.softLimitDenied");
+                    string summary = StandaloneGameSession.FormatSoftLimitSummary(
+                        limitEx.Context,
+                        fallbackTargetPath: target.Path,
+                        localize: true,
+                        includeDeniedHint: true);
+                    using var dlg = new DiagnosticsDialog(
+                        StandaloneInputLocalization.Get("standalone.dialog.softLimit.deniedTitle"),
+                        summary);
+                    dlg.ShowDialog(this);
+                }
+            }
+        }
+        catch (InvalidDataException dataEx) when (StandaloneGameSession.IsLegacyBytecodeVersionException(dataEx, out _))
+        {
+            if (loadGeneration == _loadGeneration && !IsDisposed)
+            {
+                HideLoadingOverlay();
+                _isLoading = false;
+                SetInputBarInteractiveEnabled(false);
+                SetNonSessionStatus("standalone.status.loadFailed");
+                string message = StandaloneGameSession.FormatLegacyBytecodeError(dataEx, target.Path, localize: true);
+                using var dlg = new DiagnosticsDialog(
+                    StandaloneInputLocalization.Get("standalone.dialog.legacyBytecode.title"),
+                    message);
                 dlg.ShowDialog(this);
             }
         }

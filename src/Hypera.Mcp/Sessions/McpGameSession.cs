@@ -161,7 +161,8 @@ public sealed partial class McpGameSession : IDisposable
             ? McpSessionDefaults.DefaultIdleTimeoutSec
             : Math.Clamp(options.IdleTimeoutSec, 1, McpSessionDefaults.MaxIdleTimeoutSec);
 
-        SharedPackageLease packageLease = packageCache.Acquire(options.Path);
+        bool effectiveAllowLarge = packageCache.DefaultAllowLargePackage || options.AllowLargePackage;
+        SharedPackageLease packageLease = packageCache.Acquire(options.Path, allowLargePackage: effectiveAllowLarge);
         DirectStorageLease? directLease = null;
         HyperaGameHost? host = null;
 
@@ -192,6 +193,8 @@ public sealed partial class McpGameSession : IDisposable
                 DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
                 RandomSeed = options.Seed,
                 AutoStartSystemFlow = true,
+                HepReadOptions = packageCache.CreateHepReadOptions(effectiveAllowLarge),
+                BytecodeReadOptions = packageCache.CreateBytecodeReadOptions(effectiveAllowLarge),
             };
 
             host = HyperaGameHost.LoadFromVfs(
@@ -229,6 +232,26 @@ public sealed partial class McpGameSession : IDisposable
 
             McpTurnResult initialTurn = session.BootStepInitial();
             return (session, initialTurn);
+        }
+        catch (ResourceLimitExceededException limitEx)
+        {
+            host?.Dispose();
+            directLease?.Dispose();
+            packageLease.Dispose();
+            throw new McpSessionException(
+                McpErrorCodes.ResourceLimitExceeded,
+                SharedPackageCache.FormatResourceLimitMessage(limitEx.Context, packageLease.CanonicalPath),
+                limitEx);
+        }
+        catch (InvalidDataException dataEx) when (SharedPackageCache.IsLegacyBytecodeVersionException(dataEx, out string? detectedVersion))
+        {
+            host?.Dispose();
+            directLease?.Dispose();
+            packageLease.Dispose();
+            throw new McpSessionException(
+                McpErrorCodes.LegacyBytecodeVersion,
+                SharedPackageCache.FormatLegacyBytecodeMessage(dataEx, packageLease.CanonicalPath, detectedVersion),
+                dataEx);
         }
         catch
         {

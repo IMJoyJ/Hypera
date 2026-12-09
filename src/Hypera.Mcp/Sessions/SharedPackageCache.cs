@@ -1,3 +1,4 @@
+using System.Globalization;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
@@ -63,9 +64,12 @@ public sealed class SharedPackageLease : IDisposable
 /// </summary>
 public sealed class SharedPackageCache : IDisposable
 {
+    internal readonly record struct LoadSlotKey(PackageCacheKey PackageKey, bool AllowLargePackage);
+
     internal sealed class CacheEntry
     {
-        public required PackageCacheKey Key { get; init; }
+        public required LoadSlotKey SlotKey { get; init; }
+        public PackageCacheKey Key => SlotKey.PackageKey;
         public required SharedGamePackage Package { get; init; }
         public required IVirtualFileSystem FileSystem { get; init; }
         public int RefCount;
@@ -106,6 +110,20 @@ public sealed class SharedPackageCache : IDisposable
                 obj.SourceKind);
     }
 
+    private sealed class SlotKeyEqualityComparer : IEqualityComparer<LoadSlotKey>
+    {
+        public static SlotKeyEqualityComparer Instance { get; } = new();
+
+        public bool Equals(LoadSlotKey x, LoadSlotKey y) =>
+            x.AllowLargePackage == y.AllowLargePackage &&
+            KeyEqualityComparer.Instance.Equals(x.PackageKey, y.PackageKey);
+
+        public int GetHashCode(LoadSlotKey obj) =>
+            HashCode.Combine(
+                KeyEqualityComparer.Instance.GetHashCode(obj.PackageKey),
+                obj.AllowLargePackage);
+    }
+
     private static readonly StringComparer PathComparer = OperatingSystem.IsWindows()
         ? StringComparer.OrdinalIgnoreCase
         : StringComparer.Ordinal;
@@ -115,15 +133,49 @@ public sealed class SharedPackageCache : IDisposable
         : StringComparison.Ordinal;
 
     private readonly Lock _sync = new();
-    private readonly Dictionary<PackageCacheKey, CacheEntry> _entries = new(KeyEqualityComparer.Instance);
-    private readonly Dictionary<PackageCacheKey, Lazy<CacheEntry>> _inFlight = new(KeyEqualityComparer.Instance);
+    private readonly Dictionary<LoadSlotKey, CacheEntry> _entries = new(SlotKeyEqualityComparer.Instance);
+    private readonly Dictionary<LoadSlotKey, Lazy<CacheEntry>> _inFlight = new(SlotKeyEqualityComparer.Instance);
     private readonly int _maxIdleEntries;
+    private readonly bool _defaultAllowLargePackage;
+    private readonly int _decodeParallelism;
+    private readonly HepReadOptions _baseHepReadOptions;
+    private readonly BytecodeReadOptions _baseBytecodeReadOptions;
     private bool _disposed;
 
-    public SharedPackageCache(int maxIdleEntries = 4)
+    public SharedPackageCache(
+        int maxIdleEntries = 4,
+        bool defaultAllowLargePackage = false,
+        int decodeParallelism = McpSessionDefaults.DefaultDecodeParallelism,
+        HepReadOptions? baseHepReadOptions = null,
+        BytecodeReadOptions? baseBytecodeReadOptions = null)
     {
+        if (decodeParallelism < 0)
+        {
+            throw new ArgumentOutOfRangeException(nameof(decodeParallelism), decodeParallelism, "decodeParallelism must be non-negative (0 = auto, 1 = single-threaded).");
+        }
+
         _maxIdleEntries = Math.Max(0, maxIdleEntries);
+        _defaultAllowLargePackage = defaultAllowLargePackage;
+        _decodeParallelism = decodeParallelism;
+        _baseHepReadOptions = baseHepReadOptions ?? HepReadOptions.Default;
+        _baseBytecodeReadOptions = baseBytecodeReadOptions ?? BytecodeReadOptions.Default;
     }
+
+    public bool DefaultAllowLargePackage => _defaultAllowLargePackage;
+    public int DecodeParallelism => _decodeParallelism;
+
+    internal HepReadOptions CreateHepReadOptions(bool allowLargePackage) =>
+        _baseHepReadOptions with
+        {
+            SoftLimitApprovalCallback = allowLargePackage ? static _ => true : null,
+        };
+
+    internal BytecodeReadOptions CreateBytecodeReadOptions(bool allowLargePackage) =>
+        _baseBytecodeReadOptions with
+        {
+            MaxDecodeParallelism = _decodeParallelism,
+            SoftLimitApprovalCallback = allowLargePackage ? static _ => true : null,
+        };
 
     public int CachedEntryCount
     {
@@ -159,27 +211,29 @@ public sealed class SharedPackageCache : IDisposable
         return total;
     }
 
-    public SharedPackageLease Acquire(string path)
+    public SharedPackageLease Acquire(string path, bool? allowLargePackage = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
+        bool effectiveAllowLarge = _defaultAllowLargePackage || (allowLargePackage ?? false);
         PackageCacheKey key = ComputeKey(path);
+        var slotKey = new LoadSlotKey(key, effectiveAllowLarge);
         Lazy<CacheEntry>? loader = null;
 
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_entries.TryGetValue(key, out CacheEntry? existing) && !existing.Evicted)
+            if (_entries.TryGetValue(slotKey, out CacheEntry? existing) && !existing.Evicted)
             {
                 existing.RefCount++;
                 return new SharedPackageLease(this, existing);
             }
 
-            if (!_inFlight.TryGetValue(key, out loader))
+            if (!_inFlight.TryGetValue(slotKey, out loader))
             {
-                loader = new Lazy<CacheEntry>(() => LoadEntry(key), LazyThreadSafetyMode.ExecutionAndPublication);
-                _inFlight[key] = loader;
+                loader = new Lazy<CacheEntry>(() => LoadEntry(slotKey), LazyThreadSafetyMode.ExecutionAndPublication);
+                _inFlight[slotKey] = loader;
             }
         }
 
@@ -192,9 +246,9 @@ public sealed class SharedPackageCache : IDisposable
         {
             lock (_sync)
             {
-                if (_inFlight.TryGetValue(key, out Lazy<CacheEntry>? current) && ReferenceEquals(current, loader))
+                if (_inFlight.TryGetValue(slotKey, out Lazy<CacheEntry>? current) && ReferenceEquals(current, loader))
                 {
-                    _inFlight.Remove(key);
+                    _inFlight.Remove(slotKey);
                 }
             }
 
@@ -204,9 +258,9 @@ public sealed class SharedPackageCache : IDisposable
         List<CacheEntry>? toDispose = null;
         lock (_sync)
         {
-            if (_inFlight.TryGetValue(key, out Lazy<CacheEntry>? current) && ReferenceEquals(current, loader))
+            if (_inFlight.TryGetValue(slotKey, out Lazy<CacheEntry>? current) && ReferenceEquals(current, loader))
             {
-                _inFlight.Remove(key);
+                _inFlight.Remove(slotKey);
             }
 
             if (_disposed)
@@ -216,7 +270,7 @@ public sealed class SharedPackageCache : IDisposable
                 throw new ObjectDisposedException(nameof(SharedPackageCache));
             }
 
-            if (_entries.TryGetValue(key, out CacheEntry? winner) && !winner.Evicted)
+            if (_entries.TryGetValue(slotKey, out CacheEntry? winner) && !winner.Evicted)
             {
                 winner.RefCount++;
                 if (!ReferenceEquals(winner, loaded))
@@ -228,10 +282,12 @@ public sealed class SharedPackageCache : IDisposable
                 return new SharedPackageLease(this, winner);
             }
 
-            // Supersede any stale versions for the same canonical path (e.g. .hep overwritten on disk).
-            foreach (KeyValuePair<PackageCacheKey, CacheEntry> kv in _entries.ToList())
+            // Supersede any stale versions for the same canonical path (e.g. .hep overwritten on disk),
+            // while keeping distinct AllowLargePackage slots isolated on the current file version.
+            foreach (KeyValuePair<LoadSlotKey, CacheEntry> kv in _entries.ToList())
             {
-                if (PathComparer.Equals(kv.Key.CanonicalPath, key.CanonicalPath) && !KeyEqualityComparer.Instance.Equals(kv.Key, key))
+                if (PathComparer.Equals(kv.Key.PackageKey.CanonicalPath, key.CanonicalPath) &&
+                    !KeyEqualityComparer.Instance.Equals(kv.Key.PackageKey, key))
                 {
                     kv.Value.Evicted = true;
                     _entries.Remove(kv.Key);
@@ -244,7 +300,7 @@ public sealed class SharedPackageCache : IDisposable
             }
 
             loaded.RefCount++;
-            _entries[key] = loaded;
+            _entries[slotKey] = loaded;
             CollectExcessIdleEntriesLocked(ref toDispose);
         }
 
@@ -257,7 +313,7 @@ public sealed class SharedPackageCache : IDisposable
         List<CacheEntry>? toDispose = null;
         lock (_sync)
         {
-            foreach (KeyValuePair<PackageCacheKey, CacheEntry> kv in _entries.ToList())
+            foreach (KeyValuePair<LoadSlotKey, CacheEntry> kv in _entries.ToList())
             {
                 if (kv.Value.RefCount == 0)
                 {
@@ -288,7 +344,7 @@ public sealed class SharedPackageCache : IDisposable
                 entry.LastReleasedTicks = Environment.TickCount64;
                 if (entry.Evicted || _disposed)
                 {
-                    _entries.Remove(entry.Key);
+                    _entries.Remove(entry.SlotKey);
                     toDispose ??= [];
                     toDispose.Add(entry);
                 }
@@ -342,7 +398,7 @@ public sealed class SharedPackageCache : IDisposable
         {
             CacheEntry victim = idle[i];
             victim.Evicted = true;
-            _entries.Remove(victim.Key);
+            _entries.Remove(victim.SlotKey);
             toDispose ??= [];
             toDispose.Add(victim);
         }
@@ -440,8 +496,12 @@ public sealed class SharedPackageCache : IDisposable
         return (newest, stamp);
     }
 
-    private static CacheEntry LoadEntry(PackageCacheKey key)
+    private CacheEntry LoadEntry(LoadSlotKey slotKey)
     {
+        PackageCacheKey key = slotKey.PackageKey;
+        HepReadOptions hepOptions = CreateHepReadOptions(slotKey.AllowLargePackage);
+        BytecodeReadOptions bytecodeOptions = CreateBytecodeReadOptions(slotKey.AllowLargePackage);
+
         IVirtualFileSystem? vfs = null;
         try
         {
@@ -451,8 +511,15 @@ public sealed class SharedPackageCache : IDisposable
                 case PackageSourceKind.HepArchive:
                 {
                     byte[] raw = ReadAllBytesNonLocking(key.CanonicalPath);
-                    vfs = new HepArchiveVfs(new MemoryStream(raw, writable: false), key.CanonicalPath, leaveOpen: false);
-                    package = HyperaGameHost.LoadSharedPackage(vfs, usePrebuiltBytecode: true);
+                    vfs = new HepArchiveVfs(
+                        new MemoryStream(raw, writable: false),
+                        key.CanonicalPath,
+                        leaveOpen: false,
+                        options: hepOptions);
+                    package = HyperaGameHost.LoadSharedPackage(
+                        vfs,
+                        usePrebuiltBytecode: true,
+                        bytecodeReadOptions: bytecodeOptions);
                     break;
                 }
 
@@ -460,7 +527,10 @@ public sealed class SharedPackageCache : IDisposable
                 {
                     byte[] raw = ReadAllBytesNonLocking(key.CanonicalPath);
                     vfs = new ZipArchiveVfs(new MemoryStream(raw, writable: false), key.CanonicalPath, leaveOpen: false);
-                    package = HyperaGameHost.LoadSharedPackage(vfs, usePrebuiltBytecode: true);
+                    package = HyperaGameHost.LoadSharedPackage(
+                        vfs,
+                        usePrebuiltBytecode: true,
+                        bytecodeReadOptions: bytecodeOptions);
                     break;
                 }
 
@@ -470,7 +540,10 @@ public sealed class SharedPackageCache : IDisposable
                     BytecodeModule module;
                     using (var ms = new MemoryStream(raw, writable: false))
                     {
-                        module = BytecodeSerializer.Deserialize(ms);
+                        module = BytecodeSerializer.Deserialize(
+                            ms,
+                            bytecodeOptions,
+                            verify: bytecodeOptions.VerifyBytecode);
                     }
 
                     string parentDir = Path.GetDirectoryName(key.CanonicalPath) ?? Environment.CurrentDirectory;
@@ -493,7 +566,10 @@ public sealed class SharedPackageCache : IDisposable
                 case PackageSourceKind.PhysicalDirectory:
                 {
                     vfs = new PhysicalDirectoryVfs(key.CanonicalPath);
-                    package = HyperaGameHost.LoadSharedPackage(vfs, usePrebuiltBytecode: true);
+                    package = HyperaGameHost.LoadSharedPackage(
+                        vfs,
+                        usePrebuiltBytecode: true,
+                        bytecodeReadOptions: bytecodeOptions);
                     break;
                 }
 
@@ -503,10 +579,26 @@ public sealed class SharedPackageCache : IDisposable
 
             return new CacheEntry
             {
-                Key = key,
+                SlotKey = slotKey,
                 Package = package,
                 FileSystem = vfs,
             };
+        }
+        catch (ResourceLimitExceededException limitEx)
+        {
+            vfs?.Dispose();
+            throw new McpSessionException(
+                McpErrorCodes.ResourceLimitExceeded,
+                FormatResourceLimitMessage(limitEx.Context, key.CanonicalPath),
+                limitEx);
+        }
+        catch (InvalidDataException dataEx) when (IsLegacyBytecodeVersionException(dataEx, out string? detectedVersion))
+        {
+            vfs?.Dispose();
+            throw new McpSessionException(
+                McpErrorCodes.LegacyBytecodeVersion,
+                FormatLegacyBytecodeMessage(dataEx, key.CanonicalPath, detectedVersion),
+                dataEx);
         }
         catch (Exception ex) when (ex is not McpSessionException)
         {
@@ -516,6 +608,58 @@ public sealed class SharedPackageCache : IDisposable
                 $"Failed to load game package '{key.CanonicalPath}': {ex.Message}",
                 ex);
         }
+    }
+
+    internal static string FormatResourceLimitMessage(ResourceLimitPromptContext ctx, string fallbackPackagePath)
+    {
+        string packageDisplay = !string.IsNullOrWhiteSpace(ctx.PackagePath) ? ctx.PackagePath : fallbackPackagePath;
+        string entryDisplay = !string.IsNullOrWhiteSpace(ctx.EntryPath) ? ctx.EntryPath : "(archive total)";
+        string ratioDisplay = double.IsPositiveInfinity(ctx.CompressionRatio) || (ctx.UncompressedBytes > 0 && ctx.CompressedBytes <= 0)
+            ? "inf"
+            : double.IsNaN(ctx.CompressionRatio) || (ctx.UncompressedBytes <= 0 && ctx.CompressedBytes <= 0)
+                ? "N/A"
+                : string.Create(CultureInfo.InvariantCulture, $"{ctx.CompressionRatio:0.00}x");
+        string unitSuffix = string.IsNullOrWhiteSpace(ctx.UnitLabel) ? string.Empty : $" {ctx.UnitLabel}";
+        string fingerprintDisplay = !string.IsNullOrWhiteSpace(ctx.PackageFingerprint) ? ctx.PackageFingerprint : "(none)";
+
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"Package soft resource limit exceeded (fail-safe deny) | kind={ctx.Kind} | package={packageDisplay} | " +
+            $"entry={entryDisplay} | compressed={ctx.CompressedBytes} bytes | uncompressed={ctx.UncompressedBytes} bytes | " +
+            $"ratio={ratioDisplay} | limit={ctx.LimitBytesOrCount}{unitSuffix} | actual={ctx.ActualBytesOrCount}{unitSuffix} | " +
+            $"fingerprint={fingerprintDisplay} | hint=Retry load_hep with allowLargePackage=true or launch hypera-mcp with --allow-large-package for trusted packages.");
+    }
+
+    internal static bool IsLegacyBytecodeVersionException(InvalidDataException ex, out string? detectedVersion)
+    {
+        const string prefix = "Unsupported .heb bytecode format version ";
+        string message = ex.Message ?? string.Empty;
+        int idx = message.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+        {
+            detectedVersion = null;
+            return false;
+        }
+
+        int start = idx + prefix.Length;
+        int end = start;
+        while (end < message.Length && char.IsDigit(message[end]))
+        {
+            end++;
+        }
+
+        detectedVersion = end > start ? message[start..end] : null;
+        return true;
+    }
+
+    internal static string FormatLegacyBytecodeMessage(InvalidDataException ex, string packagePath, string? detectedVersion)
+    {
+        string foundVer = string.IsNullOrWhiteSpace(detectedVersion) ? "?" : detectedVersion;
+        ushort expectedVer = BytecodeModuleHeader.CurrentVersion;
+        return string.Create(
+            CultureInfo.InvariantCulture,
+            $"Incompatible legacy .heb bytecode in '{packagePath}' (found=v{foundVer}, expected=v{expectedVer}). " +
+            $"Recompile ERB scripts or repackage the .hep archive for HEB v{expectedVer}. Detail: {ex.Message}");
     }
 
     private static byte[] ReadAllBytesNonLocking(string filePath)

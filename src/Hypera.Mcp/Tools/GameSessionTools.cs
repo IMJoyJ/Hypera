@@ -40,6 +40,8 @@ public sealed class GameSessionTools
         long? seed = null,
         [Description("Optional existing save slot index to load immediately after boot (e.g. 1 for save01.sav).")]
         int? load_save_slot = null,
+        [Description("Allow overriding configurable soft resource limits (.hep/.heb size and count caps) for trusted large packages (default: false, fail-safe deny).")]
+        bool allowLargePackage = false,
         CancellationToken cancellationToken = default)
     {
         return McpToolResponses.RunAsync(async () =>
@@ -61,6 +63,7 @@ public sealed class GameSessionTools
                 IdleTimeoutSec = idle_timeout_sec,
                 Seed = seed,
                 LoadSaveSlot = load_save_slot,
+                AllowLargePackage = allowLargePackage,
             };
 
             McpTurnResult result = await _sessions.LoadGameAsync(options, cancellationToken).ConfigureAwait(false);

@@ -155,7 +155,19 @@ public sealed partial class HyperaLibretroCore : IDisposable
         }
     }
 
-    public bool LoadGame(string path)
+    public bool LoadGame(string path) =>
+        LoadGameCore(path, baseHepReadOptions: null, baseBytecodeReadOptions: null);
+
+    internal bool LoadGameWithBaseReadOptions(
+        string path,
+        HepReadOptions? baseHepReadOptions = null,
+        BytecodeReadOptions? baseBytecodeReadOptions = null) =>
+        LoadGameCore(path, baseHepReadOptions, baseBytecodeReadOptions);
+
+    private bool LoadGameCore(
+        string path,
+        HepReadOptions? baseHepReadOptions,
+        BytecodeReadOptions? baseBytecodeReadOptions)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
@@ -186,10 +198,17 @@ public sealed partial class HyperaLibretroCore : IDisposable
         string saveDir = ResolveSaveDirectory(fullPath);
         Directory.CreateDirectory(saveDir);
 
+        HepReadOptions hepReadOptions = _options.CreateHepReadOptions(baseHepReadOptions);
+        BytecodeReadOptions bytecodeReadOptions = _options.CreateBytecodeReadOptions(baseBytecodeReadOptions);
+
         var owned = new List<IDisposable>();
         try
         {
-            (IVirtualFileSystem vfs, BytecodeModule? preloadedModule) = OpenContentVfs(fullPath, owned);
+            (IVirtualFileSystem vfs, BytecodeModule? preloadedModule) = OpenContentVfs(
+                fullPath,
+                owned,
+                hepReadOptions,
+                bytecodeReadOptions);
             var mixer = new CrossPlatformAudioMixer(
                 vfs,
                 sampleRate: AudioSampleRate,
@@ -207,6 +226,8 @@ public sealed partial class HyperaLibretroCore : IDisposable
                 UsePrebuiltBytecode = true,
                 AutoStartSystemFlow = true,
                 MaxSpriteCacheBytes = (long)_options.SpriteCacheBudgetMb * 1024L * 1024L,
+                HepReadOptions = hepReadOptions,
+                BytecodeReadOptions = bytecodeReadOptions,
             };
 
             HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
@@ -256,15 +277,122 @@ public sealed partial class HyperaLibretroCore : IDisposable
             AdvanceEngineSlice(fromUserInput: false);
             return true;
         }
+        catch (ResourceLimitExceededException limitEx)
+        {
+            DisposeOwnedResources(owned);
+            ReportSoftLimitRejection(limitEx.Context, fullPath);
+            return false;
+        }
+        catch (InvalidDataException dataEx) when (IsLegacyBytecodeVersionException(dataEx, out string? detectedVersion))
+        {
+            DisposeOwnedResources(owned);
+            ReportLegacyBytecodeRejection(dataEx, fullPath, detectedVersion);
+            return false;
+        }
         catch
         {
-            for (int i = owned.Count - 1; i >= 0; i--)
-            {
-                try { owned[i].Dispose(); } catch { }
-            }
-
+            DisposeOwnedResources(owned);
             throw;
         }
+    }
+
+    private static void DisposeOwnedResources(List<IDisposable> owned)
+    {
+        for (int i = owned.Count - 1; i >= 0; i--)
+        {
+            try { owned[i].Dispose(); } catch { }
+        }
+    }
+
+    private void ReportSoftLimitRejection(ResourceLimitPromptContext ctx, string contentFullPath)
+    {
+        string entryDisplay = !string.IsNullOrWhiteSpace(ctx.EntryPath) ? ctx.EntryPath : "(archive total)";
+        string packageDisplay = !string.IsNullOrWhiteSpace(ctx.PackagePath) ? ctx.PackagePath : contentFullPath;
+        string ratioDisplay = FormatCompressionRatio(ctx.CompressionRatio, ctx.CompressedBytes, ctx.UncompressedBytes);
+        string limitDisplay = FormatLimitValue(ctx.LimitBytesOrCount, ctx.UnitLabel);
+        string actualDisplay = FormatLimitValue(ctx.ActualBytesOrCount, ctx.UnitLabel);
+        string fingerprintSuffix = !string.IsNullOrWhiteSpace(ctx.PackageFingerprint)
+            ? $", fingerprint={ctx.PackageFingerprint}"
+            : string.Empty;
+
+        string logMessage = string.Create(
+            CultureInfo.InvariantCulture,
+            $"[Hypera] Package blocked by soft resource limit ({ctx.Kind}): package='{packageDisplay}', entry='{entryDisplay}', " +
+            $"compressed={ctx.CompressedBytes:N0} B, uncompressed={ctx.UncompressedBytes:N0} B, ratio={ratioDisplay}, " +
+            $"limit={limitDisplay}, actual={actualDisplay}{fingerprintSuffix}. " +
+            $"Set core option '{CoreOptions.KeyAllowLargePackage}' to 'enabled' to allow trusted large packages.");
+
+        string osdMessage = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Hypera soft limit ({ctx.Kind}): {actualDisplay} > {limitDisplay} (ratio {ratioDisplay}). Enable '{CoreOptions.KeyAllowLargePackage}' in Core Options.");
+
+        _host.Log(LibretroAbi.LogError, logMessage);
+        _host.ShowOsdMessage(osdMessage, LibretroAbi.LogError, 6000, 3);
+    }
+
+    private void ReportLegacyBytecodeRejection(InvalidDataException ex, string contentFullPath, string? detectedVersion)
+    {
+        string foundVer = string.IsNullOrWhiteSpace(detectedVersion) ? "?" : detectedVersion;
+        ushort expectedVer = BytecodeModuleHeader.CurrentVersion;
+        string logMessage = string.Create(
+            CultureInfo.InvariantCulture,
+            $"[Hypera] Incompatible legacy .heb bytecode in '{contentFullPath}' (found v{foundVer}, expected HEB v{expectedVer}). " +
+            $"Recompile/repackage the game for HEB v{expectedVer}. Detail: {ex.Message}");
+        string osdMessage = string.Create(
+            CultureInfo.InvariantCulture,
+            $"Hypera: Legacy HEB v{foundVer} bytecode requires recompile/repack for HEB v{expectedVer}.");
+
+        _host.Log(LibretroAbi.LogError, logMessage);
+        _host.ShowOsdMessage(osdMessage, LibretroAbi.LogError, 6000, 3);
+    }
+
+    private static bool IsLegacyBytecodeVersionException(InvalidDataException ex, out string? detectedVersion)
+    {
+        const string prefix = "Unsupported .heb bytecode format version ";
+        string message = ex.Message ?? string.Empty;
+        int idx = message.IndexOf(prefix, StringComparison.OrdinalIgnoreCase);
+        if (idx < 0)
+        {
+            detectedVersion = null;
+            return false;
+        }
+
+        int start = idx + prefix.Length;
+        int end = start;
+        while (end < message.Length && char.IsDigit(message[end]))
+        {
+            end++;
+        }
+
+        detectedVersion = end > start ? message[start..end] : null;
+        return true;
+    }
+
+    private static string FormatCompressionRatio(double ratio, long compressedBytes, long uncompressedBytes)
+    {
+        if (double.IsPositiveInfinity(ratio) || (uncompressedBytes > 0 && compressedBytes <= 0))
+        {
+            return "inf";
+        }
+
+        if (double.IsNaN(ratio) || (uncompressedBytes <= 0 && compressedBytes <= 0))
+        {
+            return "N/A";
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{ratio:0.00}x");
+    }
+
+    private static string FormatLimitValue(long value, string unitLabel)
+    {
+        if (string.Equals(unitLabel, "bytes", StringComparison.OrdinalIgnoreCase))
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{value:N0} B");
+        }
+
+        return string.IsNullOrWhiteSpace(unitLabel)
+            ? string.Create(CultureInfo.InvariantCulture, $"{value:N0}")
+            : string.Create(CultureInfo.InvariantCulture, $"{value:N0} {unitLabel}");
     }
 
     public void UnloadGame()
@@ -762,7 +890,9 @@ public sealed partial class HyperaLibretroCore : IDisposable
 
     private static (IVirtualFileSystem Vfs, BytecodeModule? PreloadedModule) OpenContentVfs(
         string fullPath,
-        List<IDisposable> owned)
+        List<IDisposable> owned,
+        HepReadOptions hepReadOptions,
+        BytecodeReadOptions bytecodeReadOptions)
     {
         if (Directory.Exists(fullPath))
         {
@@ -774,7 +904,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
         string ext = Path.GetExtension(fullPath);
         if (ext.Equals(".hep", StringComparison.OrdinalIgnoreCase))
         {
-            var hepVfs = new HepArchiveVfs(fullPath);
+            var hepVfs = new HepArchiveVfs(fullPath, options: hepReadOptions);
             owned.Add(hepVfs);
             return (hepVfs, null);
         }
@@ -789,7 +919,10 @@ public sealed partial class HyperaLibretroCore : IDisposable
         if (ext.Equals(".heb", StringComparison.OrdinalIgnoreCase))
         {
             using FileStream fs = File.OpenRead(fullPath);
-            BytecodeModule module = BytecodeSerializer.Deserialize(fs);
+            BytecodeModule module = BytecodeSerializer.Deserialize(
+                fs,
+                bytecodeReadOptions,
+                verify: bytecodeReadOptions.VerifyBytecode);
             string dir = Path.GetDirectoryName(fullPath) ?? Environment.CurrentDirectory;
             var dirVfs = new PhysicalDirectoryVfs(dir);
             owned.Add(dirVfs);

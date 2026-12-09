@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Windows.Forms;
+using Hypera.Bytecode;
 using Hypera.Diagnostics;
 using Hypera.Rendering;
 using Hypera.Runtime;
+using Hypera.VirtualFs;
 using SkiaSharp;
 
 namespace Hypera.Standalone;
@@ -68,10 +70,26 @@ public static class Program
         var totalSw = Stopwatch.StartNew();
         try
         {
+            // Non-interactive --headless-smoke mode fails safe (denies soft limits) unless --allow-large-package is explicitly set.
+            Func<ResourceLimitPromptContext, bool>? approvalCallback = options.AllowLargePackage
+                ? static _ => true
+                : null;
+            var hepReadOptions = new HepReadOptions
+            {
+                SoftLimitApprovalCallback = approvalCallback,
+            };
+            var bytecodeReadOptions = new BytecodeReadOptions
+            {
+                SoftLimitApprovalCallback = approvalCallback,
+                MaxDecodeParallelism = options.DecodeParallelism,
+            };
+
             using StandaloneGameSession session = StandaloneGameSession.Load(
                 options.Target,
                 isDebugMode: options.IsDebugMode,
-                enableHardwareAudio: false);
+                enableHardwareAudio: false,
+                hepReadOptions: hepReadOptions,
+                bytecodeReadOptions: bytecodeReadOptions);
 
             EmueraEngine engine = session.Engine;
             var inputQueue = new Queue<string>(options.ScriptedInputs);
@@ -181,6 +199,21 @@ public static class Program
         catch (EmueraCompileException compileEx)
         {
             Console.Error.WriteLine(StandaloneGameSession.FormatCompileDiagnostics(compileEx));
+            return 1;
+        }
+        catch (ResourceLimitExceededException limitEx)
+        {
+            Console.Error.WriteLine("[Hypera.Standalone] Package soft resource limit exceeded (fail-safe deny):");
+            Console.Error.WriteLine(StandaloneGameSession.FormatSoftLimitSummary(
+                limitEx.Context,
+                fallbackTargetPath: options.Target.Path,
+                localize: false,
+                includeDeniedHint: true));
+            return 1;
+        }
+        catch (InvalidDataException dataEx) when (StandaloneGameSession.IsLegacyBytecodeVersionException(dataEx, out _))
+        {
+            Console.Error.WriteLine($"[Hypera.Standalone] {StandaloneGameSession.FormatLegacyBytecodeError(dataEx, options.Target.Path, localize: false)}");
             return 1;
         }
         catch (Exception ex)

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reflection;
 using System.Text;
 using System.Text.Json;
@@ -20,9 +21,18 @@ public static class Program
     {
         Encoding.RegisterProvider(CodePagesEncodingProvider.Instance);
 
-        (int maxSessions, string[] hostArgs) = ParseCliOptions(args);
+        McpCliOptions cli;
+        try
+        {
+            cli = ParseCliOptions(args);
+        }
+        catch (ArgumentException ex)
+        {
+            Console.Error.WriteLine($"[hypera-mcp] Invalid CLI option: {ex.Message}");
+            return 2;
+        }
 
-        HostApplicationBuilder builder = Host.CreateApplicationBuilder(hostArgs);
+        HostApplicationBuilder builder = Host.CreateApplicationBuilder(cli.RemainingArgs);
 
         // MCP stdio transport reserves stdout strictly for JSON-RPC frames.
         // Clear all default providers and route every log level to stderr.
@@ -32,7 +42,10 @@ public static class Program
             options.LogToStandardErrorThreshold = LogLevel.Trace;
         });
 
-        builder.Services.AddSingleton(_ => new McpSessionManager(maxSessions: maxSessions));
+        builder.Services.AddSingleton(_ => new McpSessionManager(
+            maxSessions: cli.MaxSessions,
+            allowLargePackage: cli.AllowLargePackage,
+            decodeParallelism: cli.DecodeParallelism));
         builder.Services.AddHostedService<McpSessionLifetimeService>();
 
         JsonSerializerOptions toolJsonOptions = CreateToolJsonOptions();
@@ -59,12 +72,15 @@ public static class Program
         return 0;
     }
 
-    private static (int MaxSessions, string[] RemainingArgs) ParseCliOptions(string[] args)
+    internal static McpCliOptions ParseCliOptions(string[] args)
     {
+        ArgumentNullException.ThrowIfNull(args);
         int maxSessions = McpSessionDefaults.DefaultMaxSessions;
+        bool allowLargePackage = false;
+        int decodeParallelism = McpSessionDefaults.DefaultDecodeParallelism;
 
         string? envMax = Environment.GetEnvironmentVariable("HYPERA_MCP_MAX_SESSIONS");
-        if (!string.IsNullOrWhiteSpace(envMax) && int.TryParse(envMax, out int parsedEnv) && parsedEnv > 0)
+        if (!string.IsNullOrWhiteSpace(envMax) && int.TryParse(envMax, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedEnv) && parsedEnv > 0)
         {
             maxSessions = parsedEnv;
         }
@@ -75,7 +91,7 @@ public static class Program
             string arg = args[i];
             if (arg.Equals("--max-sessions", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
             {
-                if (int.TryParse(args[i + 1], out int parsedArg) && parsedArg > 0)
+                if (int.TryParse(args[i + 1], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedArg) && parsedArg > 0)
                 {
                     maxSessions = parsedArg;
                 }
@@ -87,7 +103,7 @@ public static class Program
             if (arg.StartsWith("--max-sessions=", StringComparison.OrdinalIgnoreCase))
             {
                 string raw = arg["--max-sessions=".Length..];
-                if (int.TryParse(raw, out int parsedEq) && parsedEq > 0)
+                if (int.TryParse(raw, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedEq) && parsedEq > 0)
                 {
                     maxSessions = parsedEq;
                 }
@@ -95,10 +111,44 @@ public static class Program
                 continue;
             }
 
+            if (arg.Equals("--allow-large-package", StringComparison.OrdinalIgnoreCase))
+            {
+                allowLargePackage = true;
+                continue;
+            }
+
+            if (arg.Equals("--decode-parallelism", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length)
+                {
+                    throw new ArgumentException("Option '--decode-parallelism' requires a non-negative integer value (0 = auto, 1 = single-threaded).");
+                }
+
+                decodeParallelism = ParseDecodeParallelism(args[++i]);
+                continue;
+            }
+
+            if (arg.StartsWith("--decode-parallelism=", StringComparison.OrdinalIgnoreCase))
+            {
+                decodeParallelism = ParseDecodeParallelism(arg["--decode-parallelism=".Length..]);
+                continue;
+            }
+
             remaining.Add(arg);
         }
 
-        return (maxSessions, remaining.ToArray());
+        return new McpCliOptions(maxSessions, allowLargePackage, decodeParallelism, remaining.ToArray());
+    }
+
+    private static int ParseDecodeParallelism(string raw)
+    {
+        if (!int.TryParse(raw.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsed) || parsed < 0)
+        {
+            throw new ArgumentException(
+                $"Invalid value '{raw}' for '--decode-parallelism'. Expected a non-negative integer (0 = auto, 1 = single-threaded).");
+        }
+
+        return parsed;
     }
 
     private static string GetVersionString()
@@ -140,6 +190,12 @@ public static class Program
 [JsonSerializable(typeof(CallToolResult))]
 internal sealed partial class McpToolJsonContext : JsonSerializerContext;
 
+internal readonly record struct McpCliOptions(
+    int MaxSessions,
+    bool AllowLargePackage,
+    int DecodeParallelism,
+    string[] RemainingArgs);
+
 internal sealed class McpSessionLifetimeService : IHostedService
 {
     private readonly McpSessionManager _sessionManager;
@@ -156,8 +212,10 @@ internal sealed class McpSessionLifetimeService : IHostedService
     public Task StartAsync(CancellationToken cancellationToken)
     {
         _logger.LogInformation(
-            "Hypera MCP server started (maxSessions={MaxSessions}).",
-            _sessionManager.MaxSessions);
+            "Hypera MCP server started (maxSessions={MaxSessions}, allowLargePackage={AllowLargePackage}, decodeParallelism={DecodeParallelism}).",
+            _sessionManager.MaxSessions,
+            _sessionManager.AllowLargePackage,
+            _sessionManager.DecodeParallelism);
         return Task.CompletedTask;
     }
 
