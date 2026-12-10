@@ -154,9 +154,18 @@ public sealed partial class MainForm
         bool useMenu = session.GetConfigBool(ConfigCode.UseMenu, true);
         _menuStrip.Visible = useMenu;
 
-        bool sizable = session.GetConfigBool(ConfigCode.SizableWindow, true);
-        FormBorderStyle = sizable ? FormBorderStyle.Sizable : FormBorderStyle.FixedSingle;
-        MaximizeBox = sizable;
+        // Hypera always renders into an aspect-preserving letterboxed LogicalViewport, so resizing or
+        // maximizing the host window never alters logical coordinates or line wrapping (even when a game's
+        // legacy Emuera config sets SizableWindow=NO). Keep the window resizable and maximizable at all times.
+        MaximizeBox = true;
+        if (!_isFullscreen)
+        {
+            FormBorderStyle = FormBorderStyle.Sizable;
+        }
+        else
+        {
+            _savedBorderStyle = FormBorderStyle.Sizable;
+        }
 
         // Style bottom input box to blend with the game's palette and typography
         uint bgRgba = session.Engine.Options.BackColorRgba;
@@ -214,25 +223,7 @@ public sealed partial class MainForm
                     ? Screen.FromPoint(new Point(posX, posY)).WorkingArea
                     : Screen.FromControl(this).WorkingArea;
 
-                if (!sizable)
-                {
-                    if (WindowState == FormWindowState.Maximized)
-                    {
-                        WindowState = FormWindowState.Normal;
-                    }
-
-                    FitWindowToLogicalViewport(targetWorkArea);
-                    if (setPos)
-                    {
-                        int clampedX = Math.Clamp(posX, targetWorkArea.Left, Math.Max(targetWorkArea.Left, targetWorkArea.Right - Width));
-                        int clampedY = Math.Clamp(posY, targetWorkArea.Top, Math.Max(targetWorkArea.Top, targetWorkArea.Bottom - Height));
-                        StartPosition = FormStartPosition.Manual;
-                        Location = new Point(clampedX, clampedY);
-                    }
-
-                    EnsureClientInsideWorkingArea(targetWorkArea);
-                }
-                else if (_desiredMaximized)
+                if (_desiredMaximized)
                 {
                     if (WindowState != FormWindowState.Maximized)
                     {

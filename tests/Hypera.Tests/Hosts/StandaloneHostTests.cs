@@ -132,4 +132,45 @@ public sealed class StandaloneHostTests
             SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
         }
     }
+
+    [Fact]
+    public void HyperaStandalone_SizableWindowDisabledInConfig_PreservesGetConfigParity()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string standaloneBinDir = SuiteTestProcessHelper.LocateProjectBinDirectory("Hypera.Standalone", "Hypera.Standalone.exe");
+        string standaloneExe = Path.Combine(standaloneBinDir, "Hypera.Standalone.exe");
+        string workDir = Path.Combine(Path.GetTempPath(), $"hypera_standalone_sizable_{Guid.NewGuid():N}");
+
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(workDir, "CSV"));
+            Directory.CreateDirectory(Path.Combine(workDir, "ERB"));
+            File.WriteAllText(
+                Path.Combine(workDir, "CSV", "GameBase.csv"),
+                "コード,9002\nバージョン,1000\nタイトル,FixedWindowConfigGame\n");
+            File.WriteAllText(
+                Path.Combine(workDir, "CSV", "_default.config"),
+                "ウィンドウ幅:800\nウィンドウ高さ:600\nウィンドウの高さを可変にする:NO\n");
+            File.WriteAllText(
+                Path.Combine(workDir, "ERB", "Title.erb"),
+                """
+                @SYSTEM_TITLE
+                PRINTFORML SIZABLE_FLAG={GETCONFIG("ウィンドウの高さを可変にする")}
+                QUIT
+                """);
+
+            string smokePng = Path.Combine(workDir, "smoke.png");
+            string stdout = SuiteTestProcessHelper.RunProcess(standaloneExe, [workDir, "--headless-smoke", smokePng], workDir);
+            Assert.Contains("SMOKE_OK", stdout);
+            Assert.Contains("SIZABLE_FLAG=0", stdout);
+        }
+        finally
+        {
+            SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
+        }
+    }
 }
