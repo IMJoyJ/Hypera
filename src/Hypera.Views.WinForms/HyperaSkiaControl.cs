@@ -33,6 +33,7 @@ public partial class HyperaSkiaControl : SKControl
 
     private EmueraEngine? _engine;
     private SkiaFrameCompositor? _engineCompositor;
+    private ScreenFilterOptions _screenFilter = ScreenFilterOptions.Default;
     private DisplaySnapshot? _currentSnapshot;
     private ConsoleScene? _lastRenderedScene;
     private int _lastRenderedSceneScrollOffset = -1;
@@ -121,7 +122,10 @@ public partial class HyperaSkiaControl : SKControl
 
             if (_engine is not null)
             {
-                _engineCompositor = new SkiaFrameCompositor(_engine.Fonts, _engine.Glyphs);
+                _engineCompositor = new SkiaFrameCompositor(_engine.Fonts, _engine.Glyphs)
+                {
+                    ScreenFilter = _screenFilter,
+                };
                 _engine.ConsoleBuffer.ScrollOffsetLines = 0;
                 _engine.FrameReady += OnEngineFrameReady;
                 _engine.ExecutionResumed += OnEngineExecutionResumed;
@@ -149,6 +153,33 @@ public partial class HyperaSkiaControl : SKControl
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
     public SkiaFrameCompositor Compositor => _engineCompositor ?? _fallbackCompositor;
+
+    [Browsable(false)]
+    [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]
+    public ScreenFilterOptions ScreenFilter
+    {
+        get => _screenFilter;
+        set
+        {
+            ScreenFilterOptions next = value ?? ScreenFilterOptions.Default;
+            if (Equals(_screenFilter, next))
+            {
+                return;
+            }
+
+            _screenFilter = next;
+            _fallbackCompositor.ScreenFilter = next;
+            if (_engineCompositor is not null)
+            {
+                _engineCompositor.ScreenFilter = next;
+            }
+
+            Invalidate();
+        }
+    }
+
+    [Browsable(false)]
+    public string? ScreenFilterCompileError => Compositor.ScreenFilterCompileError;
 
     [Browsable(false)]
     [DesignerSerializationVisibility(DesignerSerializationVisibility.Hidden)]

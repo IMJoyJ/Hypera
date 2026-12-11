@@ -206,6 +206,45 @@
                 </ChildContent>
             </MudMenu>
 
+            <MudMenu Dense="true"
+                     AnchorOrigin="Origin.BottomRight"
+                     TransformOrigin="Origin.TopRight">
+                <ActivatorContent>
+                    <MudTooltip Text="@Ui.T("player.filterTooltip")">
+                        <MudIconButton Icon="@Icons.Material.Filled.Tune"
+                                       Size="Size.Small"
+                                       Color="@(_screenFilterPreset != ScreenFilterPreset.None ? Color.Primary : Color.Default)" />
+                    </MudTooltip>
+                </ActivatorContent>
+                <ChildContent>
+                    @foreach (ScreenFilterPreset preset in s_webFilterPresets)
+                    {
+                        bool selected = _screenFilterPreset == preset;
+                        <MudMenuItem OnClick="@(() => SetScreenFilterPresetAsync(preset))">
+                            <div class="d-flex align-center justify-space-between gap-3" style="min-width: 170px;">
+                                <MudText Typo="Typo.body2" Style="@(selected ? "font-weight: 600;" : "")">
+                                    @GetFilterLabel(preset)
+                                </MudText>
+                                @if (selected)
+                                {
+                                    <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" />
+                                }
+                            </div>
+                        </MudMenuItem>
+                    }
+                </ChildContent>
+            </MudMenu>
+
+            @if (CanUseDevTools && _activeSessionId != Guid.Empty)
+            {
+                <MudTooltip Text="@Ui.T("devtools.toolbarTooltip")">
+                    <MudIconButton Icon="@Icons.Material.Filled.Terminal"
+                                   Size="Size.Small"
+                                   Color="@(_devToolsDrawerOpen ? Color.Primary : Color.Default)"
+                                   OnClick="@(() => _devToolsDrawerOpen = !_devToolsDrawerOpen)" />
+                </MudTooltip>
+            }
+
             <MudTooltip Text="@Ui.T("settings.input.toolbarTooltip")">
                 <MudIconButton Icon="@Icons.Material.Filled.Settings"
                                Size="Size.Small"
@@ -360,7 +399,7 @@
             LogicalViewport vp = scene.Viewport;
             string bgCss = FormatHelpers.FormatRgbaCss(scene.BackgroundColorRgba);
 
-            <div class="hypera-stage-box">
+            <div class="@StageBoxClass">
                 <div class="hypera-stage"
                      tabindex="0"
                      @ref="_stageRef"
@@ -637,4 +676,19 @@
             <SaveManagerPanel AppId="@AppId" UserId="@Ui.CurrentUser!.Id" />
         </div>
     </MudDrawer>
+
+    @if (CanUseDevTools && _activeSessionId != Guid.Empty)
+    {
+        <MudDrawer @bind-Open="_devToolsDrawerOpen"
+                   Anchor="Anchor.End"
+                   Variant="DrawerVariant.Temporary"
+                   Width="480px"
+                   Elevation="4">
+            <DevToolsDrawer SessionId="@_activeSessionId"
+                            UserId="@Ui.CurrentUser!.Id"
+                            CanUndo="@(_renderState?.Summary.CanUndo == true)"
+                            OnEngineMutated="@OnDevToolsEngineMutatedAsync"
+                            OnUndoRequested="@UndoSessionAsync" />
+        </MudDrawer>
+    }
 }

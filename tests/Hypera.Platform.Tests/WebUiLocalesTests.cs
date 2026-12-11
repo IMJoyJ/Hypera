@@ -18,7 +18,7 @@ public sealed class WebUiLocalesTests
     ];
 
     [Fact]
-    public void RegisterInto_YieldsAll796DisjointKeysAcrossLocales_WithZeroDuplicates()
+    public void RegisterInto_YieldsAllDisjointKeysAcrossLocales_WithZeroDuplicates()
     {
         Assembly coreAsm = typeof(HyperaLocalizer).Assembly;
         Assembly inputAsm = typeof(InputLocales).Assembly;
@@ -47,8 +47,11 @@ public sealed class WebUiLocalesTests
 
             Assert.Equal(299, coreKeys.Count);
             Assert.Equal(145, inputKeys.Count);
-            Assert.Equal(352, webKeys.Count);
+            Assert.Equal(392, webKeys.Count);
             webKeysByLocale[code] = webKeys;
+
+            Assert.Contains("player.filter.lcdGrid", webKeys);
+            Assert.Contains("devtools.tabSideConsole", webKeys);
 
             foreach (string scrollKey in s_scrollInputKeys)
             {
@@ -62,7 +65,7 @@ public sealed class WebUiLocalesTests
             var union = new HashSet<string>(coreKeys, StringComparer.Ordinal);
             union.UnionWith(inputKeys);
             union.UnionWith(webKeys);
-            Assert.Equal(796, union.Count);
+            Assert.Equal(836, union.Count);
 
             foreach (string key in union)
             {

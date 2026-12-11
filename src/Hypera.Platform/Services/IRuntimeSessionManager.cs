@@ -2,6 +2,7 @@ using System.Threading.Channels;
 using Hypera.Persistence;
 using Hypera.Rendering;
 using Hypera.Runtime;
+using Hypera.Runtime.Inspection;
 
 namespace Hypera.Platform.Services;
 
@@ -107,6 +108,15 @@ public sealed record RuntimeSaveStateExport(
     byte[] HssBytes,
     SaveStateMetadata Metadata,
     string GameKey);
+
+public enum SessionVariableScanAction : byte
+{
+    FirstScan = 0,
+    NextScan = 1,
+    CaptureBaseline = 2,
+    Refresh = 3,
+    Reset = 4,
+}
 
 public sealed record RuntimeSaveStateImportResult(
     bool Succeeded,
@@ -244,6 +254,62 @@ public interface IRuntimeSessionManager
         Guid userId,
         int? physicalWidth = null,
         int? physicalHeight = null,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<CharacterRosterEntry>> GetSessionCharactersAsync(
+        Guid sessionId,
+        Guid userId,
+        CancellationToken cancellationToken = default);
+
+    Task<IReadOnlyList<VariableSummaryEntry>> ListSessionVariablesAsync(
+        Guid sessionId,
+        Guid userId,
+        VariableInspectorScope? scopeFilter = null,
+        string? search = null,
+        int? characterIndex = null,
+        bool includeReadOnly = false,
+        bool nonDefaultOnly = false,
+        CancellationToken cancellationToken = default);
+
+    Task<VariableElementsPage?> InspectSessionVariableAsync(
+        Guid sessionId,
+        Guid userId,
+        string variableName,
+        VariableInspectorScope scope = VariableInspectorScope.Global,
+        int? characterIndex = null,
+        string? functionName = null,
+        bool nonDefaultOnly = false,
+        string? filter = null,
+        int offset = 0,
+        int limit = 200,
+        CancellationToken cancellationToken = default);
+
+    Task<VariableMutationResult> SetSessionVariableAsync(
+        Guid sessionId,
+        Guid userId,
+        VariableInspectorScope scope,
+        string variableName,
+        int[] indices,
+        string rawValue,
+        int? characterIndex = null,
+        string? functionName = null,
+        bool captureUndoCheckpoint = true,
+        CancellationToken cancellationToken = default);
+
+    Task<VariableScanResult> ScanSessionVariablesAsync(
+        Guid sessionId,
+        Guid userId,
+        SessionVariableScanAction action,
+        VariableScanQuery? query = null,
+        int maxResults = 500,
+        CancellationToken cancellationToken = default);
+
+    Task<SideConsoleExecutionResult> ExecuteSessionSideConsoleAsync(
+        Guid sessionId,
+        Guid userId,
+        string code,
+        int maxInstructions = 200_000,
+        bool captureUndoCheckpoint = true,
         CancellationToken cancellationToken = default);
 
     Task<bool> StopSessionAsync(

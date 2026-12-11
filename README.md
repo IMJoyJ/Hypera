@@ -109,7 +109,7 @@
 | [`tests/Hypera.Mcp.Tests`](tests/Hypera.Mcp.Tests) | `net10.0` (xUnit) | `Hypera.Mcp` 会话生命周期、CoW 隔离存储、14 个 MCP 工具与 `.hss` 快照往返测试 |
 | [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 帧渲染、手柄导航/虚拟鼠标、B 键长按跳过、三语 OSK/IME 弹窗、音频与 `.hss` 序列化回归测试 |
 
-详细内部格式（`.heb` / `.hep` v1-v2 / `.hss` 字节布局、指令编码与 Z-order 渲染管线）请参阅 [`docs/architecture.md`](docs/architecture.md)。
+详细内部格式（`.heb` / `.hep` v1-v2 / `.hss` 字节布局、指令编码与 Z-order 渲染管线）请参阅 [`docs/architecture.md`](docs/architecture.md)；未来版本规划与原生插件/标准库路线图请参阅 [`docs/Roadmap.md`](docs/Roadmap.md)。
 
 ---
 

@@ -33,6 +33,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
 
     private EmueraEngine? _engine;
     private SkiaFrameCompositor? _engineCompositor;
+    private ScreenFilterOptions _screenFilter = ScreenFilterOptions.Default;
     private DisplaySnapshot? _currentSnapshot;
     private ConsoleScene? _lastRenderedScene;
     private int _lastRenderedSceneScrollOffset = -1;
@@ -106,7 +107,10 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
 
             if (_engine is not null)
             {
-                _engineCompositor = new SkiaFrameCompositor(_engine.Fonts, _engine.Glyphs);
+                _engineCompositor = new SkiaFrameCompositor(_engine.Fonts, _engine.Glyphs)
+                {
+                    ScreenFilter = _screenFilter,
+                };
                 _engine.ConsoleBuffer.ScrollOffsetLines = 0;
                 _engine.FrameReady += OnEngineFrameReady;
                 _engine.ExecutionResumed += OnEngineExecutionResumed;
@@ -130,6 +134,30 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
     }
 
     public SkiaFrameCompositor Compositor => _engineCompositor ?? _compositor;
+
+    public ScreenFilterOptions ScreenFilter
+    {
+        get => _screenFilter;
+        set
+        {
+            ScreenFilterOptions next = value ?? ScreenFilterOptions.Default;
+            if (Equals(_screenFilter, next))
+            {
+                return;
+            }
+
+            _screenFilter = next;
+            _compositor.ScreenFilter = next;
+            if (_engineCompositor is not null)
+            {
+                _engineCompositor.ScreenFilter = next;
+            }
+
+            InvalidateVisual();
+        }
+    }
+
+    public string? ScreenFilterCompileError => Compositor.ScreenFilterCompileError;
     public bool AutoSubmitEngineInput { get; set; } = true;
     public bool IsLoopRunning => _loopRequested;
     public string PendingInputText => _inputBuffer.ToString();

@@ -698,3 +698,80 @@ body {
     font-size: 0.76rem;
     font-weight: 600;
 }
+
+/* Geometry-preserving Screen Post-Processing Filter Presets (aligned with Core SkSL presets) */
+.hypera-stage-box.hypera-filter-lcd .hypera-stage {
+    image-rendering: pixelated;
+    filter: contrast(1.06) saturate(0.92);
+}
+
+.hypera-stage-box.hypera-filter-lcd::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 45;
+    background-image:
+        linear-gradient(to right, rgba(0, 0, 0, 0.34) 1px, transparent 1px),
+        linear-gradient(to bottom, rgba(0, 0, 0, 0.34) 1px, transparent 1px),
+        radial-gradient(ellipse at center, rgba(160, 210, 180, 0.05) 0%, rgba(0, 0, 0, 0.18) 100%);
+    background-size: 4px 4px, 4px 4px, 100% 100%;
+}
+
+.hypera-stage-box.hypera-filter-crt .hypera-stage {
+    filter: contrast(1.08) brightness(1.04) saturate(1.06);
+}
+
+.hypera-stage-box.hypera-filter-crt::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 45;
+    background-image:
+        repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0px, rgba(0, 0, 0, 0) 1px, rgba(0, 0, 0, 0.24) 2px, rgba(0, 0, 0, 0.24) 3px),
+        radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 58%, rgba(0, 0, 0, 0.34) 100%);
+}
+
+.hypera-stage-box.hypera-filter-warm-paper .hypera-stage {
+    filter: sepia(0.26) brightness(0.98) contrast(0.97) saturate(0.9);
+}
+
+.hypera-stage-box.hypera-filter-warm-paper::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 45;
+    background: radial-gradient(ellipse at center, rgba(255, 240, 210, 0.04) 40%, rgba(40, 28, 12, 0.14) 100%);
+}
+
+.hypera-stage-box.hypera-filter-green-phosphor .hypera-stage {
+    filter: grayscale(1) sepia(1) hue-rotate(78deg) saturate(2.6) brightness(0.95) contrast(1.12);
+}
+
+.hypera-stage-box.hypera-filter-green-phosphor::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 45;
+    background-image:
+        repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0px, rgba(0, 0, 0, 0) 1px, rgba(0, 12, 4, 0.2) 2px, rgba(0, 12, 4, 0.2) 3px),
+        radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.32) 100%);
+}
+
+.hypera-stage-box.hypera-filter-amber-phosphor .hypera-stage {
+    filter: grayscale(1) sepia(1) hue-rotate(-10deg) saturate(3.2) brightness(0.98) contrast(1.12);
+}
+
+.hypera-stage-box.hypera-filter-amber-phosphor::after {
+    content: "";
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+    z-index: 45;
+    background-image:
+        repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0px, rgba(0, 0, 0, 0) 1px, rgba(16, 8, 0, 0.2) 2px, rgba(16, 8, 0, 0.2) 3px),
+        radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.32) 100%);
+}

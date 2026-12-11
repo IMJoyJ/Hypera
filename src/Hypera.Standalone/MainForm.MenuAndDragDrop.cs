@@ -2,6 +2,8 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Reflection;
 using System.Windows.Forms;
+using Hypera.Configuration;
+using Hypera.Rendering;
 
 namespace Hypera.Standalone;
 
@@ -99,11 +101,139 @@ public sealed partial class MainForm
         _muteMenuItem.Checked = _session.AudioDriver.IsMuted;
     }
 
+    private void ApplyScreenFilterPreset(ScreenFilterPreset preset, string? customSkslPath = null, bool persist = true)
+    {
+        _displayFilterPref = _displayFilterPref with
+        {
+            Preset = preset.ToString(),
+            CustomSkslPath = preset == ScreenFilterPreset.CustomSksl ? customSkslPath : _displayFilterPref.CustomSkslPath,
+        };
+        ApplyCurrentDisplayFilterPreference(persist);
+    }
+
+    private void ApplyScreenFilterIntensity(float intensity)
+    {
+        _displayFilterPref = _displayFilterPref with { Intensity = Math.Clamp(intensity, 0.1f, 1.0f) };
+        ApplyCurrentDisplayFilterPreference(persist: true);
+    }
+
+    private void ApplyScreenFilterPixelScale(float pixelScale)
+    {
+        _displayFilterPref = _displayFilterPref with { PixelScale = Math.Clamp(pixelScale, 1.0f, 8.0f) };
+        ApplyCurrentDisplayFilterPreference(persist: true);
+    }
+
+    private void ApplyCurrentDisplayFilterPreference(bool persist)
+    {
+        ScreenFilterOptions opts = _displayFilterPref.ToScreenFilterOptions();
+        _skiaView.ScreenFilter = opts;
+        SyncScreenFilterMenuChecks();
+
+        if (!string.IsNullOrWhiteSpace(_skiaView.ScreenFilterCompileError) && opts.Preset == ScreenFilterPreset.CustomSksl)
+        {
+            string err = _skiaView.ScreenFilterCompileError;
+            _displayFilterPref = _displayFilterPref with { Preset = nameof(ScreenFilterPreset.None) };
+            _skiaView.ScreenFilter = _displayFilterPref.ToScreenFilterOptions();
+            SyncScreenFilterMenuChecks();
+            MessageBox.Show(
+                this,
+                StandaloneInputLocalization.Format("standalone.dialog.customSksl.errorBody", opts.CustomSkslPath ?? string.Empty, err),
+                StandaloneInputLocalization.Get("standalone.dialog.customSksl.errorTitle"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+
+        if (persist)
+        {
+            WindowStatePreferenceStore.TrySaveDisplayFilter(_windowPrefPath, _displayFilterPref);
+        }
+    }
+
+    private void SyncScreenFilterMenuChecks()
+    {
+        ScreenFilterPreset active = ScreenFilterOptions.ParsePreset(_displayFilterPref.Preset);
+        _filterNoneMenuItem.Checked = active == ScreenFilterPreset.None;
+        _filterLcdMenuItem.Checked = active == ScreenFilterPreset.LcdGrid;
+        _filterCrtMenuItem.Checked = active == ScreenFilterPreset.CrtScanlines;
+        _filterWarmPaperMenuItem.Checked = active == ScreenFilterPreset.WarmPaper;
+        _filterGreenMenuItem.Checked = active == ScreenFilterPreset.GreenPhosphor;
+        _filterAmberMenuItem.Checked = active == ScreenFilterPreset.AmberPhosphor;
+        _filterCustomSkslMenuItem.Checked = active == ScreenFilterPreset.CustomSksl;
+
+        for (int i = 0; i < _filterIntensityItems.Length; i++)
+        {
+            float v = (float)_filterIntensityItems[i].Tag!;
+            _filterIntensityItems[i].Checked = MathF.Abs(_displayFilterPref.Intensity - v) < 0.05f;
+        }
+
+        for (int i = 0; i < _filterPixelScaleItems.Length; i++)
+        {
+            float v = (float)_filterPixelScaleItems[i].Tag!;
+            _filterPixelScaleItems[i].Checked = MathF.Abs(_displayFilterPref.PixelScale - v) < 0.25f;
+        }
+    }
+
+    private void OnLoadCustomSkslClick(object? sender, EventArgs e)
+    {
+        using var ofd = new OpenFileDialog
+        {
+            Title = StandaloneInputLocalization.Get("standalone.dialog.customSksl.title"),
+            Filter = StandaloneInputLocalization.Get("standalone.dialog.customSksl.filter"),
+            CheckFileExists = true,
+        };
+
+        if (ofd.ShowDialog(this) != DialogResult.OK)
+        {
+            return;
+        }
+
+        try
+        {
+            string source = File.ReadAllText(ofd.FileName);
+            if (!ScreenFilterPipeline.TryValidateSksl(source, out string? error))
+            {
+                MessageBox.Show(
+                    this,
+                    StandaloneInputLocalization.Format("standalone.dialog.customSksl.errorBody", ofd.FileName, error ?? string.Empty),
+                    StandaloneInputLocalization.Get("standalone.dialog.customSksl.errorTitle"),
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Warning);
+                return;
+            }
+
+            ApplyScreenFilterPreset(ScreenFilterPreset.CustomSksl, customSkslPath: ofd.FileName, persist: true);
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(
+                this,
+                StandaloneInputLocalization.Format("standalone.dialog.customSksl.errorBody", ofd.FileName, ex.Message),
+                StandaloneInputLocalization.Get("standalone.dialog.customSksl.errorTitle"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Warning);
+        }
+    }
+
+    private void OnExternalDebugToolMutatedEngine()
+    {
+        if (IsDisposed || Disposing) return;
+        _skiaView.Invalidate();
+        OnEngineContentUpdated();
+        UpdateUndoMenuState(_session?.Engine);
+        if (_variableEditorForm is { Visible: true, IsDisposed: false })
+        {
+            _variableEditorForm.RefreshAll();
+        }
+    }
+
     private void OnShowDebugLogClick(object? sender, EventArgs e)
     {
         if (_debugConsoleForm is null || _debugConsoleForm.IsDisposed)
         {
             _debugConsoleForm = new DebugConsoleForm();
+            _debugConsoleForm.EngineMutated += OnExternalDebugToolMutatedEngine;
+            _debugConsoleForm.UndoRequested += () => OnUndoLastInputClick(this, EventArgs.Empty);
+            _debugConsoleForm.OpenVariableEditorRequested += () => OnShowVariableEditorClick(this, EventArgs.Empty);
             Rectangle wa = Screen.FromControl(this).WorkingArea;
             int x = Math.Clamp(Right + 8, wa.Left, Math.Max(wa.Left, wa.Right - _debugConsoleForm.Width));
             int y = Math.Clamp(Top, wa.Top, Math.Max(wa.Top, wa.Bottom - _debugConsoleForm.Height));
@@ -118,6 +248,29 @@ public sealed partial class MainForm
 
         _debugConsoleForm.BringToFront();
         _debugConsoleForm.Activate();
+    }
+
+    private void OnShowVariableEditorClick(object? sender, EventArgs e)
+    {
+        if (_variableEditorForm is null || _variableEditorForm.IsDisposed)
+        {
+            _variableEditorForm = new VariableEditorForm();
+            _variableEditorForm.EngineMutated += OnExternalDebugToolMutatedEngine;
+            _variableEditorForm.UndoRequested += () => OnUndoLastInputClick(this, EventArgs.Empty);
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            int x = Math.Clamp(Left + 48, wa.Left, Math.Max(wa.Left, wa.Right - _variableEditorForm.Width));
+            int y = Math.Clamp(Top + 48, wa.Top, Math.Max(wa.Top, wa.Bottom - _variableEditorForm.Height));
+            _variableEditorForm.Location = new Point(x, y);
+        }
+
+        _variableEditorForm.AttachSession(_session);
+        if (!_variableEditorForm.Visible)
+        {
+            _variableEditorForm.Show(this);
+        }
+
+        _variableEditorForm.BringToFront();
+        _variableEditorForm.Activate();
     }
 
     private void OnShowRuntimeInfoClick(object? sender, EventArgs e)

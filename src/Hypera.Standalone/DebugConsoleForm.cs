@@ -12,18 +12,21 @@ namespace Hypera.Standalone;
 /// </summary>
 public sealed class DebugConsoleForm : Form
 {
-    private static readonly string[] s_logCategories = ["ALL", "DEBUGPRINT", "FONT", "VFS", "GFX", "IO", "INIT", "FAULT", "EVAL"];
+    private static readonly string[] s_logCategories = ["ALL", "DEBUGPRINT", "FONT", "VFS", "GFX", "IO", "INIT", "FAULT", "EVAL", "INSPECT"];
 
     private readonly Label _telemetryLabel;
     private readonly Label _catLabel;
     private readonly ComboBox _categoryCombo;
     private readonly Label _filterLabel;
     private readonly TextBox _filterTextBox;
+    private readonly Button _varEditorBtn;
+    private readonly Button _undoBtn;
     private readonly Button _copyBtn;
     private readonly Button _saveBtn;
     private readonly Button _clearBtn;
     private readonly TextBox _logTextBox;
     private readonly Label _evalPrompt;
+    private readonly CheckBox _autoUndoCheck;
     private readonly Button _evalBtn;
     private readonly TextBox _evalTextBox;
     private readonly System.Windows.Forms.Timer _refreshTimer;
@@ -34,6 +37,10 @@ public sealed class DebugConsoleForm : Form
     private readonly Icon? _defaultWindowIcon;
     private int _evalHistoryCursor = -1;
     private bool _updatingCategoryCombo;
+
+    public event Action? EngineMutated;
+    public event Action? UndoRequested;
+    public event Action? OpenVariableEditorRequested;
 
     public DebugConsoleForm()
     {
@@ -110,6 +117,29 @@ public sealed class DebugConsoleForm : Form
         };
         _filterTextBox.TextChanged += (_, _) => RebuildLogDisplay();
 
+        _varEditorBtn = CreateToolButton(Color.FromArgb(88, 72, 134));
+        _varEditorBtn.Click += (_, _) => OpenVariableEditorRequested?.Invoke();
+
+        _undoBtn = CreateToolButton(Color.FromArgb(148, 92, 30));
+        _undoBtn.Enabled = false;
+        _undoBtn.Click += (_, _) =>
+        {
+            if (_session?.Engine.CanUndo == true)
+            {
+                if (UndoRequested is not null)
+                {
+                    UndoRequested.Invoke();
+                }
+                else
+                {
+                    _session.Engine.TryUndo();
+                    EngineMutated?.Invoke();
+                }
+
+                UpdateTelemetry();
+            }
+        };
+
         _copyBtn = CreateToolButton(Color.FromArgb(44, 96, 128));
         _copyBtn.Click += OnCopyAllClick;
 
@@ -119,9 +149,9 @@ public sealed class DebugConsoleForm : Form
         _clearBtn = CreateToolButton(Color.FromArgb(92, 54, 54));
         _clearBtn.Click += OnClearLogClick;
 
-        toolbar.Controls.AddRange([_catLabel, _categoryCombo, _filterLabel, _filterTextBox, _copyBtn, _saveBtn, _clearBtn]);
+        toolbar.Controls.AddRange([_catLabel, _categoryCombo, _filterLabel, _filterTextBox, _varEditorBtn, _undoBtn, _copyBtn, _saveBtn, _clearBtn]);
 
-        // 3. Center scrollable monospace log output
+        // 3. Resizable layout: scrollable monospace log output + bottom multi-line Side Console ERB block editor
         _logTextBox = new TextBox
         {
             Dock = DockStyle.Fill,
@@ -135,37 +165,70 @@ public sealed class DebugConsoleForm : Form
             Font = new Font("Consolas", 9.5f, FontStyle.Regular),
         };
 
-        // 4. Bottom interactive ERB expression evaluator bar
-        var evalPanel = new Panel
+        var splitter = new Splitter
         {
             Dock = DockStyle.Bottom,
-            Height = 32,
-            Padding = new Padding(6, 4, 6, 4),
+            Height = 5,
+            MinExtra = 120,
+            MinSize = 80,
+            BackColor = Color.FromArgb(44, 50, 62),
+        };
+
+        // 4. Bottom Side Console panel (single-line expression OR multi-line ERB block)
+        var sideConsolePanel = new Panel
+        {
+            Dock = DockStyle.Bottom,
+            Height = 165,
+            BackColor = Color.FromArgb(20, 22, 28),
+        };
+
+        var evalHeaderPanel = new Panel
+        {
+            Dock = DockStyle.Top,
+            Height = 30,
+            Padding = new Padding(6, 3, 6, 3),
             BackColor = Color.FromArgb(26, 28, 34),
         };
 
         _evalPrompt = new Label
         {
-            Dock = DockStyle.Left,
-            Width = 56,
+            Dock = DockStyle.Fill,
             TextAlign = ContentAlignment.MiddleLeft,
             ForeColor = Color.FromArgb(118, 220, 164),
-            Font = new Font("Consolas", 9.5f, FontStyle.Bold),
+            Font = new Font("Consolas", 9f, FontStyle.Bold),
+        };
+
+        _autoUndoCheck = new CheckBox
+        {
+            Dock = DockStyle.Right,
+            AutoSize = true,
+            Checked = true,
+            ForeColor = Color.FromArgb(204, 212, 224),
+            Padding = new Padding(8, 2, 8, 0),
         };
 
         _evalBtn = new Button
         {
             Dock = DockStyle.Right,
-            Width = 68,
+            Width = 78,
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(46, 118, 84),
             ForeColor = Color.White,
         };
         _evalBtn.Click += (_, _) => ExecuteEvalExpression();
 
+        evalHeaderPanel.Controls.Add(_evalPrompt);
+        evalHeaderPanel.Controls.Add(_autoUndoCheck);
+        evalHeaderPanel.Controls.Add(_evalBtn);
+
         _evalTextBox = new TextBox
         {
             Dock = DockStyle.Fill,
+            Multiline = true,
+            AcceptsReturn = true,
+            AcceptsTab = true,
+            ScrollBars = ScrollBars.Vertical,
+            WordWrap = false,
             BackColor = Color.FromArgb(14, 16, 20),
             ForeColor = Color.FromArgb(236, 240, 246),
             BorderStyle = BorderStyle.FixedSingle,
@@ -173,12 +236,12 @@ public sealed class DebugConsoleForm : Form
         };
         _evalTextBox.KeyDown += OnEvalKeyDown;
 
-        evalPanel.Controls.Add(_evalTextBox);
-        evalPanel.Controls.Add(_evalPrompt);
-        evalPanel.Controls.Add(_evalBtn);
+        sideConsolePanel.Controls.Add(_evalTextBox);
+        sideConsolePanel.Controls.Add(evalHeaderPanel);
 
         Controls.Add(_logTextBox);
-        Controls.Add(evalPanel);
+        Controls.Add(splitter);
+        Controls.Add(sideConsolePanel);
         Controls.Add(toolbar);
         Controls.Add(_telemetryLabel);
 
@@ -200,16 +263,17 @@ public sealed class DebugConsoleForm : Form
         Text = StandaloneInputLocalization.Get("standalone.debug.title");
         _catLabel.Text = StandaloneInputLocalization.Get("standalone.debug.category");
         _filterLabel.Text = StandaloneInputLocalization.Get("standalone.debug.filter");
+        _varEditorBtn.Text = StandaloneInputLocalization.Get("standalone.debug.openVarEditor");
+        _undoBtn.Text = StandaloneInputLocalization.Get("standalone.debug.undo");
         _copyBtn.Text = StandaloneInputLocalization.Get("standalone.debug.copyAll");
         _saveBtn.Text = StandaloneInputLocalization.Get("standalone.debug.save");
         _clearBtn.Text = StandaloneInputLocalization.Get("standalone.debug.clear");
-        _evalPrompt.Text = StandaloneInputLocalization.Get("standalone.debug.evalPrompt");
-        Size promptSize = TextRenderer.MeasureText(_evalPrompt.Text, _evalPrompt.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-        _evalPrompt.Width = Math.Max(56, promptSize.Width + 10);
+        _evalPrompt.Text = StandaloneInputLocalization.Get("standalone.debug.sideConsolePrompt");
+        _autoUndoCheck.Text = StandaloneInputLocalization.Get("standalone.debug.autoUndo");
         _evalBtn.Text = StandaloneInputLocalization.Get("standalone.debug.evalRun");
         Size runSize = TextRenderer.MeasureText(_evalBtn.Text, _evalBtn.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-        _evalBtn.Width = Math.Max(68, runSize.Width + 20);
-        _evalTextBox.PlaceholderText = StandaloneInputLocalization.Get("standalone.debug.evalPlaceholder");
+        _evalBtn.Width = Math.Max(74, runSize.Width + 22);
+        _evalTextBox.PlaceholderText = StandaloneInputLocalization.Get("standalone.debug.evalPlaceholderMulti");
 
         string allLabel = StandaloneInputLocalization.Get("standalone.debug.categoryAll");
         if (_categoryCombo.Items.Count > 0 && !string.Equals(_categoryCombo.Items[0]?.ToString(), allLabel, StringComparison.Ordinal))
@@ -367,11 +431,13 @@ public sealed class DebugConsoleForm : Form
     {
         if (_session is null)
         {
+            _undoBtn.Enabled = false;
             _telemetryLabel.Text = StandaloneInputLocalization.Get("standalone.debug.noSession");
             return;
         }
 
         EmueraEngine e = _session.Engine;
+        _undoBtn.Enabled = e.CanUndo;
         string topFrame = e.CallStack.Count > 0
             ? $"@{e.CallStack[^1].FunctionName}"
             : StandaloneInputLocalization.Get("standalone.debug.telemetryIdle");
@@ -389,20 +455,22 @@ public sealed class DebugConsoleForm : Form
 
     private void OnEvalKeyDown(object? sender, KeyEventArgs e)
     {
-        if (e.KeyCode == Keys.Enter)
+        bool isMultiLine = _evalTextBox.Text.Contains('\n');
+        if (e.KeyCode == Keys.Enter && (e.Control || (!e.Shift && !isMultiLine)))
         {
             ExecuteEvalExpression();
             e.SuppressKeyPress = true;
             e.Handled = true;
         }
-        else if (e.KeyCode == Keys.Up && _evalHistory.Count > 0)
+        else if (e.KeyCode == Keys.Up && _evalHistory.Count > 0 && (e.Control || !isMultiLine))
         {
             _evalHistoryCursor = _evalHistoryCursor < 0 ? _evalHistory.Count - 1 : Math.Max(0, _evalHistoryCursor - 1);
             _evalTextBox.Text = _evalHistory[_evalHistoryCursor];
             _evalTextBox.SelectionStart = _evalTextBox.TextLength;
+            e.SuppressKeyPress = true;
             e.Handled = true;
         }
-        else if (e.KeyCode == Keys.Down && _evalHistory.Count > 0 && _evalHistoryCursor >= 0)
+        else if (e.KeyCode == Keys.Down && _evalHistory.Count > 0 && _evalHistoryCursor >= 0 && (e.Control || !isMultiLine))
         {
             _evalHistoryCursor++;
             if (_evalHistoryCursor >= _evalHistory.Count)
@@ -416,31 +484,53 @@ public sealed class DebugConsoleForm : Form
                 _evalTextBox.SelectionStart = _evalTextBox.TextLength;
             }
 
+            e.SuppressKeyPress = true;
             e.Handled = true;
         }
     }
 
     private void ExecuteEvalExpression()
     {
-        string expr = _evalTextBox.Text.Trim();
-        if (expr.Length == 0 || _session is null)
+        string code = _evalTextBox.Text.Trim();
+        if (code.Length == 0 || _session is null)
         {
             return;
         }
 
-        if (_evalHistory.Count == 0 || !string.Equals(_evalHistory[^1], expr, StringComparison.Ordinal))
+        if (_evalHistory.Count == 0 || !string.Equals(_evalHistory[^1], code, StringComparison.Ordinal))
         {
-            _evalHistory.Add(expr);
+            _evalHistory.Add(code);
         }
 
         _evalHistoryCursor = -1;
         _evalTextBox.Clear();
 
-        bool ok = _session.Engine.TryEvaluateDebugExpression(expr, out string result);
-        _session.Engine.RecordDiagnostic(
-            "EVAL",
-            ok ? $"{expr}  =>  {result}" : $"{expr}  =>  {result}",
-            includeCallerLocation: false);
+        SideConsoleExecutionResult res = _session.Engine.ExecuteSideConsole(
+            code,
+            maxInstructions: 200_000,
+            captureUndoCheckpoint: _autoUndoCheck.Checked);
+
+        if (res.ExecutedAsBlock)
+        {
+            if (res.Success)
+            {
+                string summary = string.IsNullOrWhiteSpace(res.OutputText)
+                    ? "[OK] Block completed."
+                    : $"[OK] Block output:{Environment.NewLine}{res.OutputText}";
+                _session.Engine.RecordDiagnostic("EVAL", summary, includeCallerLocation: false);
+            }
+            else if (!string.IsNullOrWhiteSpace(res.ErrorMessage))
+            {
+                _session.Engine.RecordDiagnostic("EVAL", $"[ERR] {res.ErrorMessage}", includeCallerLocation: false);
+            }
+        }
+        else if (!res.Success && !string.IsNullOrWhiteSpace(res.ErrorMessage))
+        {
+            _session.Engine.RecordDiagnostic("EVAL", $"[ERR] {res.ErrorMessage}", includeCallerLocation: false);
+        }
+
+        UpdateTelemetry();
+        EngineMutated?.Invoke();
     }
 
     private void OnCopyAllClick(object? sender, EventArgs e)

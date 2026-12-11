@@ -173,7 +173,10 @@ public partial class HyperaSkiaControl
                 }
             }
 
-            _engineCompositor ??= new SkiaFrameCompositor(engine.Fonts, engine.Glyphs);
+            _engineCompositor ??= new SkiaFrameCompositor(engine.Fonts, engine.Glyphs)
+            {
+                ScreenFilter = _screenFilter,
+            };
             _engineCompositor.RenderScene(
                 e.Surface.Canvas,
                 e.Info.Width,

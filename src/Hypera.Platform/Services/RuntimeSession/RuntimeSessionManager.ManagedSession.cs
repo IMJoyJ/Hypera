@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Threading.Channels;
 using Hypera.Rendering;
 using Hypera.Runtime;
+using Hypera.Runtime.Inspection;
 using MinorShift.Emuera.Runtime.Utils.PluginSystem;
 
 namespace Hypera.Platform.Services;
@@ -99,6 +100,7 @@ public sealed partial class RuntimeSessionManager
         public bool AutoRollbackOnError { get; }
         public int MaxStepInstructionsPerTurn { get; set; }
         public SemaphoreSlim Gate { get; } = new(1, 1);
+        public VariableScanSession Scanner { get; } = new();
 
         public bool IsDisposed => Volatile.Read(ref _disposed);
 

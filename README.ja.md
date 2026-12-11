@@ -109,7 +109,7 @@
 | [`tests/Hypera.Mcp.Tests`](tests/Hypera.Mcp.Tests) | `net10.0` (xUnit) | `Hypera.Mcp` セッション管理、CoW 隔離ストレージ、14 MCP ツールおよび `.hss` スナップショット往復テスト |
 | [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 描画、ゲームパッド操作／仮想マウス、B 長押しスキップ、3 言語 OSK／IME ダイアログ、音声および `.hss` シリアライズ回帰テスト |
 
-内部バイナリ形式（`.heb` / `.hep` v1-v2 / `.hss` レイアウト、命令エンコーディング、Z-order 描画パイプライン）の詳細は [`docs/architecture.md`](docs/architecture.md) を参照してください。
+内部バイナリ形式（`.heb` / `.hep` v1-v2 / `.hss` レイアウト、命令エンコーディング、Z-order 描画パイプライン）の詳細は [`docs/architecture.md`](docs/architecture.md) を、今後のロードマップおよびネイティブプラグイン／標準ライブラリ設計は [`docs/Roadmap.md`](docs/Roadmap.md) を参照してください。
 
 ---
 

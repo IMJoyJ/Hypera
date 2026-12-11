@@ -421,7 +421,10 @@ public sealed partial class MainForm
             _loadingProgressBar.Value = 100;
             _session = session;
             _debugConsoleForm?.AttachSession(session);
+            _variableEditorForm?.AttachSession(session);
             ApplySessionWindowSettings(session);
+            _displayFilterPref = WindowStatePreferenceStore.LoadConfig(_windowPrefPath).DisplayFilter ?? DisplayFilterPreference.Default;
+            ApplyCurrentDisplayFilterPreference(persist: false);
 
             HideLoadingOverlay();
             _isLoading = false;

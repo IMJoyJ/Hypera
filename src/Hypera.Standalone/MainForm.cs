@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Windows.Forms;
 using Hypera.Configuration;
 using Hypera.Input.Models;
+using Hypera.Rendering;
 using Hypera.Views.WinForms;
 
 namespace Hypera.Standalone;
@@ -32,9 +33,22 @@ public sealed partial class MainForm : Form
     private readonly ToolStripMenuItem _scrollBottomMenuItem;
     private readonly ToolStripMenuItem _resetSizeMenuItem;
     private readonly ToolStripMenuItem _fullscreenMenuItem;
+    private readonly ToolStripMenuItem _screenFilterMenu;
+    private readonly ToolStripMenuItem _filterNoneMenuItem;
+    private readonly ToolStripMenuItem _filterLcdMenuItem;
+    private readonly ToolStripMenuItem _filterCrtMenuItem;
+    private readonly ToolStripMenuItem _filterWarmPaperMenuItem;
+    private readonly ToolStripMenuItem _filterGreenMenuItem;
+    private readonly ToolStripMenuItem _filterAmberMenuItem;
+    private readonly ToolStripMenuItem _filterCustomSkslMenuItem;
+    private readonly ToolStripMenuItem _filterIntensityMenu;
+    private readonly ToolStripMenuItem[] _filterIntensityItems;
+    private readonly ToolStripMenuItem _filterPixelScaleMenu;
+    private readonly ToolStripMenuItem[] _filterPixelScaleItems;
     private readonly ToolStripMenuItem _muteMenuItem;
     private readonly ToolStripMenuItem _debugMenu;
     private readonly ToolStripMenuItem _debugLogMenuItem;
+    private readonly ToolStripMenuItem _variableEditorMenuItem;
     private readonly ToolStripMenuItem _runtimeInfoMenuItem;
     private readonly ToolStripMenuItem _helpMenu;
     private readonly ToolStripMenuItem _aboutMenuItem;
@@ -60,6 +74,8 @@ public sealed partial class MainForm : Form
 
     private StandaloneGameSession? _session;
     private DebugConsoleForm? _debugConsoleForm;
+    private VariableEditorForm? _variableEditorForm;
+    private DisplayFilterPreference _displayFilterPref;
     private readonly Icon? _defaultWindowIcon;
     private Icon? _customWindowIcon;
     private CancellationTokenSource? _loadCts;
@@ -102,6 +118,7 @@ public sealed partial class MainForm : Form
         HyperaHostConfig hostConfig = WindowStatePreferenceStore.LoadConfig(_windowPrefPath);
         _windowPref = hostConfig.Window ?? WindowStatePreference.Default;
         _undoPref = hostConfig.Undo ?? UndoPreference.Default;
+        _displayFilterPref = hostConfig.DisplayFilter ?? DisplayFilterPreference.Default;
         _inputPref = InputPreferenceStore.Load(_windowPrefPath);
         StandaloneInputLocalization.SetLanguage(InputPreferenceStore.LoadUiLanguage(_windowPrefPath));
         _desiredMaximized = _windowPref.IsMaximized;
@@ -194,6 +211,58 @@ public sealed partial class MainForm : Form
             ShowShortcutKeys = true,
             CheckOnClick = false,
         };
+
+        _screenFilterMenu = new ToolStripMenuItem();
+        _filterNoneMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => ApplyScreenFilterPreset(ScreenFilterPreset.None));
+        _filterLcdMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => ApplyScreenFilterPreset(ScreenFilterPreset.LcdGrid));
+        _filterCrtMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => ApplyScreenFilterPreset(ScreenFilterPreset.CrtScanlines));
+        _filterWarmPaperMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => ApplyScreenFilterPreset(ScreenFilterPreset.WarmPaper));
+        _filterGreenMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => ApplyScreenFilterPreset(ScreenFilterPreset.GreenPhosphor));
+        _filterAmberMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => ApplyScreenFilterPreset(ScreenFilterPreset.AmberPhosphor));
+        _filterCustomSkslMenuItem = new ToolStripMenuItem(string.Empty, null, OnLoadCustomSkslClick);
+
+        _filterIntensityMenu = new ToolStripMenuItem();
+        float[] intensityValues = [0.5f, 0.75f, 1.0f];
+        _filterIntensityItems = new ToolStripMenuItem[intensityValues.Length];
+        for (int i = 0; i < intensityValues.Length; i++)
+        {
+            float val = intensityValues[i];
+            _filterIntensityItems[i] = new ToolStripMenuItem($"{(int)MathF.Round(val * 100f)}%", null, (_, _) => ApplyScreenFilterIntensity(val))
+            {
+                Tag = val,
+            };
+            _filterIntensityMenu.DropDownItems.Add(_filterIntensityItems[i]);
+        }
+
+        _filterPixelScaleMenu = new ToolStripMenuItem();
+        float[] pixelScales = [1.0f, 2.0f, 3.0f, 4.0f];
+        _filterPixelScaleItems = new ToolStripMenuItem[pixelScales.Length];
+        for (int i = 0; i < pixelScales.Length; i++)
+        {
+            float val = pixelScales[i];
+            _filterPixelScaleItems[i] = new ToolStripMenuItem($"{val:0}x", null, (_, _) => ApplyScreenFilterPixelScale(val))
+            {
+                Tag = val,
+            };
+            _filterPixelScaleMenu.DropDownItems.Add(_filterPixelScaleItems[i]);
+        }
+
+        _screenFilterMenu.DropDownItems.AddRange(
+        [
+            _filterNoneMenuItem,
+            new ToolStripSeparator(),
+            _filterLcdMenuItem,
+            _filterCrtMenuItem,
+            _filterWarmPaperMenuItem,
+            _filterGreenMenuItem,
+            _filterAmberMenuItem,
+            new ToolStripSeparator(),
+            _filterCustomSkslMenuItem,
+            new ToolStripSeparator(),
+            _filterIntensityMenu,
+            _filterPixelScaleMenu,
+        ]);
+
         _muteMenuItem = new ToolStripMenuItem(string.Empty, null, (_, _) => ToggleMute())
         {
             ShortcutKeys = Keys.Control | Keys.M,
@@ -205,6 +274,8 @@ public sealed partial class MainForm : Form
             _resetSizeMenuItem,
             _fullscreenMenuItem,
             new ToolStripSeparator(),
+            _screenFilterMenu,
+            new ToolStripSeparator(),
             _muteMenuItem,
         ]);
 
@@ -213,8 +284,12 @@ public sealed partial class MainForm : Form
         {
             ShortcutKeys = Keys.F12,
         };
+        _variableEditorMenuItem = new ToolStripMenuItem(string.Empty, null, OnShowVariableEditorClick)
+        {
+            ShortcutKeys = Keys.Control | Keys.Shift | Keys.V,
+        };
         _runtimeInfoMenuItem = new ToolStripMenuItem(string.Empty, null, OnShowRuntimeInfoClick);
-        _debugMenu.DropDownItems.AddRange([_debugLogMenuItem, _runtimeInfoMenuItem]);
+        _debugMenu.DropDownItems.AddRange([_debugLogMenuItem, _variableEditorMenuItem, _runtimeInfoMenuItem]);
 
         _helpMenu = new ToolStripMenuItem();
         _aboutMenuItem = new ToolStripMenuItem(string.Empty, null, OnShowAboutClick);
@@ -566,10 +641,22 @@ public sealed partial class MainForm : Form
         _scrollBottomMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.scrollBottom");
         _resetSizeMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.fitViewport");
         _fullscreenMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.fullscreen");
+        _screenFilterMenu.Text = StandaloneInputLocalization.Get("standalone.menu.view.screenFilter");
+        _filterNoneMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.filter.none");
+        _filterLcdMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.filter.lcdGrid");
+        _filterCrtMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.filter.crtScanlines");
+        _filterWarmPaperMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.filter.warmPaper");
+        _filterGreenMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.filter.greenPhosphor");
+        _filterAmberMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.filter.amberPhosphor");
+        _filterCustomSkslMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.filter.customSksl");
+        _filterIntensityMenu.Text = StandaloneInputLocalization.Get("standalone.menu.view.filter.intensity");
+        _filterPixelScaleMenu.Text = StandaloneInputLocalization.Get("standalone.menu.view.filter.pixelScale");
         _muteMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.view.mute");
+        SyncScreenFilterMenuChecks();
 
         _debugMenu.Text = StandaloneInputLocalization.Get("standalone.menu.debug");
         _debugLogMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.debug.console");
+        _variableEditorMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.debug.variableEditor");
         _runtimeInfoMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.debug.runtimeInfo");
 
         _helpMenu.Text = StandaloneInputLocalization.Get("standalone.menu.help");
@@ -677,6 +764,13 @@ public sealed partial class MainForm : Form
             _debugConsoleForm.DetachAndCleanup();
             _debugConsoleForm.Dispose();
             _debugConsoleForm = null;
+        }
+
+        if (_variableEditorForm is not null && !_variableEditorForm.IsDisposed)
+        {
+            _variableEditorForm.DetachAndCleanup();
+            _variableEditorForm.Dispose();
+            _variableEditorForm = null;
         }
 
         _session?.Dispose();

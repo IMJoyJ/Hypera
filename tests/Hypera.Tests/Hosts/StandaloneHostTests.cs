@@ -173,4 +173,46 @@ public sealed class StandaloneHostTests
             SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
         }
     }
+
+    [Fact]
+    public void HyperaStandalone_TrilingualLocales_HaveIdenticalKeysAndPhaseAEntries()
+    {
+        DirectoryInfo? dir = new(AppContext.BaseDirectory);
+        while (dir is not null && !File.Exists(Path.Combine(dir.FullName, "Hypera.slnx")))
+        {
+            dir = dir.Parent;
+        }
+
+        Assert.NotNull(dir);
+        string localesDir = Path.Combine(dir!.FullName, "src", "Hypera.Standalone", "Locales");
+        string[] codes = ["en", "ja", "zh-CN"];
+        var keySets = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+
+        foreach (string code in codes)
+        {
+            string path = Path.Combine(localesDir, $"{code}.json");
+            Assert.True(File.Exists(path), $"Missing Standalone locale file: {path}");
+            using var doc = System.Text.Json.JsonDocument.Parse(File.ReadAllText(path));
+            var keys = new HashSet<string>(StringComparer.Ordinal);
+            foreach (System.Text.Json.JsonProperty prop in doc.RootElement.EnumerateObject())
+            {
+                if (prop.Value.ValueKind != System.Text.Json.JsonValueKind.String)
+                {
+                    continue;
+                }
+
+                Assert.True(keys.Add(prop.Name), $"Duplicate locale key '{prop.Name}' in {code}.json");
+                Assert.False(string.IsNullOrWhiteSpace(prop.Value.GetString()), $"Empty locale value for '{prop.Name}' in {code}.json");
+            }
+
+            Assert.Contains("standalone.menu.view.filter.lcdGrid", keys);
+            Assert.Contains("standalone.menu.debug.variableEditor", keys);
+            Assert.Contains("standalone.debug.sideConsolePrompt", keys);
+            Assert.Contains("standalone.varEditor.disclaimer", keys);
+            keySets[code] = keys;
+        }
+
+        Assert.True(keySets["en"].SetEquals(keySets["ja"]), "Standalone en.json and ja.json keys differ.");
+        Assert.True(keySets["en"].SetEquals(keySets["zh-CN"]), "Standalone en.json and zh-CN.json keys differ.");
+    }
 }

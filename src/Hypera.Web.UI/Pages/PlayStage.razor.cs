@@ -36,7 +36,22 @@ public partial class PlayStage
     private bool _busy;
     private bool _faultBannerDismissed;
     private string? _lastObservedFaultMessage;
+    private static readonly ScreenFilterPreset[] s_webFilterPresets =
+    [
+        ScreenFilterPreset.None,
+        ScreenFilterPreset.LcdGrid,
+        ScreenFilterPreset.CrtScanlines,
+        ScreenFilterPreset.WarmPaper,
+        ScreenFilterPreset.GreenPhosphor,
+        ScreenFilterPreset.AmberPhosphor,
+    ];
+
+    private const string ScreenFilterStorageKey = "hypera.displayFilter";
+
     private bool _savesDrawerOpen;
+    private bool _devToolsDrawerOpen;
+    private ScreenFilterPreset _screenFilterPreset = ScreenFilterPreset.None;
+    private bool _screenFilterLoaded;
     private bool _muted;
     private int _masterVolume = 100;
 
@@ -73,6 +88,43 @@ public partial class PlayStage
     private long _pendingAckFrameSeq;
     private volatile bool _listenerStopped;
     private bool _disposed;
+
+    private bool CanUseDevTools => Ui.IsLocalSingleUser || Ui.IsAdmin;
+
+    private string StageBoxClass => _screenFilterPreset switch
+    {
+        ScreenFilterPreset.LcdGrid => "hypera-stage-box hypera-filter-lcd",
+        ScreenFilterPreset.CrtScanlines => "hypera-stage-box hypera-filter-crt",
+        ScreenFilterPreset.WarmPaper => "hypera-stage-box hypera-filter-warm-paper",
+        ScreenFilterPreset.GreenPhosphor => "hypera-stage-box hypera-filter-green-phosphor",
+        ScreenFilterPreset.AmberPhosphor => "hypera-stage-box hypera-filter-amber-phosphor",
+        _ => "hypera-stage-box",
+    };
+
+    private string GetFilterLabel(ScreenFilterPreset preset) => preset switch
+    {
+        ScreenFilterPreset.LcdGrid => Ui.T("player.filter.lcdGrid"),
+        ScreenFilterPreset.CrtScanlines => Ui.T("player.filter.crtScanlines"),
+        ScreenFilterPreset.WarmPaper => Ui.T("player.filter.warmPaper"),
+        ScreenFilterPreset.GreenPhosphor => Ui.T("player.filter.greenPhosphor"),
+        ScreenFilterPreset.AmberPhosphor => Ui.T("player.filter.amberPhosphor"),
+        _ => Ui.T("player.filter.none"),
+    };
+
+    private async Task SetScreenFilterPresetAsync(ScreenFilterPreset preset)
+    {
+        _screenFilterPreset = preset;
+        await TryJsVoidAsync("hyperaPlayer.setLocalStorage", ScreenFilterStorageKey, preset.ToString());
+        StateHasChanged();
+    }
+
+    private async Task OnDevToolsEngineMutatedAsync()
+    {
+        if (_activeSessionId != Guid.Empty)
+        {
+            await RefreshRenderStateAsync(_activeSessionId);
+        }
+    }
 
     private string VolumeIcon =>
         _muted || _masterVolume == 0
@@ -176,6 +228,25 @@ public partial class PlayStage
             _hooksRegistered = true;
             _selfRef = DotNetObjectReference.Create(this);
             await TryJsVoidAsync("hyperaPlayer.registerPlayKeyAndFullscreenHooks", _selfRef);
+        }
+
+        if (!_screenFilterLoaded && !_disposed)
+        {
+            _screenFilterLoaded = true;
+            try
+            {
+                string? savedFilter = await Js.InvokeAsync<string?>("hyperaPlayer.getLocalStorage", ScreenFilterStorageKey);
+                ScreenFilterPreset parsed = ScreenFilterOptions.ParsePreset(savedFilter);
+                if (parsed != ScreenFilterPreset.CustomSksl && parsed != _screenFilterPreset)
+                {
+                    _screenFilterPreset = parsed;
+                    StateHasChanged();
+                }
+            }
+            catch
+            {
+                // Ignore localStorage unavailability in restricted contexts
+            }
         }
 
         await EnsureSaveStatesInitializedAfterRenderAsync();

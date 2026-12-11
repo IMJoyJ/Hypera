@@ -1,0 +1,587 @@
+@using System.Globalization
+@using Hypera.Platform.Services
+@using Hypera.Runtime
+@using Hypera.Runtime.Inspection
+@inject UiSessionState Ui
+@inject IRuntimeSessionManager SessionManager
+@inject ISnackbar Snackbar
+
+<div class="pa-3 d-flex flex-column gap-2" style="height: 100%; overflow: hidden;">
+    <div class="d-flex align-center justify-space-between">
+        <MudText Typo="Typo.subtitle1" Style="font-weight: 700;">@Ui.T("devtools.title")</MudText>
+        <div class="d-flex align-center gap-1">
+            <MudButton Variant="Variant.Outlined"
+                       Size="Size.Small"
+                       Color="Color.Warning"
+                       StartIcon="@Icons.Material.Filled.Undo"
+                       Disabled="@(!CanUndo || _busy)"
+                       OnClick="@RequestUndoAsync">
+                @Ui.T("devtools.undo")
+            </MudButton>
+            <MudIconButton Icon="@Icons.Material.Filled.Refresh"
+                           Size="Size.Small"
+                           Disabled="@_busy"
+                           title="@Ui.T("devtools.refresh")"
+                           OnClick="@RefreshAllAsync" />
+        </div>
+    </div>
+
+    <MudAlert Severity="Severity.Warning" Dense="true" Variant="Variant.Outlined" Class="py-1">
+        <MudText Typo="Typo.caption">@Ui.T("devtools.disclaimer")</MudText>
+    </MudAlert>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" ShowCloseIcon="true" CloseIconClicked="@(() => _error = null)">
+            @_error
+        </MudAlert>
+    }
+
+    <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pt-2" Class="flex-grow-1" Style="min-height: 0; overflow: auto;">
+        @* Tab 1: Live Variable Inspector & Editor *@
+        <MudTabPanel Text="@Ui.T("devtools.tabVariables")">
+            <div class="d-flex flex-column gap-2">
+                <div class="d-flex flex-wrap align-center gap-2">
+                    <MudSelect T="VariableInspectorScope"
+                               Label="@Ui.T("devtools.scope")"
+                               Value="_scope"
+                               ValueChanged="@OnScopeChangedAsync"
+                               Dense="true"
+                               Margin="Margin.Dense"
+                               Variant="Variant.Outlined"
+                               Style="min-width: 130px;">
+                        <MudSelectItem Value="VariableInspectorScope.Global">@Ui.T("devtools.scopeGlobal")</MudSelectItem>
+                        <MudSelectItem Value="VariableInspectorScope.Character">@Ui.T("devtools.scopeCharacter")</MudSelectItem>
+                        <MudSelectItem Value="VariableInspectorScope.FunctionLocal">@Ui.T("devtools.scopeLocal")</MudSelectItem>
+                        <MudSelectItem Value="VariableInspectorScope.FunctionStatic">@Ui.T("devtools.scopeStatic")</MudSelectItem>
+                    </MudSelect>
+
+                    @if (_scope == VariableInspectorScope.Character && _characters.Count > 0)
+                    {
+                        <MudSelect T="int?"
+                                   Label="@Ui.T("devtools.character")"
+                                   Value="_selectedCharacterIndex"
+                                   ValueChanged="@OnCharacterChangedAsync"
+                                   Dense="true"
+                                   Margin="Margin.Dense"
+                                   Variant="Variant.Outlined"
+                                   Style="min-width: 170px;">
+                            @foreach (CharacterRosterEntry c in _characters)
+                            {
+                                string nm = string.IsNullOrWhiteSpace(c.CallName) ? c.Name : c.CallName;
+                                string role = c.IsTarget ? " [T]" : c.IsMaster ? " [M]" : string.Empty;
+                                <MudSelectItem T="int?" Value="@((int?)c.Index)">@($"[{c.Index}] {nm} (NO.{c.No}){role}")</MudSelectItem>
+                            }
+                        </MudSelect>
+                    }
+                </div>
+
+                <div class="d-flex flex-wrap align-center gap-2">
+                    <MudTextField T="string"
+                                  Value="_search"
+                                  ValueChanged="@OnSearchChangedAsync"
+                                  Placeholder="@Ui.T("devtools.search")"
+                                  Variant="Variant.Outlined"
+                                  Margin="Margin.Dense"
+                                  Immediate="true"
+                                  DebounceInterval="200"
+                                  Style="flex: 1 1 180px;" />
+                    <MudCheckBox T="bool"
+                                 Value="_nonDefaultOnly"
+                                 ValueChanged="@OnNonDefaultChangedAsync"
+                                 Dense="true"
+                                 Label="@Ui.T("devtools.nonDefaultOnly")" />
+                    <MudCheckBox T="bool"
+                                 Value="_includeReadOnly"
+                                 ValueChanged="@OnReadOnlyChangedAsync"
+                                 Dense="true"
+                                 Label="@Ui.T("devtools.includeReadOnly")" />
+                </div>
+
+                @if (_summaries.Count > 0)
+                {
+                    <MudSelect T="string"
+                               Label="@Ui.T("devtools.tabVariables")"
+                               Value="_selectedVarKey"
+                               ValueChanged="@OnSelectedVarChangedAsync"
+                               Dense="true"
+                               Margin="Margin.Dense"
+                               Variant="Variant.Outlined">
+                        @foreach (VariableSummaryEntry s in _summaries.Take(200))
+                        {
+                            string key = BuildSummaryKey(s);
+                            string shape = s.Dimensions.Length == 0 ? "scalar" : string.Join("x", s.Dimensions);
+                            string label = $"{s.Name} [{s.ValueKind} {shape}] ({s.NonDefaultCount}){(string.IsNullOrEmpty(s.PreviewValue) ? string.Empty : $" = {s.PreviewValue}")}";
+                            <MudSelectItem T="string" Value="@key">@label</MudSelectItem>
+                        }
+                    </MudSelect>
+                }
+
+                @if (_page is not null)
+                {
+                    <div class="d-flex flex-column gap-1" style="max-height: 44vh; overflow-y: auto;">
+                        @foreach (VariableElementEntry elem in _page.Entries)
+                        {
+                            string rowKey = elem.CoordinateDisplay;
+                            string draft = _editDrafts.TryGetValue(rowKey, out string? existing) ? existing : elem.FormattedValue;
+                            <div class="d-flex align-center gap-2 pa-1" style="border-bottom: 1px solid var(--mud-palette-divider);">
+                                <div class="d-flex flex-column" style="min-width: 135px; max-width: 185px;">
+                                    <code style="font-size: 0.78rem;">@elem.CoordinateDisplay</code>
+                                    @if (!string.IsNullOrWhiteSpace(elem.SemanticLabel))
+                                    {
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary">@elem.SemanticLabel</MudText>
+                                    }
+                                </div>
+                                <MudTextField T="string"
+                                              Value="@draft"
+                                              ValueChanged="@(v => _editDrafts[rowKey] = v)"
+                                              Disabled="@elem.IsReadOnly"
+                                              Variant="Variant.Outlined"
+                                              Margin="Margin.Dense"
+                                              Class="flex-grow-1"
+                                              Style="font-family: monospace; font-size: 0.8rem;" />
+                                @if (!elem.IsReadOnly)
+                                {
+                                    <MudButton Variant="Variant.Filled"
+                                               Color="Color.Primary"
+                                               Size="Size.Small"
+                                               Disabled="@_busy"
+                                               OnClick="@(() => CommitElementEditAsync(elem, rowKey))">
+                                        @Ui.T("devtools.apply")
+                                    </MudButton>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </MudTabPanel>
+
+        @* Tab 2: Value Scanner *@
+        <MudTabPanel Text="@Ui.T("devtools.tabScanner")">
+            <div class="d-flex flex-column gap-2">
+                <div class="d-flex flex-wrap align-center gap-2">
+                    <MudSelect T="VariableScanMode"
+                               Label="@Ui.T("devtools.scanMode")"
+                               @bind-Value="_scanMode"
+                               Dense="true"
+                               Margin="Margin.Dense"
+                               Variant="Variant.Outlined"
+                               Style="min-width: 145px;">
+                        <MudSelectItem Value="VariableScanMode.ExactInt">Exact Int</MudSelectItem>
+                        <MudSelectItem Value="VariableScanMode.RangeInt">Int Range</MudSelectItem>
+                        <MudSelectItem Value="VariableScanMode.ExactReal">Exact Real</MudSelectItem>
+                        <MudSelectItem Value="VariableScanMode.ContainsText">Contains Text</MudSelectItem>
+                        <MudSelectItem Value="VariableScanMode.ExactText">Exact Text</MudSelectItem>
+                        <MudSelectItem Value="VariableScanMode.Increased">Increased</MudSelectItem>
+                        <MudSelectItem Value="VariableScanMode.Decreased">Decreased</MudSelectItem>
+                        <MudSelectItem Value="VariableScanMode.Changed">Changed</MudSelectItem>
+                        <MudSelectItem Value="VariableScanMode.Unchanged">Unchanged</MudSelectItem>
+                    </MudSelect>
+
+                    @if (ScanNeedsValue)
+                    {
+                        <MudTextField T="string"
+                                      Label="@Ui.T("devtools.scanValue")"
+                                      @bind-Value="_scanValue"
+                                      Variant="Variant.Outlined"
+                                      Margin="Margin.Dense"
+                                      Style="flex: 1 1 110px;" />
+                    }
+                    @if (_scanMode == VariableScanMode.RangeInt)
+                    {
+                        <MudTextField T="string"
+                                      Label="@Ui.T("devtools.scanMax")"
+                                      @bind-Value="_scanMaxValue"
+                                      Variant="Variant.Outlined"
+                                      Margin="Margin.Dense"
+                                      Style="width: 96px;" />
+                    }
+                </div>
+
+                <div class="d-flex flex-wrap gap-1">
+                    <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="@_busy"
+                               OnClick="@(() => RunScanAsync(SessionVariableScanAction.FirstScan))">@Ui.T("devtools.scanFirst")</MudButton>
+                    <MudButton Variant="Variant.Filled" Color="Color.Secondary" Size="Size.Small" Disabled="@(_busy || _scanResult is null)"
+                               OnClick="@(() => RunScanAsync(SessionVariableScanAction.NextScan))">@Ui.T("devtools.scanNext")</MudButton>
+                    <MudButton Variant="Variant.Outlined" Color="Color.Info" Size="Size.Small" Disabled="@_busy"
+                               OnClick="@(() => RunScanAsync(SessionVariableScanAction.CaptureBaseline))">@Ui.T("devtools.scanBaseline")</MudButton>
+                    <MudButton Variant="Variant.Text" Color="Color.Error" Size="Size.Small" Disabled="@_busy"
+                               OnClick="@(() => RunScanAsync(SessionVariableScanAction.Reset))">@Ui.T("devtools.scanReset")</MudButton>
+                </div>
+
+                @if (_scanResult is not null)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Info">
+                        @Ui.T("devtools.scanMatches", _scanResult.TotalMatches.ToString(CultureInfo.InvariantCulture))
+                    </MudText>
+                    <div class="d-flex flex-column gap-1" style="max-height: 44vh; overflow-y: auto;">
+                        @foreach (VariableScanCandidate c in _scanResult.Candidates.Take(120))
+                        {
+                            string key = "scan:" + c.CoordinateDisplay;
+                            string draft = _editDrafts.TryGetValue(key, out string? existing) ? existing : c.CurrentValue;
+                            <div class="d-flex align-center gap-2 pa-1" style="border-bottom: 1px solid var(--mud-palette-divider);">
+                                <div class="d-flex flex-column" style="min-width: 145px;">
+                                    <code style="font-size: 0.78rem;">@c.CoordinateDisplay</code>
+                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                        @($"{c.CharacterLabel} {c.SemanticLabel} (prev: {c.PreviousValue})".Trim())
+                                    </MudText>
+                                </div>
+                                <MudTextField T="string"
+                                              Value="@draft"
+                                              ValueChanged="@(v => _editDrafts[key] = v)"
+                                              Variant="Variant.Outlined"
+                                              Margin="Margin.Dense"
+                                              Class="flex-grow-1"
+                                              Style="font-family: monospace; font-size: 0.8rem;" />
+                                <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="@_busy"
+                                           OnClick="@(() => CommitScanCandidateEditAsync(c, key))">
+                                    @Ui.T("devtools.apply")
+                                </MudButton>
+                            </div>
+                        }
+                    </div>
+                }
+            </div>
+        </MudTabPanel>
+
+        @* Tab 3: Multi-Line ERB Side Console *@
+        <MudTabPanel Text="@Ui.T("devtools.tabSideConsole")">
+            <div class="d-flex flex-column gap-2">
+                <MudText Typo="Typo.caption" Color="Color.Secondary">@Ui.T("devtools.sideConsoleHint")</MudText>
+                <MudTextField T="string"
+                              @bind-Value="_sideConsoleCode"
+                              Lines="8"
+                              Variant="Variant.Outlined"
+                              Placeholder="FOR LOCAL, 0, CHARANUM&#10;    BASE:LOCAL:0 = MAXBASE:LOCAL:0&#10;NEXT"
+                              Style="font-family: Consolas, monospace; font-size: 0.82rem;" />
+                <div class="d-flex align-center justify-space-between">
+                    <MudCheckBox T="bool" @bind-Value="_autoUndo" Dense="true" Label="@Ui.T("devtools.autoUndo")" />
+                    <div class="d-flex gap-1">
+                        <MudButton Variant="Variant.Text" Size="Size.Small" OnClick="@(() => _sideConsoleCode = string.Empty)">
+                            @Ui.T("devtools.clearCode")
+                        </MudButton>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="@(_busy || string.IsNullOrWhiteSpace(_sideConsoleCode))"
+                                   OnClick="@RunSideConsoleAsync">
+                            @Ui.T("devtools.runCode")
+                        </MudButton>
+                    </div>
+                </div>
+
+                @if (_lastConsoleResult is not null)
+                {
+                    <MudAlert Severity="@(_lastConsoleResult.Success ? Severity.Success : Severity.Error)" Dense="true" Variant="Variant.Outlined">
+                        <pre style="margin: 0; white-space: pre-wrap; font-family: Consolas, monospace; font-size: 0.78rem; max-height: 220px; overflow-y: auto;">@FormatConsoleResult(_lastConsoleResult)</pre>
+                    </MudAlert>
+                }
+            </div>
+        </MudTabPanel>
+    </MudTabs>
+</div>
+
+@code {
+    [Parameter] public Guid SessionId { get; set; }
+    [Parameter] public Guid UserId { get; set; }
+    [Parameter] public bool CanUndo { get; set; }
+    [Parameter] public EventCallback OnEngineMutated { get; set; }
+    [Parameter] public EventCallback OnUndoRequested { get; set; }
+
+    private Guid _loadedSessionId;
+    private bool _busy;
+    private string? _error;
+
+    private VariableInspectorScope _scope = VariableInspectorScope.Global;
+    private int? _selectedCharacterIndex;
+    private string _search = string.Empty;
+    private bool _nonDefaultOnly = true;
+    private bool _includeReadOnly;
+
+    private IReadOnlyList<CharacterRosterEntry> _characters = [];
+    private IReadOnlyList<VariableSummaryEntry> _summaries = [];
+    private string? _selectedVarKey;
+    private VariableElementsPage? _page;
+    private readonly Dictionary<string, string> _editDrafts = new(StringComparer.Ordinal);
+
+    private VariableScanMode _scanMode = VariableScanMode.ExactInt;
+    private string _scanValue = string.Empty;
+    private string _scanMaxValue = string.Empty;
+    private VariableScanResult? _scanResult;
+
+    private string _sideConsoleCode = string.Empty;
+    private bool _autoUndo = true;
+    private SideConsoleExecutionResult? _lastConsoleResult;
+
+    private bool ScanNeedsValue => _scanMode is VariableScanMode.ExactInt or VariableScanMode.RangeInt
+        or VariableScanMode.ExactReal or VariableScanMode.ContainsText or VariableScanMode.ExactText;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (SessionId != Guid.Empty && SessionId != _loadedSessionId)
+        {
+            _loadedSessionId = SessionId;
+            _scanResult = null;
+            _lastConsoleResult = null;
+            await RefreshAllAsync();
+        }
+    }
+
+    public async Task RefreshAllAsync()
+    {
+        if (SessionId == Guid.Empty) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            _characters = await SessionManager.GetSessionCharactersAsync(SessionId, UserId);
+            if (_characters.Count > 0 && (!_selectedCharacterIndex.HasValue || _selectedCharacterIndex.Value >= _characters.Count))
+            {
+                CharacterRosterEntry? target = _characters.FirstOrDefault(c => c.IsTarget);
+                _selectedCharacterIndex = target?.Index ?? _characters[0].Index;
+            }
+
+            await ReloadVariablesCoreAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ReloadVariablesCoreAsync()
+    {
+        _summaries = await SessionManager.ListSessionVariablesAsync(
+            SessionId,
+            UserId,
+            scopeFilter: _scope,
+            search: _search,
+            characterIndex: _scope == VariableInspectorScope.Character ? _selectedCharacterIndex : null,
+            includeReadOnly: _includeReadOnly,
+            nonDefaultOnly: _nonDefaultOnly);
+
+        VariableSummaryEntry? active = _summaries.FirstOrDefault(s => BuildSummaryKey(s) == _selectedVarKey)
+            ?? _summaries.FirstOrDefault();
+        _selectedVarKey = active is not null ? BuildSummaryKey(active) : null;
+        _editDrafts.Clear();
+
+        if (active is null)
+        {
+            _page = null;
+            return;
+        }
+
+        _page = await SessionManager.InspectSessionVariableAsync(
+            SessionId,
+            UserId,
+            active.Name,
+            scope: active.Scope,
+            characterIndex: active.Scope == VariableInspectorScope.Character ? _selectedCharacterIndex : null,
+            functionName: active.FunctionName,
+            nonDefaultOnly: _nonDefaultOnly,
+            limit: 100);
+    }
+
+    private async Task OnScopeChangedAsync(VariableInspectorScope next) { _scope = next; await ReloadVariablesCoreAsync(); }
+    private async Task OnCharacterChangedAsync(int? next) { _selectedCharacterIndex = next; await ReloadVariablesCoreAsync(); }
+    private async Task OnSearchChangedAsync(string next) { _search = next ?? string.Empty; await ReloadVariablesCoreAsync(); }
+    private async Task OnNonDefaultChangedAsync(bool next) { _nonDefaultOnly = next; await ReloadVariablesCoreAsync(); }
+    private async Task OnReadOnlyChangedAsync(bool next) { _includeReadOnly = next; await ReloadVariablesCoreAsync(); }
+    private async Task OnSelectedVarChangedAsync(string next) { _selectedVarKey = next; await ReloadVariablesCoreAsync(); }
+
+    private async Task CommitElementEditAsync(VariableElementEntry elem, string draftKey)
+    {
+        string raw = _editDrafts.TryGetValue(draftKey, out string? v) ? v : elem.FormattedValue;
+        _busy = true;
+        _error = null;
+        try
+        {
+            VariableMutationResult res = await SessionManager.SetSessionVariableAsync(
+                SessionId,
+                UserId,
+                elem.Scope,
+                elem.VariableName,
+                elem.Indices,
+                raw,
+                characterIndex: elem.CharacterIndex,
+                functionName: elem.FunctionName,
+                captureUndoCheckpoint: true);
+
+            if (!res.Success)
+            {
+                _error = res.ErrorMessage;
+                return;
+            }
+
+            Snackbar.Add(Ui.T("devtools.editSaved", elem.CoordinateDisplay, res.PreviousValue ?? string.Empty, res.NewValue ?? string.Empty), Severity.Success);
+            await OnEngineMutated.InvokeAsync();
+            await ReloadVariablesCoreAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RunScanAsync(SessionVariableScanAction action)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            if (action == SessionVariableScanAction.Reset)
+            {
+                _scanResult = await SessionManager.ScanSessionVariablesAsync(SessionId, UserId, SessionVariableScanAction.Reset);
+                _scanResult = null;
+                return;
+            }
+
+            VariableScanQuery? query = null;
+            if (action is SessionVariableScanAction.FirstScan or SessionVariableScanAction.NextScan)
+            {
+                long? iv = null;
+                long? imax = null;
+                double? rv = null;
+                string? tv = null;
+
+                if (_scanMode == VariableScanMode.ExactInt)
+                {
+                    if (!long.TryParse(_scanValue.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsed))
+                    {
+                        _error = "Invalid integer value.";
+                        return;
+                    }
+                    iv = parsed;
+                }
+                else if (_scanMode == VariableScanMode.RangeInt)
+                {
+                    if (!long.TryParse(_scanValue.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long lo) ||
+                        !long.TryParse(_scanMaxValue.Trim(), NumberStyles.Integer, CultureInfo.InvariantCulture, out long hi))
+                    {
+                        _error = "Invalid integer range.";
+                        return;
+                    }
+                    iv = Math.Min(lo, hi);
+                    imax = Math.Max(lo, hi);
+                }
+                else if (_scanMode == VariableScanMode.ExactReal)
+                {
+                    if (!double.TryParse(_scanValue.Trim(), NumberStyles.Float, CultureInfo.InvariantCulture, out double parsedR))
+                    {
+                        _error = "Invalid floating-point value.";
+                        return;
+                    }
+                    rv = parsedR;
+                }
+                else if (_scanMode is VariableScanMode.ContainsText or VariableScanMode.ExactText)
+                {
+                    tv = _scanValue;
+                }
+
+                query = new VariableScanQuery(_scanMode, IntValue: iv, IntMaxValue: imax, RealValue: rv, TextValue: tv);
+            }
+
+            _scanResult = await SessionManager.ScanSessionVariablesAsync(SessionId, UserId, action, query, maxResults: 300);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task CommitScanCandidateEditAsync(VariableScanCandidate cand, string draftKey)
+    {
+        string raw = _editDrafts.TryGetValue(draftKey, out string? v) ? v : cand.CurrentValue;
+        _busy = true;
+        _error = null;
+        try
+        {
+            VariableMutationResult res = await SessionManager.SetSessionVariableAsync(
+                SessionId,
+                UserId,
+                cand.Scope,
+                cand.VariableName,
+                cand.Indices,
+                raw,
+                characterIndex: cand.CharacterIndex,
+                functionName: cand.FunctionName,
+                captureUndoCheckpoint: true);
+
+            if (!res.Success)
+            {
+                _error = res.ErrorMessage;
+                return;
+            }
+
+            Snackbar.Add(Ui.T("devtools.editSaved", cand.CoordinateDisplay, res.PreviousValue ?? string.Empty, res.NewValue ?? string.Empty), Severity.Success);
+            await OnEngineMutated.InvokeAsync();
+            _scanResult = await SessionManager.ScanSessionVariablesAsync(SessionId, UserId, SessionVariableScanAction.Refresh);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RunSideConsoleAsync()
+    {
+        if (string.IsNullOrWhiteSpace(_sideConsoleCode)) return;
+        _busy = true;
+        _error = null;
+        try
+        {
+            _lastConsoleResult = await SessionManager.ExecuteSessionSideConsoleAsync(
+                SessionId,
+                UserId,
+                _sideConsoleCode,
+                maxInstructions: 200_000,
+                captureUndoCheckpoint: _autoUndo);
+            await OnEngineMutated.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RequestUndoAsync()
+    {
+        await OnUndoRequested.InvokeAsync();
+        await RefreshAllAsync();
+    }
+
+    private string FormatConsoleResult(SideConsoleExecutionResult res)
+    {
+        if (!res.Success)
+        {
+            return string.IsNullOrWhiteSpace(res.OutputText)
+                ? (res.ErrorMessage ?? "Error")
+                : $"{res.ErrorMessage}\n---\n{res.OutputText}";
+        }
+
+        return string.IsNullOrWhiteSpace(res.OutputText)
+            ? Ui.T("devtools.noOutput")
+            : res.OutputText;
+    }
+
+    private static string BuildSummaryKey(VariableSummaryEntry s) =>
+        $"{s.Scope}|{s.FunctionName}|{s.Name}";
+}
