@@ -290,6 +290,7 @@ public sealed partial class MainForm : Form
         };
         _runtimeInfoMenuItem = new ToolStripMenuItem(string.Empty, null, OnShowRuntimeInfoClick);
         _debugMenu.DropDownItems.AddRange([_debugLogMenuItem, _variableEditorMenuItem, _runtimeInfoMenuItem]);
+        _debugMenu.DropDownItems.AddRange(BuildReplayDebugMenuItems());
 
         _helpMenu = new ToolStripMenuItem();
         _aboutMenuItem = new ToolStripMenuItem(string.Empty, null, OnShowAboutClick);
@@ -538,6 +539,7 @@ public sealed partial class MainForm : Form
         _inputBarPanel.Controls.Add(_inputModeBadgeLabel);
         _inputBarPanel.Controls.Add(_saveSlotStatusLabel);
         _inputBarPanel.Controls.Add(_statusLabel);
+        InitializeReplayBar();
         ApplyLocalization();
         ApplyInputPreferencesToUi();
         UpdateInputBarHeight();
@@ -546,6 +548,7 @@ public sealed partial class MainForm : Form
         // Dock order matters in WinForms: Fill added first, then Top/Bottom
         Controls.Add(_viewportHostPanel);
         Controls.Add(_inputBarPanel);
+        Controls.Add(_replayBarPanel);
         Controls.Add(_menuStrip);
         MainMenuStrip = _menuStrip;
 
@@ -663,6 +666,7 @@ public sealed partial class MainForm : Form
         _aboutMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.help.about");
 
         ApplySaveStateLocalization();
+        ApplyReplayLocalization();
         UpdateUndoMenuState(_session?.Engine);
 
         SetInputBarToolTip(_toggleOskButton, StandaloneInputLocalization.Get("settings.input.bar.oskTooltip"));
@@ -820,6 +824,7 @@ public sealed partial class MainForm : Form
             DisposeLoadingAnimTimer();
             DisposeInputBarToolTip();
             DisposeSaveStateUi();
+            DisposeReplayUi();
         }
 
         base.Dispose(disposing);

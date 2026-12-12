@@ -275,5 +275,27 @@
   "standalone.varEditor.scanMode.decreased": "減少した",
   "standalone.varEditor.scanMode.changed": "変化した",
   "standalone.varEditor.scanMode.unchanged": "変化なし",
-  "standalone.varEditor.scanInvalidInput": "選択中のモードに有効な値を入力してください。"
+  "standalone.varEditor.scanInvalidInput": "選択中のモードに有効な値を入力してください。",
+
+  "standalone.dialog.button.exportRepro": "最小再現パックを出力 (.hrep)...",
+  "standalone.replay.menu.startRecord": "リプレイ録画を開始 (&R) (.hrep)",
+  "standalone.replay.menu.stopRecord": "録画を停止して保存 (&R) (.hrep)...",
+  "standalone.replay.menu.play": "リプレイを再生 (&P) (.hrep)...",
+  "standalone.replay.menu.exportRepro": "最小再現パックを出力 (&M) (.hrep)...",
+  "standalone.replay.bar.stopAndSave": "停止して保存",
+  "standalone.replay.bar.discard": "破棄",
+  "standalone.replay.bar.play": "再生",
+  "standalone.replay.bar.pause": "一時停止",
+  "standalone.replay.bar.step": "1手進める",
+  "standalone.replay.bar.takeover": "停止して引き継ぐ",
+  "standalone.replay.bar.recordingStatus": "● 録画中 | 入力: {0} | イベント: {1} | キーフレーム: {2}",
+  "standalone.replay.bar.playingStatus": "▶ リプレイ再生 | {0} / {1} 手",
+  "standalone.replay.dialog.filter": "Hypera リプレイ (*.hrep)|*.hrep|すべてのファイル (*.*)|*.*",
+  "standalone.replay.dialog.saveTitle": "決定論リプレイを保存 (.hrep)",
+  "standalone.replay.dialog.openTitle": "決定論リプレイを開く (.hrep)",
+  "standalone.replay.dialog.saveReproTitle": "最小再現パックを出力 (.hrep)",
+  "standalone.replay.dialog.savedReproBody": "最小再現パックを保存しました:\n{0}\n\n入力数: {1} | サイズ: {2} バイト",
+  "standalone.replay.dialog.errorTitle": "リプレイエラー",
+  "standalone.replay.dialog.initFailed": "リプレイの初期化に失敗しました。",
+  "standalone.replay.dialog.diverged": "リプレイの実行結果が録画データと乖離しました。"
 }

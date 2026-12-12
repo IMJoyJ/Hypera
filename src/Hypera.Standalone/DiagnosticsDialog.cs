@@ -15,7 +15,8 @@ public sealed class DiagnosticsDialog : Form
         string title,
         string bodyText,
         bool showRestartButton = false,
-        bool showUndoButton = false)
+        bool showUndoButton = false,
+        Action? onExportMinimalRepro = null)
     {
         Text = title;
         _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
@@ -24,8 +25,9 @@ public sealed class DiagnosticsDialog : Form
             Icon = _defaultWindowIcon;
         }
         StartPosition = FormStartPosition.CenterParent;
-        Size = new Size(860, 560);
-        MinimumSize = new Size(520, 320);
+        float dpiScale = Math.Max(1f, DeviceDpi / 96f);
+        Size = new Size((int)MathF.Round(860 * dpiScale), (int)MathF.Round(560 * dpiScale));
+        MinimumSize = new Size((int)MathF.Round(520 * dpiScale), (int)MathF.Round(320 * dpiScale));
         BackColor = Color.FromArgb(24, 26, 30);
         ForeColor = Color.FromArgb(230, 232, 236);
 
@@ -49,10 +51,14 @@ public sealed class DiagnosticsDialog : Form
         {
             Dock = DockStyle.Bottom,
             FlowDirection = FlowDirection.RightToLeft,
-            Height = 44,
+            AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink,
+            WrapContents = true,
             Padding = new Padding(8, 7, 8, 7),
             BackColor = Color.FromArgb(28, 30, 36),
         };
+
+        int btnMinH = Math.Max(28, (int)MathF.Round(30 * dpiScale));
 
         var closeBtn = new Button
         {
@@ -60,8 +66,8 @@ public sealed class DiagnosticsDialog : Form
             DialogResult = DialogResult.Cancel,
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(96, 28),
-            Padding = new Padding(10, 0, 10, 0),
+            MinimumSize = new Size((int)MathF.Round(96 * dpiScale), btnMinH),
+            Padding = new Padding(10, 4, 10, 4),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(52, 56, 66),
             ForeColor = Color.White,
@@ -72,8 +78,8 @@ public sealed class DiagnosticsDialog : Form
             Text = StandaloneInputLocalization.Get("standalone.dialog.button.copyAll"),
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(96, 28),
-            Padding = new Padding(10, 0, 10, 0),
+            MinimumSize = new Size((int)MathF.Round(96 * dpiScale), btnMinH),
+            Padding = new Padding(10, 4, 10, 4),
             FlatStyle = FlatStyle.Flat,
             BackColor = Color.FromArgb(44, 96, 128),
             ForeColor = Color.White,
@@ -94,6 +100,23 @@ public sealed class DiagnosticsDialog : Form
         buttonPanel.Controls.Add(closeBtn);
         buttonPanel.Controls.Add(copyBtn);
 
+        if (onExportMinimalRepro is not null)
+        {
+            var reproBtn = new Button
+            {
+                Text = StandaloneInputLocalization.Get("standalone.dialog.button.exportRepro"),
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                MinimumSize = new Size((int)MathF.Round(140 * dpiScale), btnMinH),
+                Padding = new Padding(10, 4, 10, 4),
+                FlatStyle = FlatStyle.Flat,
+                BackColor = Color.FromArgb(102, 72, 168),
+                ForeColor = Color.White,
+            };
+            reproBtn.Click += (_, _) => onExportMinimalRepro();
+            buttonPanel.Controls.Add(reproBtn);
+        }
+
         if (showRestartButton)
         {
             var restartBtn = new Button
@@ -102,8 +125,8 @@ public sealed class DiagnosticsDialog : Form
                 DialogResult = DialogResult.Retry,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                MinimumSize = new Size(116, 28),
-                Padding = new Padding(10, 0, 10, 0),
+                MinimumSize = new Size((int)MathF.Round(116 * dpiScale), btnMinH),
+                Padding = new Padding(10, 4, 10, 4),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(46, 125, 86),
                 ForeColor = Color.White,
@@ -119,8 +142,8 @@ public sealed class DiagnosticsDialog : Form
                 DialogResult = DialogResult.Ignore,
                 AutoSize = true,
                 AutoSizeMode = AutoSizeMode.GrowAndShrink,
-                MinimumSize = new Size(128, 28),
-                Padding = new Padding(10, 0, 10, 0),
+                MinimumSize = new Size((int)MathF.Round(128 * dpiScale), btnMinH),
+                Padding = new Padding(10, 4, 10, 4),
                 FlatStyle = FlatStyle.Flat,
                 BackColor = Color.FromArgb(148, 96, 36),
                 ForeColor = Color.White,

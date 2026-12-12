@@ -50,6 +50,8 @@ public partial class PlayStage
 
     private bool _savesDrawerOpen;
     private bool _devToolsDrawerOpen;
+    private bool _replayDrawerOpen;
+    private Hypera.Runtime.Replay.ReplayMode _replayMode = Hypera.Runtime.Replay.ReplayMode.Idle;
     private ScreenFilterPreset _screenFilterPreset = ScreenFilterPreset.None;
     private bool _screenFilterLoaded;
     private bool _muted;
@@ -123,6 +125,35 @@ public partial class PlayStage
         if (_activeSessionId != Guid.Empty)
         {
             await RefreshRenderStateAsync(_activeSessionId);
+        }
+    }
+
+    private void OnReplayModeChanged(Hypera.Runtime.Replay.ReplayMode mode)
+    {
+        _replayMode = mode;
+        StateHasChanged();
+    }
+
+    private async Task ExportFaultMinimalReproAsync()
+    {
+        if (_activeSessionId == Guid.Empty || Ui.CurrentUser is null)
+        {
+            return;
+        }
+
+        try
+        {
+            RuntimeReplayExport export = await SessionManager.ExportSessionMinimalReproAsync(_activeSessionId, Ui.CurrentUser.Id);
+            string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
+            string fileName = $"{export.GameKey}_minimal-repro_{stamp}.hrep";
+            using var ms = new MemoryStream(export.HrepBytes, writable: false);
+            using var streamRef = new DotNetStreamReference(ms, leaveOpen: false);
+            await Js.InvokeVoidAsync("hyperaPlayer.downloadFromStream", fileName, "application/octet-stream", streamRef);
+            Snackbar.Add(Ui.T("replay.reproExportedToast", export.Header.InputEventCount.ToString(System.Globalization.CultureInfo.InvariantCulture)), Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            Snackbar.Add(ex.Message, Severity.Error);
         }
     }
 

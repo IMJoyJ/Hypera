@@ -235,6 +235,16 @@
                 </ChildContent>
             </MudMenu>
 
+            @if (_activeSessionId != Guid.Empty)
+            {
+                <MudTooltip Text="@Ui.T("replay.toolbarTooltip")">
+                    <MudIconButton Icon="@Icons.Material.Filled.VideoFile"
+                                   Size="Size.Small"
+                                   Color="@(_replayMode == Hypera.Runtime.Replay.ReplayMode.Recording ? Color.Error : _replayMode is Hypera.Runtime.Replay.ReplayMode.Playing or Hypera.Runtime.Replay.ReplayMode.Paused ? Color.Info : _replayDrawerOpen ? Color.Primary : Color.Default)"
+                                   OnClick="@(() => _replayDrawerOpen = !_replayDrawerOpen)" />
+                </MudTooltip>
+            }
+
             @if (CanUseDevTools && _activeSessionId != Guid.Empty)
             {
                 <MudTooltip Text="@Ui.T("devtools.toolbarTooltip")">
@@ -300,17 +310,30 @@
                             <span class="ml-2">(@Ui.T("player.autoRolledBack"))</span>
                         }
                     </span>
-                    @if (!_renderState.AutoRolledBackOnFault && _renderState.Summary.CanUndo)
-                    {
-                        <MudButton Variant="Variant.Outlined"
-                                   Color="Color.Warning"
-                                   Size="Size.Small"
-                                   StartIcon="@Icons.Material.Filled.Undo"
-                                   Disabled="@_busy"
-                                   OnClick="@UndoSessionAsync">
-                            @Ui.T("player.undo")
-                        </MudButton>
-                    }
+                    <div class="d-flex flex-wrap gap-2">
+                        @if (!_renderState.AutoRolledBackOnFault && _renderState.Summary.CanUndo)
+                        {
+                            <MudButton Variant="Variant.Outlined"
+                                       Color="Color.Warning"
+                                       Size="Size.Small"
+                                       StartIcon="@Icons.Material.Filled.Undo"
+                                       Disabled="@_busy"
+                                       OnClick="@UndoSessionAsync">
+                                @Ui.T("player.undo")
+                            </MudButton>
+                        }
+                        @if (_activeSessionId != Guid.Empty)
+                        {
+                            <MudButton Variant="Variant.Outlined"
+                                       Color="Color.Secondary"
+                                       Size="Size.Small"
+                                       StartIcon="@Icons.Material.Filled.BugReport"
+                                       Disabled="@_busy"
+                                       OnClick="@ExportFaultMinimalReproAsync">
+                                @Ui.T("replay.exportRepro")
+                            </MudButton>
+                        }
+                    </div>
                 </div>
             </MudAlert>
         </div>
@@ -676,6 +699,20 @@
             <SaveManagerPanel AppId="@AppId" UserId="@Ui.CurrentUser!.Id" />
         </div>
     </MudDrawer>
+
+    @if (_activeSessionId != Guid.Empty)
+    {
+        <MudDrawer @bind-Open="_replayDrawerOpen"
+                   Anchor="Anchor.End"
+                   Variant="DrawerVariant.Temporary"
+                   Width="440px"
+                   Elevation="4">
+            <ReplayDrawer SessionId="@_activeSessionId"
+                          UserId="@Ui.CurrentUser!.Id"
+                          OnReplayMutated="@OnDevToolsEngineMutatedAsync"
+                          OnModeChanged="@OnReplayModeChanged" />
+        </MudDrawer>
+    }
 
     @if (CanUseDevTools && _activeSessionId != Guid.Empty)
     {

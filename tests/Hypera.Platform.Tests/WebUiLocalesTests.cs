@@ -47,11 +47,12 @@ public sealed class WebUiLocalesTests
 
             Assert.Equal(299, coreKeys.Count);
             Assert.Equal(145, inputKeys.Count);
-            Assert.Equal(392, webKeys.Count);
+            Assert.Equal(420, webKeys.Count);
             webKeysByLocale[code] = webKeys;
 
             Assert.Contains("player.filter.lcdGrid", webKeys);
             Assert.Contains("devtools.tabSideConsole", webKeys);
+            Assert.Contains("replay.exportRepro", webKeys);
 
             foreach (string scrollKey in s_scrollInputKeys)
             {
@@ -65,7 +66,7 @@ public sealed class WebUiLocalesTests
             var union = new HashSet<string>(coreKeys, StringComparer.Ordinal);
             union.UnionWith(inputKeys);
             union.UnionWith(webKeys);
-            Assert.Equal(836, union.Count);
+            Assert.Equal(864, union.Count);
 
             foreach (string key in union)
             {

@@ -275,5 +275,27 @@
   "standalone.varEditor.scanMode.decreased": "数值变小",
   "standalone.varEditor.scanMode.changed": "发生变动",
   "standalone.varEditor.scanMode.unchanged": "未变动",
-  "standalone.varEditor.scanInvalidInput": "请输入与当前扫描模式匹配的有效数值或文本。"
+  "standalone.varEditor.scanInvalidInput": "请输入与当前扫描模式匹配的有效数值或文本。",
+
+  "standalone.dialog.button.exportRepro": "导出最小复现包 (.hrep)...",
+  "standalone.replay.menu.startRecord": "开始录制回放 (&R) (.hrep)",
+  "standalone.replay.menu.stopRecord": "停止并保存回放 (&R) (.hrep)...",
+  "standalone.replay.menu.play": "加载并播放回放 (&P) (.hrep)...",
+  "standalone.replay.menu.exportRepro": "导出最小复现包 (&M) (.hrep)...",
+  "standalone.replay.bar.stopAndSave": "停止并保存",
+  "standalone.replay.bar.discard": "丢弃",
+  "standalone.replay.bar.play": "播放",
+  "standalone.replay.bar.pause": "暂停",
+  "standalone.replay.bar.step": "单步",
+  "standalone.replay.bar.takeover": "停止并接管游玩",
+  "standalone.replay.bar.recordingStatus": "● 录制中 | 输入: {0} | 事件: {1} | 关键帧: {2}",
+  "standalone.replay.bar.playingStatus": "▶ 正在回放 | 第 {0} / {1} 步",
+  "standalone.replay.dialog.filter": "Hypera 确定性回放 (*.hrep)|*.hrep|所有文件 (*.*)|*.*",
+  "standalone.replay.dialog.saveTitle": "保存确定性回放 (.hrep)",
+  "standalone.replay.dialog.openTitle": "打开确定性回放 (.hrep)",
+  "standalone.replay.dialog.saveReproTitle": "导出最小复现包 (.hrep)",
+  "standalone.replay.dialog.savedReproBody": "已成功导出最小复现包至：\n{0}\n\n包含输入数: {1} | 文件大小: {2} 字节",
+  "standalone.replay.dialog.errorTitle": "回放错误",
+  "standalone.replay.dialog.initFailed": "无法初始化回放状态。",
+  "standalone.replay.dialog.diverged": "回放状态与录制记录发生分歧。"
 }

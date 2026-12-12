@@ -1,0 +1,515 @@
+@using System.Globalization
+@using Hypera.Persistence.Replay
+@using Hypera.Platform.Services
+@using Hypera.Runtime.Replay
+@using Hypera.Web.UI.Services
+@using Microsoft.AspNetCore.Components.Forms
+@using Microsoft.JSInterop
+@implements IDisposable
+
+@inject IRuntimeSessionManager SessionManager
+@inject UiSessionState Ui
+@inject IJSRuntime Js
+@inject ISnackbar Snackbar
+
+<div class="pa-3 d-flex flex-column gap-3" style="height: 100%; overflow-y: auto;">
+    <div class="d-flex align-center justify-space-between">
+        <MudText Typo="Typo.h6">@Ui.T("replay.title")</MudText>
+        <MudChip T="string" Size="Size.Small" Color="@StatusChipColor" Variant="Variant.Filled">
+            @StatusChipLabel
+        </MudChip>
+    </div>
+
+    <MudText Typo="Typo.caption" Color="Color.Secondary">
+        @Ui.T("replay.description")
+    </MudText>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" ShowCloseIcon="true" CloseIconClicked="@(() => _error = null)">
+            @_error
+        </MudAlert>
+    }
+
+    @* Recording Section *@
+    <MudPaper Outlined="true" Class="pa-3 d-flex flex-column gap-2">
+        <MudText Typo="Typo.subtitle2">@Ui.T("replay.recordSection")</MudText>
+
+        @if (_status.Mode == ReplayMode.Recording)
+        {
+            <MudText Typo="Typo.body2" Color="Color.Error">
+                @Ui.T("replay.recordingStats",
+                    _status.CurrentInputIndex.ToString(CultureInfo.InvariantCulture),
+                    _status.EventCount.ToString(CultureInfo.InvariantCulture),
+                    _status.KeyframeCount.ToString(CultureInfo.InvariantCulture))
+            </MudText>
+            <div class="d-flex flex-wrap gap-2">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Error"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.Save"
+                           Disabled="@_busy"
+                           OnClick="@(() => StopRecordingAsync(saveTape: true))">
+                    @Ui.T("replay.stopAndDownload")
+                </MudButton>
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Default"
+                           Size="Size.Small"
+                           Disabled="@_busy"
+                           OnClick="@(() => StopRecordingAsync(saveTape: false))">
+                    @Ui.T("replay.discard")
+                </MudButton>
+            </div>
+        }
+        else
+        {
+            <div class="d-flex align-center gap-2">
+                <MudNumericField T="int"
+                                 @bind-Value="_keyframeInterval"
+                                 Label="@Ui.T("replay.keyframeInterval")"
+                                 Min="0"
+                                 Max="100"
+                                 Margin="Margin.Dense"
+                                 Variant="Variant.Outlined"
+                                 Style="max-width: 170px;" />
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Error"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.FiberManualRecord"
+                           Disabled="@(_busy || _status.Mode is ReplayMode.Playing or ReplayMode.Paused)"
+                           OnClick="@StartRecordingAsync">
+                    @Ui.T("replay.startRecord")
+                </MudButton>
+            </div>
+        }
+    </MudPaper>
+
+    @* Playback Section *@
+    <MudPaper Outlined="true" Class="pa-3 d-flex flex-column gap-2">
+        <MudText Typo="Typo.subtitle2">@Ui.T("replay.playbackSection")</MudText>
+
+        <div class="d-flex align-center gap-2">
+            <MudFileUpload T="IBrowserFile"
+                           Accept=".hrep"
+                           FilesChanged="@OnUploadReplayFileAsync"
+                           MaximumFileCount="1">
+                <ActivatorContent>
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Primary"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.UploadFile"
+                               Disabled="@(_busy || _status.Mode == ReplayMode.Recording)">
+                        @Ui.T("replay.loadFile")
+                    </MudButton>
+                </ActivatorContent>
+            </MudFileUpload>
+        </div>
+
+        @if (_status.Mode is ReplayMode.Playing or ReplayMode.Paused)
+        {
+            <MudText Typo="Typo.body2">
+                @Ui.T("replay.playbackProgress",
+                    _status.CurrentInputIndex.ToString(CultureInfo.InvariantCulture),
+                    _status.TotalInputCount.ToString(CultureInfo.InvariantCulture),
+                    _status.KeyframeCount.ToString(CultureInfo.InvariantCulture))
+            </MudText>
+
+            <MudSlider T="int"
+                       Value="@_seekSliderValue"
+                       ValueChanged="@OnSeekSliderChangedAsync"
+                       Min="0"
+                       Max="@Math.Max(1, _status.TotalInputCount)"
+                       Disabled="@(_busy || _status.TotalInputCount <= 0)"
+                       Size="Size.Small" />
+
+            <div class="d-flex flex-wrap align-center gap-2">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           Size="Size.Small"
+                           StartIcon="@(_autoPlaying ? Icons.Material.Filled.Pause : Icons.Material.Filled.PlayArrow)"
+                           Disabled="@_busy"
+                           OnClick="@ToggleAutoPlay">
+                    @(_autoPlaying ? Ui.T("replay.pause") : Ui.T("replay.play"))
+                </MudButton>
+
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Info"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.SkipNext"
+                           Disabled="@_busy"
+                           OnClick="@StepOnceAsync">
+                    @Ui.T("replay.step")
+                </MudButton>
+
+                <MudSelect T="int"
+                           @bind-Value="_stepDelayMs"
+                           Label="@Ui.T("replay.speed")"
+                           Dense="true"
+                           Margin="Margin.Dense"
+                           Variant="Variant.Outlined"
+                           Style="max-width: 110px;">
+                    <MudSelectItem Value="500">0.5x</MudSelectItem>
+                    <MudSelectItem Value="250">1x</MudSelectItem>
+                    <MudSelectItem Value="110">2x</MudSelectItem>
+                    <MudSelectItem Value="40">4x</MudSelectItem>
+                </MudSelect>
+
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Success"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.SportsEsports"
+                           Disabled="@_busy"
+                           OnClick="@TakeOverLiveAsync">
+                    @Ui.T("replay.takeover")
+                </MudButton>
+            </div>
+        }
+    </MudPaper>
+
+    @* Minimal Repro Export Section *@
+    <MudPaper Outlined="true" Class="pa-3 d-flex flex-column gap-2">
+        <MudText Typo="Typo.subtitle2">@Ui.T("replay.reproSection")</MudText>
+        <MudText Typo="Typo.caption" Color="Color.Secondary">
+            @Ui.T("replay.reproHint")
+        </MudText>
+        <div>
+            <MudButton Variant="Variant.Outlined"
+                       Color="Color.Secondary"
+                       Size="Size.Small"
+                       StartIcon="@Icons.Material.Filled.BugReport"
+                       Disabled="@_busy"
+                       OnClick="@ExportMinimalReproAsync">
+                @Ui.T("replay.exportRepro")
+            </MudButton>
+        </div>
+    </MudPaper>
+</div>
+
+@code {
+    [Parameter] public Guid SessionId { get; set; }
+    [Parameter] public Guid UserId { get; set; }
+    [Parameter] public EventCallback OnReplayMutated { get; set; }
+    [Parameter] public EventCallback<ReplayMode> OnModeChanged { get; set; }
+
+    private ReplayLiveSnapshot _status = new(ReplayMode.Idle, 0, 0, 0, 0, false, false);
+    private int _keyframeInterval = 10;
+    private int _seekSliderValue;
+    private int _stepDelayMs = 250;
+    private bool _autoPlaying;
+    private bool _busy;
+    private string? _error;
+    private CancellationTokenSource? _playLoopCts;
+    private Guid _loadedSessionId;
+
+    private Color StatusChipColor => _status.Mode switch
+    {
+        ReplayMode.Recording => Color.Error,
+        ReplayMode.Playing or ReplayMode.Paused => Color.Info,
+        _ => Color.Default,
+    };
+
+    private string StatusChipLabel => _status.Mode switch
+    {
+        ReplayMode.Recording => Ui.T("replay.statusRecording"),
+        ReplayMode.Playing or ReplayMode.Paused => Ui.T("replay.statusPlaying"),
+        _ => Ui.T("replay.statusIdle"),
+    };
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (SessionId != Guid.Empty && SessionId != _loadedSessionId)
+        {
+            _loadedSessionId = SessionId;
+            StopAutoPlayLoop();
+            await RefreshStatusAsync();
+        }
+    }
+
+    private async Task RefreshStatusAsync()
+    {
+        if (SessionId == Guid.Empty)
+        {
+            return;
+        }
+
+        try
+        {
+            _status = await SessionManager.GetSessionReplayStatusAsync(SessionId, UserId);
+            _seekSliderValue = _status.CurrentInputIndex;
+            await OnModeChanged.InvokeAsync(_status.Mode);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+    }
+
+    private async Task StartRecordingAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            _status = await SessionManager.StartSessionReplayRecordingAsync(SessionId, UserId, _keyframeInterval);
+            await OnModeChanged.InvokeAsync(_status.Mode);
+            Snackbar.Add(Ui.T("replay.recordingStarted"), Severity.Info);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task StopRecordingAsync(bool saveTape)
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            RuntimeReplayExport? export = await SessionManager.StopSessionReplayRecordingAsync(SessionId, UserId, saveTape);
+            _status = await SessionManager.GetSessionReplayStatusAsync(SessionId, UserId);
+            await OnModeChanged.InvokeAsync(_status.Mode);
+
+            if (export is not null)
+            {
+                await DownloadHrepAsync(export, "replay");
+                Snackbar.Add(Ui.T("replay.savedToast", export.Header.InputEventCount.ToString(CultureInfo.InvariantCulture)), Severity.Success);
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OnUploadReplayFileAsync(IBrowserFile? file)
+    {
+        if (file is null)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        StopAutoPlayLoop();
+        try
+        {
+            await using Stream stream = file.OpenReadStream(RuntimeSessionManager.MaxUploadedReplayBytes);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+
+            SessionReplayPlaybackResult result = await SessionManager.StartSessionReplayPlaybackAsync(SessionId, UserId, ms.ToArray());
+            _status = result.Status;
+            _seekSliderValue = _status.CurrentInputIndex;
+            await OnModeChanged.InvokeAsync(_status.Mode);
+
+            if (!result.Succeeded)
+            {
+                _error = result.ErrorMessage ?? Ui.T("replay.loadFailed");
+                return;
+            }
+
+            await OnReplayMutated.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private void ToggleAutoPlay()
+    {
+        if (_autoPlaying)
+        {
+            StopAutoPlayLoop();
+            return;
+        }
+
+        _autoPlaying = true;
+        _playLoopCts = new CancellationTokenSource();
+        CancellationToken ct = _playLoopCts.Token;
+        _ = RunAutoPlayLoopAsync(ct);
+    }
+
+    private async Task RunAutoPlayLoopAsync(CancellationToken ct)
+    {
+        try
+        {
+            while (!ct.IsCancellationRequested && _autoPlaying)
+            {
+                SessionReplayStepResult step = await SessionManager.StepSessionReplayAsync(SessionId, UserId, steps: 1, ct);
+                _status = step.Status;
+                _seekSliderValue = _status.CurrentInputIndex;
+                await InvokeAsync(async () =>
+                {
+                    await OnReplayMutated.InvokeAsync();
+                    if (!step.Succeeded)
+                    {
+                        _error = step.ErrorMessage;
+                    }
+
+                    StateHasChanged();
+                });
+
+                if (!step.Succeeded || step.IsCompleted)
+                {
+                    break;
+                }
+
+                await Task.Delay(Math.Clamp(_stepDelayMs, 20, 2000), ct);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Normal pause/dispose
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _autoPlaying = false;
+            await InvokeAsync(StateHasChanged);
+        }
+    }
+
+    private async Task StepOnceAsync()
+    {
+        StopAutoPlayLoop();
+        _busy = true;
+        _error = null;
+        try
+        {
+            SessionReplayStepResult step = await SessionManager.StepSessionReplayAsync(SessionId, UserId, steps: 1);
+            _status = step.Status;
+            _seekSliderValue = _status.CurrentInputIndex;
+            if (!step.Succeeded)
+            {
+                _error = step.ErrorMessage;
+            }
+
+            await OnReplayMutated.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OnSeekSliderChangedAsync(int targetIndex)
+    {
+        _seekSliderValue = targetIndex;
+        StopAutoPlayLoop();
+        _busy = true;
+        _error = null;
+        try
+        {
+            SessionReplayStepResult seek = await SessionManager.SeekSessionReplayAsync(SessionId, UserId, targetIndex);
+            _status = seek.Status;
+            _seekSliderValue = _status.CurrentInputIndex;
+            if (!seek.Succeeded)
+            {
+                _error = seek.ErrorMessage;
+            }
+
+            await OnReplayMutated.InvokeAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task TakeOverLiveAsync()
+    {
+        StopAutoPlayLoop();
+        _busy = true;
+        _error = null;
+        try
+        {
+            await SessionManager.StopSessionReplayPlaybackAsync(SessionId, UserId);
+            _status = await SessionManager.GetSessionReplayStatusAsync(SessionId, UserId);
+            await OnModeChanged.InvokeAsync(_status.Mode);
+            await OnReplayMutated.InvokeAsync();
+            Snackbar.Add(Ui.T("replay.takeoverToast"), Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task ExportMinimalReproAsync()
+    {
+        _busy = true;
+        _error = null;
+        try
+        {
+            RuntimeReplayExport export = await SessionManager.ExportSessionMinimalReproAsync(SessionId, UserId);
+            await DownloadHrepAsync(export, "minimal-repro");
+            Snackbar.Add(Ui.T("replay.reproExportedToast", export.Header.InputEventCount.ToString(CultureInfo.InvariantCulture)), Severity.Success);
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task DownloadHrepAsync(RuntimeReplayExport export, string suffix)
+    {
+        string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
+        string fileName = $"{export.GameKey}_{suffix}_{stamp}.hrep";
+        using var ms = new MemoryStream(export.HrepBytes, writable: false);
+        using var streamRef = new DotNetStreamReference(ms, leaveOpen: false);
+        await Js.InvokeVoidAsync("hyperaPlayer.downloadFromStream", fileName, "application/octet-stream", streamRef);
+    }
+
+    private void StopAutoPlayLoop()
+    {
+        _autoPlaying = false;
+        try
+        {
+            _playLoopCts?.Cancel();
+        }
+        catch
+        {
+        }
+
+        _playLoopCts?.Dispose();
+        _playLoopCts = null;
+    }
+
+    public void Dispose()
+    {
+        StopAutoPlayLoop();
+    }
+}

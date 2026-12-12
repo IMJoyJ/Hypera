@@ -419,6 +419,7 @@ public sealed partial class MainForm
             }
 
             _loadingProgressBar.Value = 100;
+            ResetReplaySessionState();
             _session = session;
             _debugConsoleForm?.AttachSession(session);
             _variableEditorForm?.AttachSession(session);
@@ -429,6 +430,7 @@ public sealed partial class MainForm
             HideLoadingOverlay();
             _isLoading = false;
             AttachSaveStateSession(session);
+            ApplyReplayLocalization();
             SetInputBarInteractiveEnabled(true);
 
             _skiaView.Engine = session.Engine;

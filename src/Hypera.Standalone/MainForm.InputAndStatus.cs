@@ -533,6 +533,10 @@ public sealed partial class MainForm
         SyncScrollBarFromView();
         UpdateStatusBadge(engine);
         UpdateInputBarControlsState();
+        if (_replayRecorder is { IsRecording: true })
+        {
+            UpdateReplayUiState();
+        }
     }
 
     private void UpdateStatusBadge(EmueraEngine engine)
@@ -962,6 +966,8 @@ public sealed partial class MainForm
 
         EmueraEngine engine = _session.Engine;
         string details = StandaloneGameSession.FormatRuntimeFault(ex, engine, localize: true);
+        Hypera.Persistence.Replay.ReplayFaultSummary faultSummary = Hypera.Runtime.Replay.MinimalReproExporter.CaptureFaultSummary(engine, ex);
+        _lastFaultSummary = faultSummary;
         bool canUndo = engine.CanUndo;
         bool autoRollback = _undoPref.AutoRollbackOnError && canUndo;
 
@@ -974,13 +980,15 @@ public sealed partial class MainForm
 
             if (autoRollback && _skiaView.TryUndoEngine())
             {
+                _lastFaultWasAutoRolledBack = true;
                 SetInputTextBoxFromController(engine.TextBoxText ?? string.Empty);
                 _skiaView.SyncInputBuffer(_inputTextBox.Text);
                 string banner = StandaloneInputLocalization.Get("standalone.dialog.runtimeFault.rollbackBanner") + "\r\n\r\n";
                 using var dlg = new DiagnosticsDialog(
                     StandaloneInputLocalization.Get("standalone.dialog.runtimeFault.titleRollback"),
                     banner + details,
-                    showRestartButton: true);
+                    showRestartButton: true,
+                    onExportMinimalRepro: () => ExportMinimalReproInteractive(faultSummary, wasAutoRolledBack: true));
                 if (dlg.ShowDialog(this) == DialogResult.Retry)
                 {
                     RestartCurrentTarget();
@@ -993,11 +1001,13 @@ public sealed partial class MainForm
                 return;
             }
 
+            _lastFaultWasAutoRolledBack = false;
             using var fallbackDlg = new DiagnosticsDialog(
                 StandaloneInputLocalization.Get("standalone.dialog.runtimeFault.title"),
                 details,
                 showRestartButton: true,
-                showUndoButton: canUndo);
+                showUndoButton: canUndo,
+                onExportMinimalRepro: () => ExportMinimalReproInteractive(faultSummary, wasAutoRolledBack: false));
             DialogResult res = fallbackDlg.ShowDialog(this);
             if (res == DialogResult.Retry)
             {

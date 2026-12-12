@@ -91,8 +91,8 @@
 | [`extern/Hypera.Core/src/Hypera.Audio`](extern/Hypera.Core/src/Hypera.Audio) | `net10.0` (`Hypera.Audio.dll`) | 跨平台 10 路音效（SE `0..9`）+ 1 路循环 BGM 软件混音器 `CrossPlatformAudioMixer` |
 | [`extern/Hypera.Core/src/Hypera.LegacyPluginShim`](extern/Hypera.Core/src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | 兼容 `MinorShift.Emuera.Runtime.Utils.PluginSystem` 的 `CALLSHARP` 插件垫片（实现 `ISharpPluginHost`） |
 | [`src/Hypera.Input`](src/Hypera.Input) | `net10.0` (`Hypera.Input.dll`, `IsAotCompatible`) | 跨宿主共享输入与软键盘库：W3C 键位/手柄模型、STJ 源生成差分配置、时间驱动重复器与 `SceneFocus` 状态机、Win32 XInput 提供程序、Skia 叠加/OSK 渲染器与内嵌 Zstd `.hime` 中日词库 |
-| [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | 命令行工具：交互式 24-bit TrueColor ANSI 终端运行（含 `--input-mode <legacy|modern>` 轻量方向键导航）、无头 PNG 帧导出、`.heb` 编译、`.hep` 打包与单文件 `HYPRBNDL` 封装 |
-| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立桌面执行器：双击自动发现 `.hep`/`.heb`/目录、拖放加载、外部资源与配置 Overlay 覆盖、10 槽位 `.hss` 即时存档、XInput 手柄与 `编辑 → 设置...`（`Edit → Settings...`）键位配置、`config.json` 持久化、实时 Debug 控制台 |
+| [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | 命令行工具：交互式 24-bit TrueColor ANSI 终端运行（含 `--input-mode <legacy|modern>`、`--seed`、`--record-replay`）、`replay`（`info`/`verify`/`play`/`trim`）确定性回放校验、无头 PNG 帧导出、`.heb` 编译、`.hep` 打包与单文件 `HYPRBNDL` 封装 |
+| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立桌面执行器：双击自动发现 `.hep`/`.heb`/目录、拖放加载、外部 Overlay 覆盖、10 槽位 `.hss` 即时存档、SkSL 画面滤镜、变量修改器与 Side Console、`.hrep` 确定性录制/回放与最小复现导出、XInput 手柄与 `config.json` 持久化 |
 | [`src/Hypera.Packager`](src/Hypera.Packager) | `net10.0-windows10.0.19041.0` (`Hypera.Packager.exe`) | Windows WPF `.hep` 图形化打包工具：拖拽目录 / `%1` 自动编译打包、编译选项覆盖、多语言诊断输出与无头 `--cli-pack` 模式 |
 | [`src/Hypera.Libretro`](src/Hypera.Libretro) | `net10.0` (`hypera_libretro`, NativeAOT) | 实验性 `libretro` 核心（25 个标准 C ABI 导出）：基于 `Hypera.Input` 的 RetroPad 空间导航 + 虚拟鼠标、指针/触控、UTF-32 键盘、8 标签三语 Skia OSK + 可选 Win32 IME 弹窗、MP3/OGG 音频解码与 `.hss` 即时存档 |
 | [`src/Hypera.Mcp`](src/Hypera.Mcp) | `net10.0` (`hypera-mcp`) | 面向无头交互游玩与自动化 QA 的 stdio MCP 服务器（提供 14 个会话、截图、变量检查、`.hss` 快照与日志导出工具） |
@@ -109,7 +109,7 @@
 | [`tests/Hypera.Mcp.Tests`](tests/Hypera.Mcp.Tests) | `net10.0` (xUnit) | `Hypera.Mcp` 会话生命周期、CoW 隔离存储、14 个 MCP 工具与 `.hss` 快照往返测试 |
 | [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 帧渲染、手柄导航/虚拟鼠标、B 键长按跳过、三语 OSK/IME 弹窗、音频与 `.hss` 序列化回归测试 |
 
-详细内部格式（`.heb` / `.hep` v1-v2 / `.hss` 字节布局、指令编码与 Z-order 渲染管线）请参阅 [`docs/architecture.md`](docs/architecture.md)；未来版本规划与原生插件/标准库路线图请参阅 [`docs/Roadmap.md`](docs/Roadmap.md)。
+详细内部格式（`.heb` / `.hep` v1-v2 / `.hss` / `.hrep` 字节布局、指令编码与 Z-order 渲染管线）请参阅 [`docs/architecture.md`](docs/architecture.md)；未来版本规划与原生插件/标准库路线图请参阅 [`docs/Roadmap.md`](docs/Roadmap.md)。
 
 ---
 

@@ -10,6 +10,7 @@ using Hypera.Database.Sqlite;
 using Hypera.Diagnostics;
 using Hypera.Input.Models;
 using Hypera.Runtime;
+using Hypera.Runtime.Replay;
 using Hypera.VirtualFs;
 
 namespace Hypera.Cli;
@@ -48,6 +49,7 @@ public static class Program
         return command switch
         {
             "run" => HandleRun(commandArgs),
+            "replay" => CliReplayCommand.Handle(commandArgs),
             "compile" => HandleCompile(commandArgs),
             "pack" => HandlePack(commandArgs),
             "bundle" => HandleBundle(commandArgs),
@@ -128,18 +130,20 @@ public static class Program
 
     private static HyperaGameLoadOptions CreateCliLoadOptions(
         HepReadOptions? hepReadOptions = null,
-        BytecodeReadOptions? bytecodeReadOptions = null) => new()
+        BytecodeReadOptions? bytecodeReadOptions = null,
+        long? randomSeed = null) => new()
     {
         DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
         HepReadOptions = hepReadOptions,
         BytecodeReadOptions = bytecodeReadOptions,
+        RandomSeed = randomSeed,
     };
 
     private static int HandleRun(string[] args)
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--allow-large-package] [--decode-parallelism <N>]");
+            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrep>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>]");
             return 2;
         }
 
@@ -157,6 +161,9 @@ public static class Program
                 out KeyboardInputMode? inputModeOverride,
                 out bool allowLargePackage,
                 out int decodeParallelism,
+                out long? randomSeed,
+                out string? recordReplayPath,
+                out int keyframeInterval,
                 out string? flagError))
         {
             Console.Error.WriteLine($"[hypera] {flagError}");
@@ -170,7 +177,7 @@ public static class Program
         {
             using HyperaGameHost gameHost = HyperaGameHost.Load(
                 targetPath,
-                CreateCliLoadOptions(hepReadOptions, bytecodeReadOptions));
+                CreateCliLoadOptions(hepReadOptions, bytecodeReadOptions, randomSeed));
             string? preferredConfigDir = ResolvePreferredConfigDirectory(targetPath, gameHost);
             InputPreferences inputPreferences = CliInputPreferencesStore.LoadForDirectory(
                 preferredConfigDir,
@@ -181,11 +188,35 @@ public static class Program
                 AppContext.BaseDirectory);
             ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
 
+            using ReplayRecorder? recorder = !string.IsNullOrWhiteSpace(recordReplayPath)
+                ? new ReplayRecorder(
+                    gameHost.Engine,
+                    new ReplayRecordingOptions
+                    {
+                        CaptureFromCurrentState = false,
+                        KeyframeIntervalInputs = keyframeInterval,
+                    })
+                : null;
+
+            if (recorder is not null && gameHost.Engine.IsAtCleanInitialState)
+            {
+                gameHost.Engine.StartSystemFlow();
+            }
+
             using var host = new AnsiConsoleHost(
                 headlessFramesDir: headlessFramesDir,
                 scriptedInputs: inputs,
                 inputPreferences: inputPreferences);
-            return host.RunHost(gameHost);
+            int exitCode = host.RunHost(gameHost);
+
+            if (recorder is not null && !string.IsNullOrWhiteSpace(recordReplayPath))
+            {
+                recorder.Stop();
+                recorder.SaveToFile(recordReplayPath);
+                Console.WriteLine($"[hypera] Saved deterministic replay to '{Path.GetFullPath(recordReplayPath)}' ({recorder.InputEventCount} inputs, {recorder.EventCount} events, {recorder.KeyframeCount} keyframes).");
+            }
+
+            return exitCode;
         }
         catch (EmueraCompileException ex)
         {
@@ -544,6 +575,29 @@ public static class Program
         out KeyboardInputMode? inputModeOverride,
         out bool allowLargePackage,
         out int decodeParallelism,
+        out string? error) =>
+        TryParseRunFlags(
+            args,
+            out headlessFramesDir,
+            out inputs,
+            out inputModeOverride,
+            out allowLargePackage,
+            out decodeParallelism,
+            out _,
+            out _,
+            out _,
+            out error);
+
+    internal static bool TryParseRunFlags(
+        string[] args,
+        out string? headlessFramesDir,
+        out List<string> inputs,
+        out KeyboardInputMode? inputModeOverride,
+        out bool allowLargePackage,
+        out int decodeParallelism,
+        out long? randomSeed,
+        out string? recordReplayPath,
+        out int keyframeInterval,
         out string? error)
     {
         headlessFramesDir = null;
@@ -551,6 +605,9 @@ public static class Program
         inputModeOverride = null;
         allowLargePackage = false;
         decodeParallelism = 0;
+        randomSeed = null;
+        recordReplayPath = null;
+        keyframeInterval = 10;
         error = null;
 
         for (int i = 0; i < args.Length; i++)
@@ -563,6 +620,69 @@ public static class Program
             else if (arg is "--input" && i + 1 < args.Length)
             {
                 inputs.Add(args[++i]);
+            }
+            else if (arg.Equals("--seed", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length || !long.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsedSeed))
+                {
+                    error = "Invalid or missing integer value for '--seed'.";
+                    return false;
+                }
+
+                randomSeed = parsedSeed;
+            }
+            else if (arg.StartsWith("--seed=", StringComparison.OrdinalIgnoreCase))
+            {
+                string rawSeed = arg["--seed=".Length..];
+                if (!long.TryParse(rawSeed, NumberStyles.Integer, CultureInfo.InvariantCulture, out long parsedSeed))
+                {
+                    error = $"Invalid integer value '{rawSeed}' for '--seed'.";
+                    return false;
+                }
+
+                randomSeed = parsedSeed;
+            }
+            else if (arg.Equals("--record-replay", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length || string.IsNullOrWhiteSpace(args[i + 1]))
+                {
+                    error = "Missing output file path for '--record-replay'.";
+                    return false;
+                }
+
+                recordReplayPath = args[++i];
+            }
+            else if (arg.StartsWith("--record-replay=", StringComparison.OrdinalIgnoreCase))
+            {
+                string rawPath = arg["--record-replay=".Length..];
+                if (string.IsNullOrWhiteSpace(rawPath))
+                {
+                    error = "Missing output file path for '--record-replay'.";
+                    return false;
+                }
+
+                recordReplayPath = rawPath;
+            }
+            else if (arg.Equals("--keyframe-interval", StringComparison.OrdinalIgnoreCase))
+            {
+                if (i + 1 >= args.Length || !int.TryParse(args[++i], NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedInterval) || parsedInterval < 0)
+                {
+                    error = "Invalid or missing non-negative integer for '--keyframe-interval'.";
+                    return false;
+                }
+
+                keyframeInterval = parsedInterval;
+            }
+            else if (arg.StartsWith("--keyframe-interval=", StringComparison.OrdinalIgnoreCase))
+            {
+                string rawInt = arg["--keyframe-interval=".Length..];
+                if (!int.TryParse(rawInt, NumberStyles.Integer, CultureInfo.InvariantCulture, out int parsedInterval) || parsedInterval < 0)
+                {
+                    error = $"Invalid non-negative integer '{rawInt}' for '--keyframe-interval'.";
+                    return false;
+                }
+
+                keyframeInterval = parsedInterval;
             }
             else if (arg.Equals("--allow-large-package", StringComparison.OrdinalIgnoreCase))
             {
@@ -1269,7 +1389,8 @@ public static class Program
         Console.WriteLine("Hypera Engine CLI (hypera)");
         Console.WriteLine();
         Console.WriteLine("Usage:");
-        Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--allow-large-package] [--decode-parallelism <N>]  Run a game directory, .heb, .hep, or .zip");
+        Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrep>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>]  Run a game directory, .heb, .hep, or .zip");
+        Console.WriteLine("  hypera replay <info|verify|play|trim> ...              Inspect, verify, play, or trim deterministic .hrep replay tapes");
         Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [compile-options]  Compile scripts to HEB v4 bytecode (.heb)");
         Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--no-compress] [--compiled-only] [compile-options] [--exclude <p>]  Pack into a .hep archive (Zstd)");
         Console.WriteLine("  hypera bundle <heb-or-hep> --host <exe> -o <Game.exe>  Create single-file HYPRBNDL executable");

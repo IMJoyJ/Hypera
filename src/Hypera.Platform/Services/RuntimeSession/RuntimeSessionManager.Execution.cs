@@ -468,6 +468,7 @@ public sealed partial class RuntimeSessionManager
         bool engineAlreadyEmittedFault)
     {
         EmueraEngine engine = session.Host.Engine;
+        session.CaptureLastFaultSummary(Hypera.Runtime.Replay.MinimalReproExporter.CaptureFaultSummary(engine));
         if (autoRollbackOnError && engine.CanUndo && engine.TryUndo())
         {
             session.MarkAutoRolledBackFault(faultMessage);

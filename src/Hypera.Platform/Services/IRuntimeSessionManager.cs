@@ -1,8 +1,10 @@
 using System.Threading.Channels;
 using Hypera.Persistence;
+using Hypera.Persistence.Replay;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.Runtime.Inspection;
+using Hypera.Runtime.Replay;
 
 namespace Hypera.Platform.Services;
 
@@ -124,6 +126,26 @@ public sealed record RuntimeSaveStateImportResult(
     SaveStateRestoreFailureReason FailureReason,
     RuntimeSessionSnapshot? Snapshot,
     SaveStateMetadata? Metadata = null);
+
+public sealed record RuntimeReplayExport(
+    byte[] HrepBytes,
+    ReplayHeader Header,
+    string GameKey);
+
+public sealed record SessionReplayPlaybackResult(
+    bool Succeeded,
+    string? ErrorMessage,
+    ReplayLiveSnapshot Status,
+    RuntimeSessionSnapshot? Snapshot = null,
+    ReplayHeader? Header = null);
+
+public sealed record SessionReplayStepResult(
+    bool Succeeded,
+    bool IsCompleted,
+    bool FaultReproduced,
+    string? ErrorMessage,
+    ReplayLiveSnapshot Status,
+    RuntimeSessionSnapshot Snapshot);
 
 /// <summary>
 /// Hosts isolated in-memory <see cref="HyperaGameHost"/> / <see cref="EmueraEngine"/> sessions per user,
@@ -310,6 +332,52 @@ public interface IRuntimeSessionManager
         string code,
         int maxInstructions = 200_000,
         bool captureUndoCheckpoint = true,
+        CancellationToken cancellationToken = default);
+
+    Task<ReplayLiveSnapshot> GetSessionReplayStatusAsync(
+        Guid sessionId,
+        Guid userId,
+        CancellationToken cancellationToken = default);
+
+    Task<ReplayLiveSnapshot> StartSessionReplayRecordingAsync(
+        Guid sessionId,
+        Guid userId,
+        int keyframeInterval = 10,
+        CancellationToken cancellationToken = default);
+
+    Task<RuntimeReplayExport?> StopSessionReplayRecordingAsync(
+        Guid sessionId,
+        Guid userId,
+        bool saveTape = true,
+        CancellationToken cancellationToken = default);
+
+    Task<RuntimeReplayExport> ExportSessionMinimalReproAsync(
+        Guid sessionId,
+        Guid userId,
+        int maxTrailingInputs = 50,
+        CancellationToken cancellationToken = default);
+
+    Task<SessionReplayPlaybackResult> StartSessionReplayPlaybackAsync(
+        Guid sessionId,
+        Guid userId,
+        ReadOnlyMemory<byte> hrepBytes,
+        CancellationToken cancellationToken = default);
+
+    Task<SessionReplayStepResult> StepSessionReplayAsync(
+        Guid sessionId,
+        Guid userId,
+        int steps = 1,
+        CancellationToken cancellationToken = default);
+
+    Task<SessionReplayStepResult> SeekSessionReplayAsync(
+        Guid sessionId,
+        Guid userId,
+        int targetInputIndex,
+        CancellationToken cancellationToken = default);
+
+    Task<RuntimeSessionSnapshot> StopSessionReplayPlaybackAsync(
+        Guid sessionId,
+        Guid userId,
         CancellationToken cancellationToken = default);
 
     Task<bool> StopSessionAsync(

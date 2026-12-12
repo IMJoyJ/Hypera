@@ -1,9 +1,11 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Threading.Channels;
+using Hypera.Persistence.Replay;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.Runtime.Inspection;
+using Hypera.Runtime.Replay;
 using MinorShift.Emuera.Runtime.Utils.PluginSystem;
 
 namespace Hypera.Platform.Services;
@@ -101,6 +103,22 @@ public sealed partial class RuntimeSessionManager
         public int MaxStepInstructionsPerTurn { get; set; }
         public SemaphoreSlim Gate { get; } = new(1, 1);
         public VariableScanSession Scanner { get; } = new();
+        public ReplayRecorder? ReplayRecorder { get; set; }
+        public ReplayPlayer? ReplayPlayer { get; set; }
+        public HyperaGameHost? ReplayCleanHost { get; set; }
+        public ReplayFaultSummary? LastFaultSummary { get; private set; }
+
+        public void CaptureLastFaultSummary(ReplayFaultSummary summary) => LastFaultSummary = summary;
+
+        public void DisposeReplayResourcesLocked()
+        {
+            ReplayRecorder?.Dispose();
+            ReplayRecorder = null;
+            ReplayPlayer?.Dispose();
+            ReplayPlayer = null;
+            ReplayCleanHost?.Dispose();
+            ReplayCleanHost = null;
+        }
 
         public bool IsDisposed => Volatile.Read(ref _disposed);
 
@@ -890,6 +908,7 @@ public sealed partial class RuntimeSessionManager
         private void DisposeCoreLocked()
         {
             StopSubscriptionsAndPumpOnDispose();
+            DisposeReplayResourcesLocked();
             Host.Engine.IsMouseSkip = false;
             InvalidateFocusableTargetsCache();
             YieldDetector.FrameCallback = null;

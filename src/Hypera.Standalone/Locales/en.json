@@ -275,5 +275,27 @@
   "standalone.varEditor.scanMode.decreased": "Decreased",
   "standalone.varEditor.scanMode.changed": "Changed",
   "standalone.varEditor.scanMode.unchanged": "Unchanged",
-  "standalone.varEditor.scanInvalidInput": "Please enter a valid value for the selected scan mode."
+  "standalone.varEditor.scanInvalidInput": "Please enter a valid value for the selected scan mode.",
+
+  "standalone.dialog.button.exportRepro": "Export Minimal Repro (.hrep)...",
+  "standalone.replay.menu.startRecord": "Start &Recording Replay (.hrep)",
+  "standalone.replay.menu.stopRecord": "Stop & Save &Replay (.hrep)...",
+  "standalone.replay.menu.play": "&Play Replay (.hrep)...",
+  "standalone.replay.menu.exportRepro": "Export &Minimal Repro (.hrep)...",
+  "standalone.replay.bar.stopAndSave": "Stop & Save",
+  "standalone.replay.bar.discard": "Discard",
+  "standalone.replay.bar.play": "Play",
+  "standalone.replay.bar.pause": "Pause",
+  "standalone.replay.bar.step": "Step",
+  "standalone.replay.bar.takeover": "Stop & Take Over",
+  "standalone.replay.bar.recordingStatus": "● REC | Inputs: {0} | Events: {1} | Keyframes: {2}",
+  "standalone.replay.bar.playingStatus": "▶ REPLAY | Turn {0} / {1}",
+  "standalone.replay.dialog.filter": "Hypera Replay Tape (*.hrep)|*.hrep|All Files (*.*)|*.*",
+  "standalone.replay.dialog.saveTitle": "Save Deterministic Replay (.hrep)",
+  "standalone.replay.dialog.openTitle": "Open Deterministic Replay (.hrep)",
+  "standalone.replay.dialog.saveReproTitle": "Export Minimal Repro Package (.hrep)",
+  "standalone.replay.dialog.savedReproBody": "Exported minimal reproduction package to:\n{0}\n\nInputs: {1} | Size: {2} bytes",
+  "standalone.replay.dialog.errorTitle": "Replay Error",
+  "standalone.replay.dialog.initFailed": "Failed to initialize replay playback.",
+  "standalone.replay.dialog.diverged": "Replay diverged from the recorded state."
 }

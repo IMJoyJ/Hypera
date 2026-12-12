@@ -32,7 +32,7 @@ flowchart LR
 
 ## 3. 各阶段详细规划
 
-### Phase A (`v4.1`) — 开发者工具与视觉体验升级（零 HEB 破坏性变更）
+### Phase A (`v4.1` — 已交付) — 开发者工具与视觉体验升级（零 HEB 破坏性变更）
 
 在保持 `.heb` v4 100% 兼容的前提下，优先补齐玩家与未来插件作者最迫切的调试与视觉基础设施：
 
@@ -52,16 +52,17 @@ flowchart LR
 
 ---
 
-### Phase B (`v4.2`) — 非确定性边界抽象与确定性 Replay 系统
+### Phase B (`v4.2` — 已交付) — 非确定性边界抽象与确定性 Replay 系统
 
 在引入网络与外部 IO 之前，先确立“所有非确定性外部输入必须经由统一接口进入引擎”的架构纪律：
 
-- **非确定性边界抽象**：抽象 `ITimeProvider` 与 `INondeterministicBoundary`，收口 `GETTIME`、`GETMILLISECOND`、`GETSECOND`、无参 `RANDOMIZE` 等所有外部时间/环境读取。
-- **确定性事件流（Deterministic Tape）**：
-  - 记录文件头：包内容指纹（SHA-256）、编译参数、引擎协议版本、初始随机种子。
-  - 记录事件体：按序录下每次 `InputResponse` 与边界拦截的非确定性返回值（未来扩展覆盖异步/网络回放桩）。
-  - **RNG 确定性说明**：Hypera 默认 `SFMT-19937`（`UseNewRandom = false`）为纯托管确定性实现且完整支持快照/Undo，是 Replay 与中途 Seek 的最佳模式；基于事件流模型同样兼容 `UseNewRandom = true`（`System.Random`）的从头录制回放。
-- **可选关键帧（Keyframe）与诊断复现**：定期嵌入轻量 `.hss` 快照支持进度条拖动/快进；支持一键导出最小复现包，直接用于社区缺陷排查与引擎回归测试套件。
+- **非确定性边界抽象**：已落地 `ITimeProvider`（含 `SystemTimeProvider` / `FixedTimeProvider`）与 `INondeterministicBoundary`，统一收口 `GETTIME`、`GETTIMES`、`GETMILLISECOND`、`GETSECOND`、`OUTPUTLOG`、`DataTable` `DT_ROW_ADD` 行 ID、初始与无参 `RANDOMIZE` 种子以及 `MOUSESKIP`/`MESSKIP`/`skipWithDefault`/`GETKEY*`/`MOUSEX`/`MOUSEY`/`ISACTIVE`/`GETMEMORYUSAGE`/`SPRITEGETCOLOR` 等全部脚本可见外部读取。
+- **确定性事件流（`.hrep` Deterministic Tape）**：
+  - `ReplayCodec`（NativeAOT STJ 源生成 + Zstd + CRC-32 + 解压炸弹防护）记录模块/包指纹、编译参数、引擎协议版本、初始随机种子、状态摘要与顺序事件流（预留 Phase C 异步/网络 `0x80..0x82` 事件桩）。
+  - **RNG 确定性支持**：默认 `SFMT-19937`（`UseNewRandom = false`）零逐次开销且天然支持任意 Keyframe Seek；`UseNewRandom = true`（`System.Random`）默认自动捕获采样值以同时保证跨运行时与 Keyframe Seek 确定性（亦可显式关闭仅靠种子从头重演）。
+- **关键帧 Seek、实时接管与最小复现包**：
+  - 周期性内嵌轻量 `.hss` 关键帧，支持前进/后退时间线拖动（`SeekToInputIndex`）与随时中断接管继续游玩（`DetachAndResumeLive`）。
+  - `MinimalReproExporter` 支持从录制中或崩溃自动回退点一键导出脱敏最小复现 `.hrep` 包，已接入 CLI（`hypera run --record-replay` / `hypera replay info|verify|play|trim`）、Standalone（录制/回放自适应控制条与崩溃弹窗一键导出）与 Web Server / MAUI（`ReplayDrawer`、故障告警一键导出与多租户隔离）。
 
 ---
 
