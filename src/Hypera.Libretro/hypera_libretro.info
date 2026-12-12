@@ -6,7 +6,7 @@ corename = "Hypera"
 categories = "Game engine"
 license = "Proprietary"
 permissions = ""
-display_version = "4.0.1"
+display_version = "4.1.0"
 
 # Hardware Information
 manufacturer = "Hypera"
