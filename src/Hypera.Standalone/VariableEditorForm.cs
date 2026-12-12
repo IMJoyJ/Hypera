@@ -7,13 +7,26 @@ using Hypera.Runtime.Inspection;
 namespace Hypera.Standalone;
 
 /// <summary>
-/// Modeless live Variable Inspector, Editor, and Value Scanner window (<c>Ctrl+Shift+V</c>)
-/// backed by <see cref="EngineVariableInspector"/> and <see cref="VariableScanSession"/>.
+/// PerMonitorV2 DPI-aware, modeless live Variable Inspector, Editor, and Value Scanner window
+/// (<c>Ctrl+Shift+V</c>) backed by <see cref="EngineVariableInspector"/> and <see cref="VariableScanSession"/>.
 /// Automatically captures an Undo checkpoint before each write on a best-effort basis.
 /// </summary>
 public sealed class VariableEditorForm : Form
 {
     private const int ElementsPageSize = 200;
+    private const int DefaultLogicalWidth = 1180;
+    private const int DefaultLogicalHeight = 740;
+    private const int MinLogicalWidth = 780;
+    private const int MinLogicalHeight = 520;
+
+    private static readonly Color s_bgRoot = Color.FromArgb(20, 22, 27);
+    private static readonly Color s_bgPanel = Color.FromArgb(26, 29, 36);
+    private static readonly Color s_bgInput = Color.FromArgb(14, 16, 21);
+    private static readonly Color s_bgHeader = Color.FromArgb(32, 36, 46);
+    private static readonly Color s_borderDark = Color.FromArgb(46, 52, 66);
+    private static readonly Color s_textPrimary = Color.FromArgb(232, 236, 244);
+    private static readonly Color s_textSecondary = Color.FromArgb(196, 204, 218);
+    private static readonly Color s_textMuted = Color.FromArgb(136, 144, 160);
 
     private static readonly VariableInspectorScope[] s_scopes =
     [
@@ -37,7 +50,9 @@ public sealed class VariableEditorForm : Form
     ];
 
     private readonly Icon? _defaultWindowIcon;
+    private readonly TableLayoutPanel _headerPanel;
     private readonly Label _disclaimerLabel;
+    private readonly FlowLayoutPanel _headerButtons;
     private readonly Button _refreshBtn;
     private readonly Button _undoBtn;
     private readonly Label _statusLabel;
@@ -47,6 +62,7 @@ public sealed class VariableEditorForm : Form
     private readonly TabPage _scannerTab;
 
     // Tab 1: Browse & Edit
+    private readonly FlowLayoutPanel _browseTopBar;
     private readonly Label _scopeLabel;
     private readonly ComboBox _scopeCombo;
     private readonly Label _charaLabel;
@@ -55,7 +71,9 @@ public sealed class VariableEditorForm : Form
     private readonly TextBox _searchBox;
     private readonly CheckBox _nonDefaultCheck;
     private readonly CheckBox _includeReadOnlyCheck;
-    private readonly ListView _varListView;
+    private readonly DataGridView _varGrid;
+    private readonly Splitter _browseSplitter;
+    private readonly FlowLayoutPanel _elemToolbar;
     private readonly Label _elemFilterLabel;
     private readonly TextBox _elemFilterBox;
     private readonly Button _prevPageBtn;
@@ -64,6 +82,7 @@ public sealed class VariableEditorForm : Form
     private readonly DataGridView _elemGrid;
 
     // Tab 2: Value Scanner
+    private readonly FlowLayoutPanel _scanTopBar;
     private readonly Label _scanModeLabel;
     private readonly ComboBox _scanModeCombo;
     private readonly Label _scanValLabel;
@@ -86,330 +105,578 @@ public sealed class VariableEditorForm : Form
     private IReadOnlyList<VariableScanCandidate> _scanCandidates = [];
     private int _currentOffset;
     private bool _suppressUiEvents;
+    private int _appliedDpi;
+    private bool _hasUserResized;
+    private bool _isShown;
+    private bool _isApplyingWindowSize;
+    private Size _sizeBeforeResize;
 
     public event Action? EngineMutated;
     public event Action? UndoRequested;
 
-    public VariableEditorForm()
+    public VariableEditorForm(int initialDpi = 0)
     {
-        _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
-        if (_defaultWindowIcon is not null)
+        int dpi = initialDpi > 0 ? initialDpi : (DeviceDpi > 0 ? DeviceDpi : 96);
+
+        SuspendLayout();
+        try
         {
-            Icon = _defaultWindowIcon;
+            AutoScaleMode = AutoScaleMode.None;
+            _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
+            if (_defaultWindowIcon is not null)
+            {
+                Icon = _defaultWindowIcon;
+            }
+
+            StartPosition = FormStartPosition.Manual;
+            BackColor = s_bgRoot;
+            ForeColor = s_textPrimary;
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+            ShowInTaskbar = true;
+
+            // 1. Top disclaimer banner + global action buttons (auto-sized & multi-line wrapping)
+            _headerPanel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 2,
+                RowCount = 1,
+                BackColor = Color.FromArgb(54, 41, 20),
+            };
+            _headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            _headerPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _headerPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            _disclaimerLabel = new Label
+            {
+                AutoSize = true,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
+                ForeColor = Color.FromArgb(254, 228, 156),
+                Font = new Font("Segoe UI", 9f, FontStyle.Regular),
+            };
+
+            _headerButtons = new FlowLayoutPanel
+            {
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                WrapContents = false,
+                Anchor = AnchorStyles.Right,
+                BackColor = Color.Transparent,
+            };
+
+            _refreshBtn = CreateButton(Color.FromArgb(44, 96, 128));
+            _refreshBtn.Click += (_, _) => RefreshAll();
+
+            _undoBtn = CreateButton(Color.FromArgb(148, 92, 30));
+            _undoBtn.Click += (_, _) => OnUndoClick();
+
+            _headerButtons.Controls.Add(_refreshBtn);
+            _headerButtons.Controls.Add(_undoBtn);
+
+            _headerPanel.Controls.Add(_disclaimerLabel, 0, 0);
+            _headerPanel.Controls.Add(_headerButtons, 1, 0);
+
+            // 2. Bottom full-width status strip (sized from measured DPI font height)
+            _statusLabel = new Label
+            {
+                Dock = DockStyle.Bottom,
+                AutoSize = false,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = s_bgHeader,
+                ForeColor = Color.FromArgb(148, 210, 238),
+                Font = new Font("Consolas", 9.25f, FontStyle.Regular),
+            };
+
+            // 3. Dark owner-drawn TabControl
+            _tabs = new TabControl
+            {
+                Dock = DockStyle.Fill,
+                DrawMode = TabDrawMode.OwnerDrawFixed,
+                SizeMode = TabSizeMode.Fixed,
+            };
+            _tabs.DrawItem += OnDrawTabItem;
+
+            _browseTab = new TabPage { BackColor = s_bgRoot, ForeColor = s_textPrimary };
+            _scannerTab = new TabPage { BackColor = s_bgRoot, ForeColor = s_textPrimary };
+
+            // --- Tab 1: Browse & Edit ---
+            _browseTopBar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = s_bgPanel,
+                WrapContents = true,
+            };
+
+            _scopeLabel = CreateLabel();
+            _scopeCombo = CreateComboBox();
+            _scopeCombo.SelectedIndexChanged += (_, _) =>
+            {
+                if (_suppressUiEvents) return;
+                UpdateCharacterComboEnabled();
+                _currentOffset = 0;
+                ReloadVariableList();
+            };
+
+            _charaLabel = CreateLabel();
+            _charaCombo = CreateComboBox();
+            _charaCombo.SelectedIndexChanged += (_, _) =>
+            {
+                if (_suppressUiEvents) return;
+                _currentOffset = 0;
+                ReloadVariableList();
+            };
+
+            _searchLabel = CreateLabel();
+            _searchBox = CreateTextBox();
+            _searchBox.TextChanged += (_, _) =>
+            {
+                if (_suppressUiEvents) return;
+                _currentOffset = 0;
+                ReloadVariableList();
+            };
+
+            _nonDefaultCheck = new CheckBox
+            {
+                AutoSize = true,
+                Checked = true,
+                ForeColor = s_textPrimary,
+                Anchor = AnchorStyles.Left,
+            };
+            _nonDefaultCheck.CheckedChanged += (_, _) =>
+            {
+                if (_suppressUiEvents) return;
+                _currentOffset = 0;
+                ReloadVariableList();
+            };
+
+            _includeReadOnlyCheck = new CheckBox
+            {
+                AutoSize = true,
+                Checked = false,
+                ForeColor = s_textSecondary,
+                Anchor = AnchorStyles.Left,
+            };
+            _includeReadOnlyCheck.CheckedChanged += (_, _) =>
+            {
+                if (_suppressUiEvents) return;
+                _currentOffset = 0;
+                ReloadVariableList();
+            };
+
+            _browseTopBar.Controls.AddRange(
+            [
+                _scopeLabel, _scopeCombo,
+                _charaLabel, _charaCombo,
+                _searchLabel, _searchBox,
+                _nonDefaultCheck, _includeReadOnlyCheck,
+            ]);
+
+            _varGrid = CreateDarkDataGrid(readOnlyGrid: true);
+            _varGrid.Dock = DockStyle.Left;
+            _varGrid.Columns.Add(CreateReadOnlyColumn("Name", 130));
+            _varGrid.Columns.Add(CreateReadOnlyColumn("Type", 54));
+            _varGrid.Columns.Add(CreateReadOnlyColumn("Shape", 76));
+            _varGrid.Columns.Add(CreateReadOnlyColumn("NonZero", 68));
+            _varGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Preview",
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+                ReadOnly = true,
+            });
+            _varGrid.SelectionChanged += (_, _) =>
+            {
+                if (_suppressUiEvents) return;
+                _currentOffset = 0;
+                OnVariableSelectionChanged();
+            };
+
+            _browseSplitter = new Splitter
+            {
+                Dock = DockStyle.Left,
+                BackColor = Color.FromArgb(48, 56, 70),
+            };
+
+            var rightPane = new Panel
+            {
+                Dock = DockStyle.Fill,
+                BackColor = s_bgRoot,
+            };
+
+            _elemToolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = s_bgPanel,
+                WrapContents = true,
+            };
+
+            _elemFilterLabel = CreateLabel();
+            _elemFilterBox = CreateTextBox();
+            _elemFilterBox.TextChanged += (_, _) =>
+            {
+                if (_suppressUiEvents) return;
+                _currentOffset = 0;
+                ReloadSelectedVariableElements();
+            };
+
+            _prevPageBtn = CreateButton(Color.FromArgb(52, 60, 74));
+            _prevPageBtn.Click += (_, _) =>
+            {
+                if (_currentOffset >= ElementsPageSize)
+                {
+                    _currentOffset -= ElementsPageSize;
+                    ReloadSelectedVariableElements();
+                }
+            };
+
+            _nextPageBtn = CreateButton(Color.FromArgb(52, 60, 74));
+            _nextPageBtn.Click += (_, _) =>
+            {
+                if (_currentPage is not null && _currentOffset + ElementsPageSize < _currentPage.TotalMatchingCount)
+                {
+                    _currentOffset += ElementsPageSize;
+                    ReloadSelectedVariableElements();
+                }
+            };
+
+            _pageInfoLabel = CreateLabel();
+            _elemToolbar.Controls.AddRange([_elemFilterLabel, _elemFilterBox, _prevPageBtn, _nextPageBtn, _pageInfoLabel]);
+
+            _elemGrid = CreateDarkDataGrid(readOnlyGrid: false);
+            _elemGrid.Dock = DockStyle.Fill;
+            _elemGrid.Columns.Add(CreateReadOnlyColumn("Coord", 150));
+            _elemGrid.Columns.Add(CreateReadOnlyColumn("Label", 160));
+            _elemGrid.Columns.Add(CreateReadOnlyColumn("Type", 64));
+            _elemGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Value",
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+                ReadOnly = false,
+            });
+            _elemGrid.CellBeginEdit += OnElementCellBeginEdit;
+            _elemGrid.CellEndEdit += OnElementCellEndEdit;
+
+            rightPane.Controls.Add(_elemGrid);
+            rightPane.Controls.Add(_elemToolbar);
+
+            _browseTab.Controls.Add(rightPane);
+            _browseTab.Controls.Add(_browseSplitter);
+            _browseTab.Controls.Add(_varGrid);
+            _browseTab.Controls.Add(_browseTopBar);
+
+            // --- Tab 2: Value Scanner ---
+            _scanTopBar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = s_bgPanel,
+                WrapContents = true,
+            };
+
+            _scanModeLabel = CreateLabel();
+            _scanModeCombo = CreateComboBox();
+            _scanModeCombo.SelectedIndexChanged += (_, _) => UpdateScanInputsState();
+
+            _scanValLabel = CreateLabel();
+            _scanValBox = CreateTextBox();
+            _scanValBox.KeyDown += (_, e) =>
+            {
+                if (e.KeyCode == Keys.Enter)
+                {
+                    RunScan(isNext: _scanner.HasActiveScan);
+                    e.SuppressKeyPress = true;
+                }
+            };
+
+            _scanMaxLabel = CreateLabel();
+            _scanMaxBox = CreateTextBox();
+
+            _scanFirstBtn = CreateButton(Color.FromArgb(46, 118, 84));
+            _scanFirstBtn.Click += (_, _) => RunScan(isNext: false);
+
+            _scanNextBtn = CreateButton(Color.FromArgb(44, 96, 128));
+            _scanNextBtn.Click += (_, _) => RunScan(isNext: true);
+
+            _scanBaselineBtn = CreateButton(Color.FromArgb(92, 74, 134));
+            _scanBaselineBtn.Click += (_, _) => RunBaselineCapture();
+
+            _scanResetBtn = CreateButton(Color.FromArgb(96, 54, 54));
+            _scanResetBtn.Click += (_, _) => ResetScanner();
+
+            _scanStatusLabel = CreateLabel();
+            _scanStatusLabel.ForeColor = Color.FromArgb(148, 210, 238);
+
+            _scanTopBar.Controls.AddRange(
+            [
+                _scanModeLabel, _scanModeCombo,
+                _scanValLabel, _scanValBox,
+                _scanMaxLabel, _scanMaxBox,
+                _scanFirstBtn, _scanNextBtn, _scanBaselineBtn, _scanResetBtn,
+                _scanStatusLabel,
+            ]);
+
+            _scanGrid = CreateDarkDataGrid(readOnlyGrid: false);
+            _scanGrid.Dock = DockStyle.Fill;
+            _scanGrid.Columns.Add(CreateReadOnlyColumn("Coord", 160));
+            _scanGrid.Columns.Add(CreateReadOnlyColumn("Chara", 160));
+            _scanGrid.Columns.Add(CreateReadOnlyColumn("Label", 150));
+            _scanGrid.Columns.Add(CreateReadOnlyColumn("Prev", 110));
+            _scanGrid.Columns.Add(new DataGridViewTextBoxColumn
+            {
+                Name = "Value",
+                AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
+                ReadOnly = false,
+            });
+            _scanGrid.CellEndEdit += OnScanCellEndEdit;
+
+            _scannerTab.Controls.Add(_scanGrid);
+            _scannerTab.Controls.Add(_scanTopBar);
+
+            _tabs.TabPages.Add(_browseTab);
+            _tabs.TabPages.Add(_scannerTab);
+
+            Controls.Add(_tabs);
+            Controls.Add(_headerPanel);
+            Controls.Add(_statusLabel);
+
+            ApplyLocalization();
+            ApplyDpiMetrics(dpi, applyWindowSize: true);
+        }
+        finally
+        {
+            ResumeLayout(performLayout: true);
         }
 
-        StartPosition = FormStartPosition.Manual;
-        Size = new Size(1060, 680);
-        MinimumSize = new Size(760, 480);
-        BackColor = Color.FromArgb(22, 24, 28);
-        ForeColor = Color.FromArgb(228, 232, 238);
-        ShowInTaskbar = true;
-
-        // 1. Top disclaimer banner + global action buttons
-        var headerPanel = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 52,
-            Padding = new Padding(8, 6, 8, 6),
-            BackColor = Color.FromArgb(52, 40, 20),
-        };
-
-        _undoBtn = CreateButton(Color.FromArgb(148, 92, 30));
-        _undoBtn.Dock = DockStyle.Right;
-        _undoBtn.Width = 88;
-        _undoBtn.Click += (_, _) => OnUndoClick();
-
-        _refreshBtn = CreateButton(Color.FromArgb(44, 96, 128));
-        _refreshBtn.Dock = DockStyle.Right;
-        _refreshBtn.Width = 88;
-        _refreshBtn.Click += (_, _) => RefreshAll();
-
-        _disclaimerLabel = new Label
-        {
-            Dock = DockStyle.Fill,
-            ForeColor = Color.FromArgb(254, 226, 150),
-            Font = new Font("Segoe UI", 8.75f, FontStyle.Regular),
-            TextAlign = ContentAlignment.MiddleLeft,
-        };
-
-        headerPanel.Controls.Add(_disclaimerLabel);
-        headerPanel.Controls.Add(_refreshBtn);
-        headerPanel.Controls.Add(_undoBtn);
-
-        // 2. Bottom status strip
-        _statusLabel = new Label
-        {
-            Dock = DockStyle.Bottom,
-            Height = 24,
-            Padding = new Padding(8, 3, 8, 3),
-            BackColor = Color.FromArgb(30, 34, 42),
-            ForeColor = Color.FromArgb(148, 210, 238),
-            Font = new Font("Consolas", 9f, FontStyle.Regular),
-        };
-
-        // 3. Main TabControl
-        _tabs = new TabControl
-        {
-            Dock = DockStyle.Fill,
-        };
-
-        _browseTab = new TabPage { BackColor = Color.FromArgb(22, 24, 28), ForeColor = Color.White };
-        _scannerTab = new TabPage { BackColor = Color.FromArgb(22, 24, 28), ForeColor = Color.White };
-
-        // --- Browse Tab Controls ---
-        var browseTopBar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 40,
-            Padding = new Padding(6, 6, 6, 4),
-            BackColor = Color.FromArgb(26, 28, 34),
-            WrapContents = false,
-            AutoScroll = true,
-        };
-
-        _scopeLabel = CreateLabel();
-        _scopeCombo = CreateComboBox(132);
-        _scopeCombo.SelectedIndexChanged += (_, _) =>
-        {
-            if (_suppressUiEvents) return;
-            UpdateCharacterComboEnabled();
-            _currentOffset = 0;
-            ReloadVariableList();
-        };
-
-        _charaLabel = CreateLabel();
-        _charaCombo = CreateComboBox(190);
-        _charaCombo.SelectedIndexChanged += (_, _) =>
-        {
-            if (_suppressUiEvents) return;
-            _currentOffset = 0;
-            ReloadVariableList();
-        };
-
-        _searchLabel = CreateLabel();
-        _searchBox = CreateTextBox(175);
-        _searchBox.TextChanged += (_, _) =>
-        {
-            if (_suppressUiEvents) return;
-            _currentOffset = 0;
-            ReloadVariableList();
-        };
-
-        _nonDefaultCheck = new CheckBox
-        {
-            AutoSize = true,
-            Checked = true,
-            ForeColor = Color.FromArgb(215, 222, 232),
-            Margin = new Padding(8, 5, 4, 0),
-        };
-        _nonDefaultCheck.CheckedChanged += (_, _) =>
-        {
-            if (_suppressUiEvents) return;
-            _currentOffset = 0;
-            ReloadVariableList();
-        };
-
-        _includeReadOnlyCheck = new CheckBox
-        {
-            AutoSize = true,
-            Checked = false,
-            ForeColor = Color.FromArgb(190, 196, 208),
-            Margin = new Padding(6, 5, 4, 0),
-        };
-        _includeReadOnlyCheck.CheckedChanged += (_, _) =>
-        {
-            if (_suppressUiEvents) return;
-            _currentOffset = 0;
-            ReloadVariableList();
-        };
-
-        browseTopBar.Controls.AddRange(
-        [
-            _scopeLabel, _scopeCombo,
-            _charaLabel, _charaCombo,
-            _searchLabel, _searchBox,
-            _nonDefaultCheck, _includeReadOnlyCheck,
-        ]);
-
-        _varListView = new ListView
-        {
-            Dock = DockStyle.Left,
-            Width = 390,
-            View = View.Details,
-            FullRowSelect = true,
-            HideSelection = false,
-            MultiSelect = false,
-            BackColor = Color.FromArgb(16, 18, 22),
-            ForeColor = Color.FromArgb(230, 234, 240),
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Consolas", 9f),
-        };
-        _varListView.Columns.Add("", 125);
-        _varListView.Columns.Add("", 52);
-        _varListView.Columns.Add("", 68);
-        _varListView.Columns.Add("", 62);
-        _varListView.Columns.Add("", 90);
-        _varListView.SelectedIndexChanged += (_, _) =>
-        {
-            if (_suppressUiEvents) return;
-            _currentOffset = 0;
-            OnVariableSelectionChanged();
-        };
-
-        var browseSplitter = new Splitter
-        {
-            Dock = DockStyle.Left,
-            Width = 5,
-            MinSize = 200,
-            MinExtra = 260,
-            BackColor = Color.FromArgb(44, 50, 62),
-        };
-
-        var rightPane = new Panel
-        {
-            Dock = DockStyle.Fill,
-            BackColor = Color.FromArgb(22, 24, 28),
-        };
-
-        var elemToolbar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 36,
-            Padding = new Padding(6, 5, 6, 4),
-            BackColor = Color.FromArgb(26, 28, 34),
-            WrapContents = false,
-        };
-
-        _elemFilterLabel = CreateLabel();
-        _elemFilterBox = CreateTextBox(180);
-        _elemFilterBox.TextChanged += (_, _) =>
-        {
-            if (_suppressUiEvents) return;
-            _currentOffset = 0;
-            ReloadSelectedVariableElements();
-        };
-
-        _prevPageBtn = CreateButton(Color.FromArgb(52, 60, 74));
-        _prevPageBtn.Click += (_, _) =>
-        {
-            if (_currentOffset >= ElementsPageSize)
-            {
-                _currentOffset -= ElementsPageSize;
-                ReloadSelectedVariableElements();
-            }
-        };
-
-        _nextPageBtn = CreateButton(Color.FromArgb(52, 60, 74));
-        _nextPageBtn.Click += (_, _) =>
-        {
-            if (_currentPage is not null && _currentOffset + ElementsPageSize < _currentPage.TotalMatchingCount)
-            {
-                _currentOffset += ElementsPageSize;
-                ReloadSelectedVariableElements();
-            }
-        };
-
-        _pageInfoLabel = CreateLabel();
-        elemToolbar.Controls.AddRange([_elemFilterLabel, _elemFilterBox, _prevPageBtn, _nextPageBtn, _pageInfoLabel]);
-
-        _elemGrid = CreateDarkDataGrid();
-        _elemGrid.Columns.Add(CreateReadOnlyColumn("Coord", 145));
-        _elemGrid.Columns.Add(CreateReadOnlyColumn("Label", 150));
-        _elemGrid.Columns.Add(CreateReadOnlyColumn("Type", 62));
-        _elemGrid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            Name = "Value",
-            AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
-            ReadOnly = false,
-        });
-        _elemGrid.CellBeginEdit += OnElementCellBeginEdit;
-        _elemGrid.CellEndEdit += OnElementCellEndEdit;
-
-        rightPane.Controls.Add(_elemGrid);
-        rightPane.Controls.Add(elemToolbar);
-
-        _browseTab.Controls.Add(rightPane);
-        _browseTab.Controls.Add(browseSplitter);
-        _browseTab.Controls.Add(_varListView);
-        _browseTab.Controls.Add(browseTopBar);
-
-        // --- Scanner Tab Controls ---
-        var scanTopBar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 74,
-            Padding = new Padding(6, 6, 6, 4),
-            BackColor = Color.FromArgb(26, 28, 34),
-            WrapContents = true,
-        };
-
-        _scanModeLabel = CreateLabel();
-        _scanModeCombo = CreateComboBox(145);
-        _scanModeCombo.SelectedIndexChanged += (_, _) => UpdateScanInputsState();
-
-        _scanValLabel = CreateLabel();
-        _scanValBox = CreateTextBox(140);
-        _scanValBox.KeyDown += (_, e) =>
-        {
-            if (e.KeyCode == Keys.Enter)
-            {
-                RunScan(isNext: _scanner.HasActiveScan);
-                e.SuppressKeyPress = true;
-            }
-        };
-
-        _scanMaxLabel = CreateLabel();
-        _scanMaxBox = CreateTextBox(100);
-
-        _scanFirstBtn = CreateButton(Color.FromArgb(46, 118, 84));
-        _scanFirstBtn.Click += (_, _) => RunScan(isNext: false);
-
-        _scanNextBtn = CreateButton(Color.FromArgb(44, 96, 128));
-        _scanNextBtn.Click += (_, _) => RunScan(isNext: true);
-
-        _scanBaselineBtn = CreateButton(Color.FromArgb(92, 74, 134));
-        _scanBaselineBtn.Click += (_, _) => RunBaselineCapture();
-
-        _scanResetBtn = CreateButton(Color.FromArgb(96, 54, 54));
-        _scanResetBtn.Click += (_, _) => ResetScanner();
-
-        _scanStatusLabel = CreateLabel();
-        _scanStatusLabel.ForeColor = Color.FromArgb(148, 210, 238);
-
-        scanTopBar.Controls.AddRange(
-        [
-            _scanModeLabel, _scanModeCombo,
-            _scanValLabel, _scanValBox,
-            _scanMaxLabel, _scanMaxBox,
-            _scanFirstBtn, _scanNextBtn, _scanBaselineBtn, _scanResetBtn,
-            _scanStatusLabel,
-        ]);
-
-        _scanGrid = CreateDarkDataGrid();
-        _scanGrid.Columns.Add(CreateReadOnlyColumn("Coord", 155));
-        _scanGrid.Columns.Add(CreateReadOnlyColumn("Chara", 150));
-        _scanGrid.Columns.Add(CreateReadOnlyColumn("Label", 140));
-        _scanGrid.Columns.Add(CreateReadOnlyColumn("Prev", 110));
-        _scanGrid.Columns.Add(new DataGridViewTextBoxColumn
-        {
-            Name = "Value",
-            AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill,
-            ReadOnly = false,
-        });
-        _scanGrid.CellEndEdit += OnScanCellEndEdit;
-
-        _scannerTab.Controls.Add(_scanGrid);
-        _scannerTab.Controls.Add(scanTopBar);
-
-        _tabs.TabPages.Add(_browseTab);
-        _tabs.TabPages.Add(_scannerTab);
-
-        Controls.Add(_tabs);
-        Controls.Add(headerPanel);
-        Controls.Add(_statusLabel);
-
-        ApplyLocalization();
+        SizeChanged += (_, _) => UpdateDisclaimerWrapWidth();
         StandaloneInputLocalization.LanguageChanged += OnLanguageChanged;
+    }
+
+    private static int ScalePx(int logicalPx, int dpi) =>
+        Math.Max(1, (int)Math.Round(logicalPx * (dpi / 96.0)));
+
+    private void ApplyDpiMetrics(int dpi, bool applyWindowSize)
+    {
+        if (dpi <= 0) dpi = 96;
+        _appliedDpi = dpi;
+
+        SuspendLayout();
+        try
+        {
+            int pad8 = ScalePx(8, dpi);
+            int pad6 = ScalePx(6, dpi);
+            int pad4 = ScalePx(4, dpi);
+            int btnPadH = ScalePx(10, dpi);
+            int btnPadV = ScalePx(4, dpi);
+            Size btnMin = new(ScalePx(72, dpi), ScalePx(28, dpi));
+
+            _headerPanel.Padding = new Padding(pad8, pad6, pad8, pad6);
+            _disclaimerLabel.Margin = new Padding(0, pad4, ScalePx(12, dpi), pad4);
+            _headerButtons.Margin = Padding.Empty;
+
+            int statusTextH = TextRenderer.MeasureText("Ag状態", _statusLabel.Font).Height;
+            _statusLabel.Padding = new Padding(pad8, 0, pad8, 0);
+            _statusLabel.Height = Math.Max(ScalePx(26, dpi), statusTextH + ScalePx(10, dpi));
+
+            // Scale TabControl tab headers cleanly
+            _tabs.ItemSize = new Size(ScalePx(165, dpi), ScalePx(32, dpi));
+            _tabs.Padding = new Point(ScalePx(12, dpi), ScalePx(4, dpi));
+
+            _browseTopBar.Padding = new Padding(pad8, pad6, pad8, pad6);
+            _elemToolbar.Padding = new Padding(pad8, pad6, pad8, pad6);
+            _scanTopBar.Padding = new Padding(pad8, pad6, pad8, pad6);
+
+            Padding lblMargin = new(pad4, pad6, pad4, pad4);
+            Padding ctrlMargin = new(0, ScalePx(2, dpi), ScalePx(10, dpi), ScalePx(2, dpi));
+            Padding checkMargin = new(pad6, pad6, pad6, pad4);
+            Padding btnMargin = new(0, ScalePx(2, dpi), pad6, ScalePx(2, dpi));
+
+            foreach (Label lbl in new[] { _scopeLabel, _charaLabel, _searchLabel, _elemFilterLabel, _pageInfoLabel, _scanModeLabel, _scanValLabel, _scanMaxLabel, _scanStatusLabel })
+            {
+                lbl.Margin = lblMargin;
+            }
+
+            _scopeCombo.Width = ScalePx(135, dpi);
+            _scopeCombo.Margin = ctrlMargin;
+            _charaCombo.Width = ScalePx(210, dpi);
+            _charaCombo.Margin = ctrlMargin;
+            _searchBox.Width = ScalePx(185, dpi);
+            _searchBox.Margin = ctrlMargin;
+            _elemFilterBox.Width = ScalePx(180, dpi);
+            _elemFilterBox.Margin = ctrlMargin;
+            _scanModeCombo.Width = ScalePx(150, dpi);
+            _scanModeCombo.Margin = ctrlMargin;
+            _scanValBox.Width = ScalePx(140, dpi);
+            _scanValBox.Margin = ctrlMargin;
+            _scanMaxBox.Width = ScalePx(100, dpi);
+            _scanMaxBox.Margin = ctrlMargin;
+
+            _nonDefaultCheck.Margin = checkMargin;
+            _includeReadOnlyCheck.Margin = checkMargin;
+
+            foreach (Button btn in new[] { _refreshBtn, _undoBtn, _prevPageBtn, _nextPageBtn, _scanFirstBtn, _scanNextBtn, _scanBaselineBtn, _scanResetBtn })
+            {
+                btn.Padding = new Padding(btnPadH, btnPadV, btnPadH, btnPadV);
+                btn.MinimumSize = btnMin;
+                btn.Margin = btnMargin;
+            }
+
+            if (!_hasUserResized)
+            {
+                _varGrid.Width = ScalePx(455, dpi);
+            }
+
+            _browseSplitter.Width = ScalePx(6, dpi);
+            _browseSplitter.MinSize = ScalePx(240, dpi);
+            _browseSplitter.MinExtra = ScalePx(320, dpi);
+
+            ScaleGridMetrics(_varGrid, dpi, [135, 56, 74, 68]);
+            ScaleGridMetrics(_elemGrid, dpi, [155, 165, 64]);
+            ScaleGridMetrics(_scanGrid, dpi, [160, 165, 145, 110]);
+
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            int minW = Math.Min(ScalePx(MinLogicalWidth, dpi), Math.Max(420, wa.Width - ScalePx(40, dpi)));
+            int minH = Math.Min(ScalePx(MinLogicalHeight, dpi), Math.Max(320, wa.Height - ScalePx(40, dpi)));
+            _isApplyingWindowSize = true;
+            try
+            {
+                MinimumSize = new Size(minW, minH);
+                if (applyWindowSize && !_hasUserResized)
+                {
+                    int targetW = Math.Min(ScalePx(DefaultLogicalWidth, dpi), Math.Max(minW, (int)(wa.Width * 0.92)));
+                    int targetH = Math.Min(ScalePx(DefaultLogicalHeight, dpi), Math.Max(minH, (int)(wa.Height * 0.90)));
+                    Size = new Size(targetW, targetH);
+                }
+            }
+            finally
+            {
+                _isApplyingWindowSize = false;
+            }
+
+            UpdateDisclaimerWrapWidth();
+        }
+        finally
+        {
+            ResumeLayout(performLayout: true);
+        }
+    }
+
+    private static void ScaleGridMetrics(DataGridView grid, int dpi, int[] logicalFixedColumnWidths)
+    {
+        int rowHeight = ScalePx(28, dpi);
+        int headerHeight = ScalePx(32, dpi);
+        grid.RowTemplate.Height = rowHeight;
+        grid.ColumnHeadersHeight = headerHeight;
+        grid.DefaultCellStyle.Padding = new Padding(ScalePx(4, dpi), ScalePx(2, dpi), ScalePx(4, dpi), ScalePx(2, dpi));
+        grid.ColumnHeadersDefaultCellStyle.Padding = new Padding(ScalePx(4, dpi), ScalePx(2, dpi), ScalePx(4, dpi), ScalePx(2, dpi));
+
+        for (int i = 0; i < logicalFixedColumnWidths.Length && i < grid.Columns.Count; i++)
+        {
+            grid.Columns[i].Width = ScalePx(logicalFixedColumnWidths[i], dpi);
+        }
+
+        foreach (DataGridViewRow row in grid.Rows)
+        {
+            row.Height = rowHeight;
+        }
+    }
+
+    private void UpdateDisclaimerWrapWidth()
+    {
+        if (IsDisposed || Disposing) return;
+        int dpi = _appliedDpi > 0 ? _appliedDpi : 96;
+        int buttonsW = _headerButtons.PreferredSize.Width;
+        int avail = Math.Max(ScalePx(180, dpi), ClientSize.Width - buttonsW - ScalePx(40, dpi));
+        if (_disclaimerLabel.MaximumSize.Width != avail)
+        {
+            _disclaimerLabel.MaximumSize = new Size(avail, 0);
+        }
+    }
+
+    private void OnDrawTabItem(object? sender, DrawItemEventArgs e)
+    {
+        if (e.Index < 0 || e.Index >= _tabs.TabPages.Count) return;
+        bool selected = e.Index == _tabs.SelectedIndex;
+        Color bg = selected ? Color.FromArgb(36, 44, 58) : s_bgPanel;
+        Color fg = selected ? Color.White : s_textSecondary;
+
+        using var bgBrush = new SolidBrush(bg);
+        e.Graphics.FillRectangle(bgBrush, e.Bounds);
+
+        if (selected)
+        {
+            int barH = Math.Max(2, ScalePx(3, _appliedDpi > 0 ? _appliedDpi : 96));
+            using var accent = new SolidBrush(Color.FromArgb(20, 184, 166));
+            e.Graphics.FillRectangle(accent, e.Bounds.X, e.Bounds.Bottom - barH, e.Bounds.Width, barH);
+        }
+
+        TextRenderer.DrawText(
+            e.Graphics,
+            _tabs.TabPages[e.Index].Text,
+            Font,
+            e.Bounds,
+            fg,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (DeviceDpi > 0 && DeviceDpi != _appliedDpi)
+        {
+            ApplyDpiMetrics(DeviceDpi, applyWindowSize: !_hasUserResized);
+        }
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        _isShown = true;
+        if (DeviceDpi > 0 && DeviceDpi != _appliedDpi)
+        {
+            ApplyDpiMetrics(DeviceDpi, applyWindowSize: !_hasUserResized);
+        }
+        else
+        {
+            UpdateDisclaimerWrapWidth();
+        }
+    }
+
+    protected override void OnResizeBegin(EventArgs e)
+    {
+        base.OnResizeBegin(e);
+        _sizeBeforeResize = Size;
+    }
+
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        base.OnResizeEnd(e);
+        if (_isShown && !_isApplyingWindowSize && Size != _sizeBeforeResize)
+        {
+            _hasUserResized = true;
+        }
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        int newDpi = e.DeviceDpiNew > 0 ? e.DeviceDpiNew : DeviceDpi;
+        _isApplyingWindowSize = true;
+        try
+        {
+            MinimumSize = Size.Empty;
+        }
+        finally
+        {
+            _isApplyingWindowSize = false;
+        }
+
+        base.OnDpiChanged(e);
+        ApplyDpiMetrics(newDpi, applyWindowSize: !_hasUserResized);
     }
 
     public void AttachSession(StandaloneGameSession? session)
@@ -488,11 +755,11 @@ public sealed class VariableEditorForm : Form
             _prevPageBtn.Text = StandaloneInputLocalization.Get("standalone.varEditor.prevPage");
             _nextPageBtn.Text = StandaloneInputLocalization.Get("standalone.varEditor.nextPage");
 
-            _varListView.Columns[0].Text = StandaloneInputLocalization.Get("standalone.varEditor.colName");
-            _varListView.Columns[1].Text = StandaloneInputLocalization.Get("standalone.varEditor.colType");
-            _varListView.Columns[2].Text = StandaloneInputLocalization.Get("standalone.varEditor.colShape");
-            _varListView.Columns[3].Text = StandaloneInputLocalization.Get("standalone.varEditor.colNonDefault");
-            _varListView.Columns[4].Text = StandaloneInputLocalization.Get("standalone.varEditor.colPreview");
+            _varGrid.Columns[0].HeaderText = StandaloneInputLocalization.Get("standalone.varEditor.colName");
+            _varGrid.Columns[1].HeaderText = StandaloneInputLocalization.Get("standalone.varEditor.colType");
+            _varGrid.Columns[2].HeaderText = StandaloneInputLocalization.Get("standalone.varEditor.colShape");
+            _varGrid.Columns[3].HeaderText = StandaloneInputLocalization.Get("standalone.varEditor.colNonDefault");
+            _varGrid.Columns[4].HeaderText = StandaloneInputLocalization.Get("standalone.varEditor.colPreview");
 
             _elemGrid.Columns[0].HeaderText = StandaloneInputLocalization.Get("standalone.varEditor.colCoord");
             _elemGrid.Columns[1].HeaderText = StandaloneInputLocalization.Get("standalone.varEditor.colLabel");
@@ -537,6 +804,8 @@ public sealed class VariableEditorForm : Form
         UpdateCharacterComboEnabled();
         UpdateScanInputsState();
         UpdateUndoButtonState();
+        UpdateDisclaimerWrapWidth();
+        _tabs.Invalidate();
     }
 
     private void OnLanguageChanged()
@@ -566,7 +835,7 @@ public sealed class VariableEditorForm : Form
     private void UpdateCharacterComboEnabled()
     {
         bool charaMode = ActiveScope == VariableInspectorScope.Character;
-        _charaLabel.Enabled = charaMode;
+        _charaLabel.ForeColor = charaMode ? s_textSecondary : s_textMuted;
         _charaCombo.Enabled = charaMode && _characters.Count > 0;
     }
 
@@ -614,11 +883,11 @@ public sealed class VariableEditorForm : Form
         string? prevName = _selectedSummary?.Name;
         string? prevFn = _selectedSummary?.FunctionName;
 
-        _varListView.BeginUpdate();
         _suppressUiEvents = true;
+        _varGrid.SuspendLayout();
         try
         {
-            _varListView.Items.Clear();
+            _varGrid.Rows.Clear();
             if (_session is null)
             {
                 _summaries = [];
@@ -637,6 +906,7 @@ public sealed class VariableEditorForm : Form
                 includeReadOnly: _includeReadOnlyCheck.Checked,
                 nonDefaultOnly: _nonDefaultCheck.Checked);
 
+            int rowHeight = ScalePx(28, _appliedDpi > 0 ? _appliedDpi : 96);
             int reselectIndex = -1;
             for (int i = 0; i < _summaries.Count; i++)
             {
@@ -645,13 +915,15 @@ public sealed class VariableEditorForm : Form
                     ? $"@{s.FunctionName}::{s.Name}"
                     : s.Name;
                 string shape = s.Dimensions.Length == 0 ? "scalar" : string.Join("x", s.Dimensions);
-                var item = new ListViewItem(displayName);
-                item.SubItems.Add(s.ValueKind.ToString());
-                item.SubItems.Add(shape);
-                item.SubItems.Add(s.NonDefaultCount.ToString(CultureInfo.InvariantCulture));
-                item.SubItems.Add(s.PreviewValue ?? string.Empty);
-                item.Tag = s;
-                _varListView.Items.Add(item);
+                int rowIdx = _varGrid.Rows.Add(
+                    displayName,
+                    s.ValueKind.ToString(),
+                    shape,
+                    s.NonDefaultCount.ToString(CultureInfo.InvariantCulture),
+                    s.PreviewValue ?? string.Empty);
+                DataGridViewRow row = _varGrid.Rows[rowIdx];
+                row.Height = rowHeight;
+                row.Tag = s;
 
                 if (prevName is not null &&
                     string.Equals(s.Name, prevName, StringComparison.OrdinalIgnoreCase) &&
@@ -661,14 +933,14 @@ public sealed class VariableEditorForm : Form
                 }
             }
 
-            if (reselectIndex >= 0)
+            if (reselectIndex >= 0 && reselectIndex < _varGrid.Rows.Count)
             {
-                _varListView.Items[reselectIndex].Selected = true;
+                _varGrid.Rows[reselectIndex].Selected = true;
                 _selectedSummary = _summaries[reselectIndex];
             }
-            else if (_summaries.Count > 0)
+            else if (_summaries.Count > 0 && _varGrid.Rows.Count > 0)
             {
-                _varListView.Items[0].Selected = true;
+                _varGrid.Rows[0].Selected = true;
                 _selectedSummary = _summaries[0];
             }
             else
@@ -678,8 +950,8 @@ public sealed class VariableEditorForm : Form
         }
         finally
         {
+            _varGrid.ResumeLayout();
             _suppressUiEvents = false;
-            _varListView.EndUpdate();
         }
 
         ReloadSelectedVariableElements();
@@ -687,7 +959,7 @@ public sealed class VariableEditorForm : Form
 
     private void OnVariableSelectionChanged()
     {
-        if (_varListView.SelectedItems.Count > 0 && _varListView.SelectedItems[0].Tag is VariableSummaryEntry s)
+        if (_varGrid.SelectedRows.Count > 0 && _varGrid.SelectedRows[0].Tag is VariableSummaryEntry s)
         {
             _selectedSummary = s;
         }
@@ -731,6 +1003,7 @@ public sealed class VariableEditorForm : Form
             return;
         }
 
+        int rowHeight = ScalePx(28, _appliedDpi > 0 ? _appliedDpi : 96);
         foreach (VariableElementEntry elem in page.Entries)
         {
             int rowIdx = _elemGrid.Rows.Add(
@@ -739,10 +1012,11 @@ public sealed class VariableEditorForm : Form
                 elem.ValueKind.ToString(),
                 elem.FormattedValue);
             DataGridViewRow row = _elemGrid.Rows[rowIdx];
+            row.Height = rowHeight;
             row.Tag = elem;
             if (elem.IsReadOnly)
             {
-                row.DefaultCellStyle.ForeColor = Color.FromArgb(140, 148, 160);
+                row.DefaultCellStyle.ForeColor = s_textMuted;
             }
         }
 
@@ -820,9 +1094,9 @@ public sealed class VariableEditorForm : Form
             or VariableScanMode.ContainsText or VariableScanMode.ExactText;
         bool needsMax = mode == VariableScanMode.RangeInt;
 
-        _scanValLabel.Enabled = needsVal;
+        _scanValLabel.ForeColor = needsVal ? s_textSecondary : s_textMuted;
         _scanValBox.Enabled = needsVal;
-        _scanMaxLabel.Enabled = needsMax;
+        _scanMaxLabel.ForeColor = needsMax ? s_textSecondary : s_textMuted;
         _scanMaxBox.Enabled = needsMax;
         _scanNextBtn.Enabled = _scanner.HasActiveScan;
     }
@@ -907,6 +1181,7 @@ public sealed class VariableEditorForm : Form
         _scanCandidates = res.Candidates;
         _scanGrid.Rows.Clear();
 
+        int rowHeight = ScalePx(28, _appliedDpi > 0 ? _appliedDpi : 96);
         int displayCap = Math.Min(res.Candidates.Count, 500);
         for (int i = 0; i < displayCap; i++)
         {
@@ -917,7 +1192,9 @@ public sealed class VariableEditorForm : Form
                 c.SemanticLabel ?? string.Empty,
                 c.PreviousValue,
                 c.CurrentValue);
-            _scanGrid.Rows[rowIdx].Tag = c;
+            DataGridViewRow row = _scanGrid.Rows[rowIdx];
+            row.Height = rowHeight;
+            row.Tag = c;
         }
 
         string trunc = res.Truncated ? StandaloneInputLocalization.Get("standalone.varEditor.scanTruncated") : string.Empty;
@@ -1008,78 +1285,86 @@ public sealed class VariableEditorForm : Form
     private static Label CreateLabel() => new()
     {
         AutoSize = true,
-        Padding = new Padding(4, 6, 2, 0),
-        ForeColor = Color.FromArgb(196, 204, 216),
+        Anchor = AnchorStyles.Left,
+        ForeColor = s_textSecondary,
     };
 
-    private static ComboBox CreateComboBox(int width) => new()
+    private static ComboBox CreateComboBox() => new()
     {
         DropDownStyle = ComboBoxStyle.DropDownList,
-        Width = width,
         BackColor = Color.FromArgb(36, 40, 48),
         ForeColor = Color.White,
-        Margin = new Padding(2, 2, 6, 2),
+        Anchor = AnchorStyles.Left,
     };
 
-    private static TextBox CreateTextBox(int width) => new()
+    private static TextBox CreateTextBox() => new()
     {
-        Width = width,
-        BackColor = Color.FromArgb(14, 16, 20),
+        BackColor = s_bgInput,
         ForeColor = Color.White,
         BorderStyle = BorderStyle.FixedSingle,
-        Font = new Font("Consolas", 9f),
-        Margin = new Padding(2, 3, 6, 2),
+        Font = new Font("Consolas", 9.25f),
+        Anchor = AnchorStyles.Left,
     };
 
     private static Button CreateButton(Color backColor) => new()
     {
         AutoSize = true,
         AutoSizeMode = AutoSizeMode.GrowAndShrink,
-        MinimumSize = new Size(72, 25),
-        Padding = new Padding(8, 0, 8, 0),
-        Margin = new Padding(4, 2, 2, 2),
         FlatStyle = FlatStyle.Flat,
         BackColor = backColor,
         ForeColor = Color.White,
+        UseVisualStyleBackColor = false,
+        FlatAppearance = { BorderSize = 1, BorderColor = Color.FromArgb(90, 255, 255, 255) },
     };
 
-    private static DataGridView CreateDarkDataGrid()
+    private static DataGridView CreateDarkDataGrid(bool readOnlyGrid)
     {
         var grid = new DataGridView
         {
-            Dock = DockStyle.Fill,
             AllowUserToAddRows = false,
             AllowUserToDeleteRows = false,
+            AllowUserToResizeRows = false,
+            ReadOnly = readOnlyGrid,
             RowHeadersVisible = false,
             SelectionMode = DataGridViewSelectionMode.FullRowSelect,
             MultiSelect = false,
-            BackgroundColor = Color.FromArgb(14, 16, 20),
-            GridColor = Color.FromArgb(38, 42, 52),
+            BackgroundColor = s_bgInput,
+            GridColor = s_borderDark,
             BorderStyle = BorderStyle.FixedSingle,
             EnableHeadersVisualStyles = false,
-            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize,
-            EditMode = DataGridViewEditMode.EditOnKeystrokeOrF2,
+            ColumnHeadersBorderStyle = DataGridViewHeaderBorderStyle.Single,
+            ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing,
+            EditMode = readOnlyGrid ? DataGridViewEditMode.EditProgrammatically : DataGridViewEditMode.EditOnKeystrokeOrF2,
             Font = new Font("Consolas", 9.25f),
         };
-        grid.ColumnHeadersDefaultCellStyle.BackColor = Color.FromArgb(30, 34, 42);
-        grid.ColumnHeadersDefaultCellStyle.ForeColor = Color.FromArgb(224, 230, 240);
-        grid.DefaultCellStyle.BackColor = Color.FromArgb(16, 18, 24);
-        grid.DefaultCellStyle.ForeColor = Color.FromArgb(232, 236, 244);
-        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(38, 78, 108);
+        grid.ColumnHeadersDefaultCellStyle.BackColor = s_bgHeader;
+        grid.ColumnHeadersDefaultCellStyle.ForeColor = s_textPrimary;
+        grid.ColumnHeadersDefaultCellStyle.SelectionBackColor = s_bgHeader;
+        grid.ColumnHeadersDefaultCellStyle.SelectionForeColor = s_textPrimary;
+        grid.ColumnHeadersDefaultCellStyle.WrapMode = DataGridViewTriState.False;
+        grid.DefaultCellStyle.BackColor = Color.FromArgb(16, 19, 25);
+        grid.DefaultCellStyle.ForeColor = s_textPrimary;
+        grid.DefaultCellStyle.SelectionBackColor = Color.FromArgb(30, 82, 114);
         grid.DefaultCellStyle.SelectionForeColor = Color.White;
-        grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(20, 23, 30);
-        grid.CellDoubleClick += (s, e) =>
+        grid.DefaultCellStyle.WrapMode = DataGridViewTriState.False;
+        grid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(21, 25, 33);
+
+        if (!readOnlyGrid)
         {
-            if (e.RowIndex >= 0 && s is DataGridView dgv)
+            grid.CellDoubleClick += (s, e) =>
             {
-                int editCol = dgv.Columns.Count - 1;
-                if (!dgv.Columns[editCol].ReadOnly)
+                if (e.RowIndex >= 0 && s is DataGridView dgv)
                 {
-                    dgv.CurrentCell = dgv.Rows[e.RowIndex].Cells[editCol];
-                    dgv.BeginEdit(true);
+                    int editCol = dgv.Columns.Count - 1;
+                    if (!dgv.Columns[editCol].ReadOnly)
+                    {
+                        dgv.CurrentCell = dgv.Rows[e.RowIndex].Cells[editCol];
+                        dgv.BeginEdit(true);
+                    }
                 }
-            }
-        };
+            };
+        }
+
         return grid;
     }
 

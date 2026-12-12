@@ -1,4 +1,5 @@
 using System.Drawing;
+using System.Globalization;
 using System.Text;
 using System.Windows.Forms;
 using Hypera.Runtime;
@@ -6,15 +7,21 @@ using Hypera.Runtime;
 namespace Hypera.Standalone;
 
 /// <summary>
-/// Live, modeless Debug Console window (shortcut <c>F12</c>) displaying real-time engine diagnostics
-/// (<c>[INIT]</c>, <c>[FONT]</c>, <c>[VFS]</c>, <c>[GFX]</c>, <c>[FAULT]</c>, <c>[DEBUGPRINT]</c>, <c>[EVAL]</c>),
-/// live telemetry, category/text filtering, and an interactive ERB expression evaluator.
+/// PerMonitorV2 DPI-aware, modeless Debug Console &amp; Side Console window (shortcut <c>F12</c>) displaying
+/// real-time engine diagnostics (<c>[INIT]</c>, <c>[FONT]</c>, <c>[VFS]</c>, <c>[GFX]</c>, <c>[FAULT]</c>,
+/// <c>[DEBUGPRINT]</c>, <c>[EVAL]</c>, <c>[INSPECT]</c>), live telemetry, filtering, and a multi-line ERB Side Console.
 /// </summary>
 public sealed class DebugConsoleForm : Form
 {
+    private const int DefaultLogicalWidth = 1080;
+    private const int DefaultLogicalHeight = 680;
+    private const int MinLogicalWidth = 680;
+    private const int MinLogicalHeight = 440;
+
     private static readonly string[] s_logCategories = ["ALL", "DEBUGPRINT", "FONT", "VFS", "GFX", "IO", "INIT", "FAULT", "EVAL", "INSPECT"];
 
     private readonly Label _telemetryLabel;
+    private readonly FlowLayoutPanel _toolbar;
     private readonly Label _catLabel;
     private readonly ComboBox _categoryCombo;
     private readonly Label _filterLabel;
@@ -25,6 +32,9 @@ public sealed class DebugConsoleForm : Form
     private readonly Button _saveBtn;
     private readonly Button _clearBtn;
     private readonly TextBox _logTextBox;
+    private readonly Splitter _splitter;
+    private readonly Panel _sideConsolePanel;
+    private readonly TableLayoutPanel _evalHeaderPanel;
     private readonly Label _evalPrompt;
     private readonly CheckBox _autoUndoCheck;
     private readonly Button _evalBtn;
@@ -37,220 +47,364 @@ public sealed class DebugConsoleForm : Form
     private readonly Icon? _defaultWindowIcon;
     private int _evalHistoryCursor = -1;
     private bool _updatingCategoryCombo;
+    private int _appliedDpi;
+    private bool _hasUserResized;
+    private bool _isShown;
+    private bool _isApplyingWindowSize;
+    private Size _sizeBeforeResize;
 
     public event Action? EngineMutated;
     public event Action? UndoRequested;
     public event Action? OpenVariableEditorRequested;
 
-    public DebugConsoleForm()
+    public DebugConsoleForm(int initialDpi = 0)
     {
-        _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
-        if (_defaultWindowIcon is not null)
+        int dpi = initialDpi > 0 ? initialDpi : (DeviceDpi > 0 ? DeviceDpi : 96);
+
+        SuspendLayout();
+        try
         {
-            Icon = _defaultWindowIcon;
+            AutoScaleMode = AutoScaleMode.None;
+            _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
+            if (_defaultWindowIcon is not null)
+            {
+                Icon = _defaultWindowIcon;
+            }
+
+            StartPosition = FormStartPosition.Manual;
+            BackColor = Color.FromArgb(22, 24, 28);
+            ForeColor = Color.FromArgb(228, 232, 238);
+            Font = new Font("Segoe UI", 9.5f, FontStyle.Regular);
+            ShowInTaskbar = true;
+
+            // 1. Top live telemetry header (full-width bar sized from measured DPI font height)
+            _telemetryLabel = new Label
+            {
+                Dock = DockStyle.Top,
+                AutoSize = false,
+                AutoEllipsis = true,
+                TextAlign = ContentAlignment.MiddleLeft,
+                BackColor = Color.FromArgb(30, 34, 42),
+                ForeColor = Color.FromArgb(142, 208, 236),
+                Font = new Font("Consolas", 9.5f, FontStyle.Regular),
+            };
+
+            // 2. Wrapping, auto-sized filter & action toolbar (never clips or pushes buttons off-screen)
+            _toolbar = new FlowLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                BackColor = Color.FromArgb(26, 28, 34),
+                WrapContents = true,
+                FlowDirection = FlowDirection.LeftToRight,
+            };
+
+            _catLabel = new Label
+            {
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                ForeColor = Color.FromArgb(204, 210, 222),
+            };
+
+            _categoryCombo = new ComboBox
+            {
+                DropDownStyle = ComboBoxStyle.DropDownList,
+                BackColor = Color.FromArgb(36, 40, 48),
+                ForeColor = Color.White,
+                Anchor = AnchorStyles.Left,
+            };
+            _categoryCombo.Items.AddRange(s_logCategories);
+            _categoryCombo.SelectedIndex = 0;
+            _categoryCombo.SelectedIndexChanged += (_, _) =>
+            {
+                if (!_updatingCategoryCombo)
+                {
+                    RebuildLogDisplay();
+                }
+            };
+
+            _filterLabel = new Label
+            {
+                AutoSize = true,
+                Anchor = AnchorStyles.Left,
+                ForeColor = Color.FromArgb(204, 210, 222),
+            };
+
+            _filterTextBox = new TextBox
+            {
+                BackColor = Color.FromArgb(16, 18, 22),
+                ForeColor = Color.White,
+                BorderStyle = BorderStyle.FixedSingle,
+                Anchor = AnchorStyles.Left,
+            };
+            _filterTextBox.TextChanged += (_, _) => RebuildLogDisplay();
+
+            _varEditorBtn = CreateToolButton(Color.FromArgb(88, 72, 134));
+            _varEditorBtn.Click += (_, _) => OpenVariableEditorRequested?.Invoke();
+
+            _undoBtn = CreateToolButton(Color.FromArgb(148, 92, 30));
+            _undoBtn.Enabled = false;
+            _undoBtn.Click += (_, _) =>
+            {
+                if (_session?.Engine.CanUndo == true)
+                {
+                    if (UndoRequested is not null)
+                    {
+                        UndoRequested.Invoke();
+                    }
+                    else
+                    {
+                        _session.Engine.TryUndo();
+                        EngineMutated?.Invoke();
+                    }
+
+                    UpdateTelemetry();
+                }
+            };
+
+            _copyBtn = CreateToolButton(Color.FromArgb(44, 96, 128));
+            _copyBtn.Click += OnCopyAllClick;
+
+            _saveBtn = CreateToolButton(Color.FromArgb(52, 72, 92));
+            _saveBtn.Click += OnSaveLogClick;
+
+            _clearBtn = CreateToolButton(Color.FromArgb(92, 54, 54));
+            _clearBtn.Click += OnClearLogClick;
+
+            _toolbar.Controls.AddRange([_catLabel, _categoryCombo, _filterLabel, _filterTextBox, _varEditorBtn, _undoBtn, _copyBtn, _saveBtn, _clearBtn]);
+
+            // 3. Center scrollable monospace log output
+            _logTextBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                ReadOnly = true,
+                ScrollBars = ScrollBars.Both,
+                WordWrap = false,
+                BackColor = Color.FromArgb(14, 16, 20),
+                ForeColor = Color.FromArgb(224, 228, 236),
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 9.5f, FontStyle.Regular),
+            };
+
+            _splitter = new Splitter
+            {
+                Dock = DockStyle.Bottom,
+                BackColor = Color.FromArgb(48, 56, 70),
+            };
+
+            // 4. Bottom Side Console panel (auto-sized header row + resizable multi-line ERB editor)
+            _sideConsolePanel = new Panel
+            {
+                Dock = DockStyle.Bottom,
+                BackColor = Color.FromArgb(20, 22, 28),
+            };
+
+            _evalHeaderPanel = new TableLayoutPanel
+            {
+                Dock = DockStyle.Top,
+                AutoSize = true,
+                AutoSizeMode = AutoSizeMode.GrowAndShrink,
+                ColumnCount = 3,
+                RowCount = 1,
+                BackColor = Color.FromArgb(26, 28, 34),
+            };
+            _evalHeaderPanel.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100f));
+            _evalHeaderPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _evalHeaderPanel.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
+            _evalHeaderPanel.RowStyles.Add(new RowStyle(SizeType.AutoSize));
+
+            _evalPrompt = new Label
+            {
+                AutoSize = true,
+                AutoEllipsis = true,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
+                ForeColor = Color.FromArgb(118, 220, 164),
+                Font = new Font("Consolas", 9.25f, FontStyle.Bold),
+            };
+
+            _autoUndoCheck = new CheckBox
+            {
+                AutoSize = true,
+                Checked = true,
+                Anchor = AnchorStyles.Left | AnchorStyles.Right,
+                ForeColor = Color.FromArgb(214, 222, 234),
+            };
+
+            _evalBtn = CreateToolButton(Color.FromArgb(46, 118, 84));
+            _evalBtn.Anchor = AnchorStyles.Left | AnchorStyles.Right;
+            _evalBtn.Click += (_, _) => ExecuteEvalExpression();
+
+            _evalHeaderPanel.Controls.Add(_evalPrompt, 0, 0);
+            _evalHeaderPanel.Controls.Add(_autoUndoCheck, 1, 0);
+            _evalHeaderPanel.Controls.Add(_evalBtn, 2, 0);
+
+            _evalTextBox = new TextBox
+            {
+                Dock = DockStyle.Fill,
+                Multiline = true,
+                AcceptsReturn = true,
+                AcceptsTab = true,
+                ScrollBars = ScrollBars.Vertical,
+                WordWrap = false,
+                BackColor = Color.FromArgb(14, 16, 20),
+                ForeColor = Color.FromArgb(236, 240, 246),
+                BorderStyle = BorderStyle.FixedSingle,
+                Font = new Font("Consolas", 9.5f, FontStyle.Regular),
+            };
+            _evalTextBox.KeyDown += OnEvalKeyDown;
+
+            _sideConsolePanel.Controls.Add(_evalTextBox);
+            _sideConsolePanel.Controls.Add(_evalHeaderPanel);
+
+            Controls.Add(_logTextBox);
+            Controls.Add(_splitter);
+            Controls.Add(_sideConsolePanel);
+            Controls.Add(_toolbar);
+            Controls.Add(_telemetryLabel);
+
+            ApplyLocalization();
+            ApplyDpiMetrics(dpi, applyWindowSize: true);
         }
-        StartPosition = FormStartPosition.Manual;
-        Size = new Size(920, 560);
-        MinimumSize = new Size(560, 340);
-        BackColor = Color.FromArgb(22, 24, 28);
-        ForeColor = Color.FromArgb(228, 232, 238);
-        ShowInTaskbar = true;
-
-        // 1. Top live telemetry header
-        _telemetryLabel = new Label
+        finally
         {
-            Dock = DockStyle.Top,
-            Height = 26,
-            Padding = new Padding(8, 4, 8, 4),
-            BackColor = Color.FromArgb(30, 34, 42),
-            ForeColor = Color.FromArgb(142, 208, 236),
-            Font = new Font("Consolas", 9f, FontStyle.Regular),
-        };
+            ResumeLayout(performLayout: true);
+        }
 
-        // 2. Filter & action toolbar
-        var toolbar = new FlowLayoutPanel
-        {
-            Dock = DockStyle.Top,
-            Height = 36,
-            Padding = new Padding(6, 5, 6, 4),
-            BackColor = Color.FromArgb(26, 28, 34),
-            WrapContents = false,
-        };
-
-        _catLabel = new Label
-        {
-            AutoSize = true,
-            Padding = new Padding(2, 5, 2, 0),
-            ForeColor = Color.FromArgb(190, 196, 208),
-        };
-
-        _categoryCombo = new ComboBox
-        {
-            DropDownStyle = ComboBoxStyle.DropDownList,
-            Width = 128,
-            BackColor = Color.FromArgb(36, 40, 48),
-            ForeColor = Color.White,
-        };
-        _categoryCombo.Items.AddRange(s_logCategories);
-        _categoryCombo.SelectedIndex = 0;
-        _categoryCombo.SelectedIndexChanged += (_, _) =>
-        {
-            if (!_updatingCategoryCombo)
-            {
-                RebuildLogDisplay();
-            }
-        };
-
-        _filterLabel = new Label
-        {
-            AutoSize = true,
-            Padding = new Padding(8, 5, 2, 0),
-            ForeColor = Color.FromArgb(190, 196, 208),
-        };
-
-        _filterTextBox = new TextBox
-        {
-            Width = 220,
-            BackColor = Color.FromArgb(16, 18, 22),
-            ForeColor = Color.White,
-            BorderStyle = BorderStyle.FixedSingle,
-        };
-        _filterTextBox.TextChanged += (_, _) => RebuildLogDisplay();
-
-        _varEditorBtn = CreateToolButton(Color.FromArgb(88, 72, 134));
-        _varEditorBtn.Click += (_, _) => OpenVariableEditorRequested?.Invoke();
-
-        _undoBtn = CreateToolButton(Color.FromArgb(148, 92, 30));
-        _undoBtn.Enabled = false;
-        _undoBtn.Click += (_, _) =>
-        {
-            if (_session?.Engine.CanUndo == true)
-            {
-                if (UndoRequested is not null)
-                {
-                    UndoRequested.Invoke();
-                }
-                else
-                {
-                    _session.Engine.TryUndo();
-                    EngineMutated?.Invoke();
-                }
-
-                UpdateTelemetry();
-            }
-        };
-
-        _copyBtn = CreateToolButton(Color.FromArgb(44, 96, 128));
-        _copyBtn.Click += OnCopyAllClick;
-
-        _saveBtn = CreateToolButton(Color.FromArgb(52, 72, 92));
-        _saveBtn.Click += OnSaveLogClick;
-
-        _clearBtn = CreateToolButton(Color.FromArgb(92, 54, 54));
-        _clearBtn.Click += OnClearLogClick;
-
-        toolbar.Controls.AddRange([_catLabel, _categoryCombo, _filterLabel, _filterTextBox, _varEditorBtn, _undoBtn, _copyBtn, _saveBtn, _clearBtn]);
-
-        // 3. Resizable layout: scrollable monospace log output + bottom multi-line Side Console ERB block editor
-        _logTextBox = new TextBox
-        {
-            Dock = DockStyle.Fill,
-            Multiline = true,
-            ReadOnly = true,
-            ScrollBars = ScrollBars.Both,
-            WordWrap = false,
-            BackColor = Color.FromArgb(14, 16, 20),
-            ForeColor = Color.FromArgb(224, 228, 236),
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Consolas", 9.5f, FontStyle.Regular),
-        };
-
-        var splitter = new Splitter
-        {
-            Dock = DockStyle.Bottom,
-            Height = 5,
-            MinExtra = 120,
-            MinSize = 80,
-            BackColor = Color.FromArgb(44, 50, 62),
-        };
-
-        // 4. Bottom Side Console panel (single-line expression OR multi-line ERB block)
-        var sideConsolePanel = new Panel
-        {
-            Dock = DockStyle.Bottom,
-            Height = 165,
-            BackColor = Color.FromArgb(20, 22, 28),
-        };
-
-        var evalHeaderPanel = new Panel
-        {
-            Dock = DockStyle.Top,
-            Height = 30,
-            Padding = new Padding(6, 3, 6, 3),
-            BackColor = Color.FromArgb(26, 28, 34),
-        };
-
-        _evalPrompt = new Label
-        {
-            Dock = DockStyle.Fill,
-            TextAlign = ContentAlignment.MiddleLeft,
-            ForeColor = Color.FromArgb(118, 220, 164),
-            Font = new Font("Consolas", 9f, FontStyle.Bold),
-        };
-
-        _autoUndoCheck = new CheckBox
-        {
-            Dock = DockStyle.Right,
-            AutoSize = true,
-            Checked = true,
-            ForeColor = Color.FromArgb(204, 212, 224),
-            Padding = new Padding(8, 2, 8, 0),
-        };
-
-        _evalBtn = new Button
-        {
-            Dock = DockStyle.Right,
-            Width = 78,
-            FlatStyle = FlatStyle.Flat,
-            BackColor = Color.FromArgb(46, 118, 84),
-            ForeColor = Color.White,
-        };
-        _evalBtn.Click += (_, _) => ExecuteEvalExpression();
-
-        evalHeaderPanel.Controls.Add(_evalPrompt);
-        evalHeaderPanel.Controls.Add(_autoUndoCheck);
-        evalHeaderPanel.Controls.Add(_evalBtn);
-
-        _evalTextBox = new TextBox
-        {
-            Dock = DockStyle.Fill,
-            Multiline = true,
-            AcceptsReturn = true,
-            AcceptsTab = true,
-            ScrollBars = ScrollBars.Vertical,
-            WordWrap = false,
-            BackColor = Color.FromArgb(14, 16, 20),
-            ForeColor = Color.FromArgb(236, 240, 246),
-            BorderStyle = BorderStyle.FixedSingle,
-            Font = new Font("Consolas", 9.5f, FontStyle.Regular),
-        };
-        _evalTextBox.KeyDown += OnEvalKeyDown;
-
-        sideConsolePanel.Controls.Add(_evalTextBox);
-        sideConsolePanel.Controls.Add(evalHeaderPanel);
-
-        Controls.Add(_logTextBox);
-        Controls.Add(splitter);
-        Controls.Add(sideConsolePanel);
-        Controls.Add(toolbar);
-        Controls.Add(_telemetryLabel);
-
-        ApplyLocalization();
         StandaloneInputLocalization.LanguageChanged += OnLanguageChanged;
 
         _refreshTimer = new System.Windows.Forms.Timer { Interval = 250 };
         _refreshTimer.Tick += (_, _) => UpdateTelemetry();
         _refreshTimer.Start();
+    }
+
+    private static int ScalePx(int logicalPx, int dpi) =>
+        Math.Max(1, (int)Math.Round(logicalPx * (dpi / 96.0)));
+
+    private void ApplyDpiMetrics(int dpi, bool applyWindowSize)
+    {
+        if (dpi <= 0) dpi = 96;
+        _appliedDpi = dpi;
+
+        SuspendLayout();
+        try
+        {
+            int telemetryTextH = TextRenderer.MeasureText("Ag状態", _telemetryLabel.Font).Height;
+            _telemetryLabel.Padding = new Padding(ScalePx(10, dpi), 0, ScalePx(10, dpi), 0);
+            _telemetryLabel.Height = Math.Max(ScalePx(28, dpi), telemetryTextH + ScalePx(12, dpi));
+
+            _toolbar.Padding = new Padding(ScalePx(8, dpi), ScalePx(6, dpi), ScalePx(8, dpi), ScalePx(6, dpi));
+            int padTop = ScalePx(4, dpi);
+            int gap = ScalePx(6, dpi);
+            _catLabel.Margin = new Padding(0, padTop, ScalePx(4, dpi), padTop);
+            _categoryCombo.Width = ScalePx(136, dpi);
+            _categoryCombo.Margin = new Padding(0, ScalePx(2, dpi), gap * 2, ScalePx(2, dpi));
+            _filterLabel.Margin = new Padding(0, padTop, ScalePx(4, dpi), padTop);
+            _filterTextBox.Width = ScalePx(210, dpi);
+            _filterTextBox.Margin = new Padding(0, ScalePx(3, dpi), gap * 2, ScalePx(3, dpi));
+
+            int btnPadH = ScalePx(10, dpi);
+            int btnPadV = ScalePx(4, dpi);
+            Size btnMin = new(ScalePx(72, dpi), ScalePx(28, dpi));
+            Padding btnMargin = new(0, ScalePx(2, dpi), gap, ScalePx(2, dpi));
+            foreach (Button btn in new[] { _varEditorBtn, _undoBtn, _copyBtn, _saveBtn, _clearBtn })
+            {
+                btn.Padding = new Padding(btnPadH, btnPadV, btnPadH, btnPadV);
+                btn.MinimumSize = btnMin;
+                btn.Margin = btnMargin;
+            }
+
+            _splitter.Height = ScalePx(6, dpi);
+            _splitter.MinExtra = ScalePx(140, dpi);
+            _splitter.MinSize = ScalePx(110, dpi);
+
+            if (!_hasUserResized)
+            {
+                _sideConsolePanel.Height = ScalePx(195, dpi);
+            }
+
+            _evalHeaderPanel.Padding = new Padding(ScalePx(8, dpi), ScalePx(5, dpi), ScalePx(8, dpi), ScalePx(5, dpi));
+            _evalPrompt.Margin = new Padding(0, ScalePx(4, dpi), ScalePx(10, dpi), ScalePx(4, dpi));
+            _autoUndoCheck.Margin = new Padding(0, ScalePx(4, dpi), ScalePx(10, dpi), ScalePx(4, dpi));
+            _evalBtn.Padding = new Padding(ScalePx(14, dpi), btnPadV, ScalePx(14, dpi), btnPadV);
+            _evalBtn.MinimumSize = new Size(ScalePx(80, dpi), ScalePx(28, dpi));
+            _evalBtn.Margin = new Padding(0, ScalePx(1, dpi), 0, ScalePx(1, dpi));
+
+            Rectangle wa = Screen.FromControl(this).WorkingArea;
+            int minW = Math.Min(ScalePx(MinLogicalWidth, dpi), Math.Max(320, wa.Width - ScalePx(40, dpi)));
+            int minH = Math.Min(ScalePx(MinLogicalHeight, dpi), Math.Max(260, wa.Height - ScalePx(40, dpi)));
+            _isApplyingWindowSize = true;
+            try
+            {
+                MinimumSize = new Size(minW, minH);
+                if (applyWindowSize && !_hasUserResized)
+                {
+                    int targetW = Math.Min(ScalePx(DefaultLogicalWidth, dpi), Math.Max(minW, (int)(wa.Width * 0.90)));
+                    int targetH = Math.Min(ScalePx(DefaultLogicalHeight, dpi), Math.Max(minH, (int)(wa.Height * 0.88)));
+                    Size = new Size(targetW, targetH);
+                }
+            }
+            finally
+            {
+                _isApplyingWindowSize = false;
+            }
+        }
+        finally
+        {
+            ResumeLayout(performLayout: true);
+        }
+    }
+
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        if (DeviceDpi > 0 && DeviceDpi != _appliedDpi)
+        {
+            ApplyDpiMetrics(DeviceDpi, applyWindowSize: !_hasUserResized);
+        }
+    }
+
+    protected override void OnShown(EventArgs e)
+    {
+        base.OnShown(e);
+        _isShown = true;
+        if (DeviceDpi > 0 && DeviceDpi != _appliedDpi)
+        {
+            ApplyDpiMetrics(DeviceDpi, applyWindowSize: !_hasUserResized);
+        }
+    }
+
+    protected override void OnResizeBegin(EventArgs e)
+    {
+        base.OnResizeBegin(e);
+        _sizeBeforeResize = Size;
+    }
+
+    protected override void OnResizeEnd(EventArgs e)
+    {
+        base.OnResizeEnd(e);
+        if (_isShown && !_isApplyingWindowSize && Size != _sizeBeforeResize)
+        {
+            _hasUserResized = true;
+        }
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        int newDpi = e.DeviceDpiNew > 0 ? e.DeviceDpiNew : DeviceDpi;
+        _isApplyingWindowSize = true;
+        try
+        {
+            MinimumSize = Size.Empty;
+        }
+        finally
+        {
+            _isApplyingWindowSize = false;
+        }
+
+        base.OnDpiChanged(e);
+        ApplyDpiMetrics(newDpi, applyWindowSize: !_hasUserResized);
     }
 
     public void ApplyLocalization()
@@ -271,8 +425,6 @@ public sealed class DebugConsoleForm : Form
         _evalPrompt.Text = StandaloneInputLocalization.Get("standalone.debug.sideConsolePrompt");
         _autoUndoCheck.Text = StandaloneInputLocalization.Get("standalone.debug.autoUndo");
         _evalBtn.Text = StandaloneInputLocalization.Get("standalone.debug.evalRun");
-        Size runSize = TextRenderer.MeasureText(_evalBtn.Text, _evalBtn.Font, new Size(int.MaxValue, int.MaxValue), TextFormatFlags.NoPrefix | TextFormatFlags.SingleLine);
-        _evalBtn.Width = Math.Max(74, runSize.Width + 22);
         _evalTextBox.PlaceholderText = StandaloneInputLocalization.Get("standalone.debug.evalPlaceholderMulti");
 
         string allLabel = StandaloneInputLocalization.Get("standalone.debug.categoryAll");
@@ -446,11 +598,11 @@ public sealed class DebugConsoleForm : Form
             "standalone.debug.telemetry",
             e.Status.ToString(),
             topFrame,
-            e.Fonts.CustomFontCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            e.Sprites.Count.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            charCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            e.ConsoleBuffer.LineCount.ToString(System.Globalization.CultureInfo.InvariantCulture),
-            _entries.Count.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            e.Fonts.CustomFontCount.ToString(CultureInfo.InvariantCulture),
+            e.Sprites.Count.ToString(CultureInfo.InvariantCulture),
+            charCount.ToString(CultureInfo.InvariantCulture),
+            e.ConsoleBuffer.LineCount.ToString(CultureInfo.InvariantCulture),
+            _entries.Count.ToString(CultureInfo.InvariantCulture));
     }
 
     private void OnEvalKeyDown(object? sender, KeyEventArgs e)
@@ -568,12 +720,11 @@ public sealed class DebugConsoleForm : Form
         {
             AutoSize = true,
             AutoSizeMode = AutoSizeMode.GrowAndShrink,
-            MinimumSize = new Size(74, 24),
-            Padding = new Padding(8, 0, 8, 0),
-            Margin = new Padding(6, 0, 0, 0),
             FlatStyle = FlatStyle.Flat,
             BackColor = backColor,
             ForeColor = Color.White,
+            UseVisualStyleBackColor = false,
+            FlatAppearance = { BorderSize = 1, BorderColor = Color.FromArgb(90, 255, 255, 255) },
         };
 
     protected override void OnFormClosing(FormClosingEventArgs e)

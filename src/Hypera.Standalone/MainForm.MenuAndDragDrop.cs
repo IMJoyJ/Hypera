@@ -230,14 +230,12 @@ public sealed partial class MainForm
     {
         if (_debugConsoleForm is null || _debugConsoleForm.IsDisposed)
         {
-            _debugConsoleForm = new DebugConsoleForm();
+            int dpi = IsHandleCreated && DeviceDpi > 0 ? DeviceDpi : 96;
+            _debugConsoleForm = new DebugConsoleForm(dpi);
             _debugConsoleForm.EngineMutated += OnExternalDebugToolMutatedEngine;
             _debugConsoleForm.UndoRequested += () => OnUndoLastInputClick(this, EventArgs.Empty);
             _debugConsoleForm.OpenVariableEditorRequested += () => OnShowVariableEditorClick(this, EventArgs.Empty);
-            Rectangle wa = Screen.FromControl(this).WorkingArea;
-            int x = Math.Clamp(Right + 8, wa.Left, Math.Max(wa.Left, wa.Right - _debugConsoleForm.Width));
-            int y = Math.Clamp(Top, wa.Top, Math.Max(wa.Top, wa.Bottom - _debugConsoleForm.Height));
-            _debugConsoleForm.Location = new Point(x, y);
+            PositionToolFormOnScreen(_debugConsoleForm, preferRightOfMain: true);
         }
 
         _debugConsoleForm.AttachSession(_session);
@@ -254,13 +252,11 @@ public sealed partial class MainForm
     {
         if (_variableEditorForm is null || _variableEditorForm.IsDisposed)
         {
-            _variableEditorForm = new VariableEditorForm();
+            int dpi = IsHandleCreated && DeviceDpi > 0 ? DeviceDpi : 96;
+            _variableEditorForm = new VariableEditorForm(dpi);
             _variableEditorForm.EngineMutated += OnExternalDebugToolMutatedEngine;
             _variableEditorForm.UndoRequested += () => OnUndoLastInputClick(this, EventArgs.Empty);
-            Rectangle wa = Screen.FromControl(this).WorkingArea;
-            int x = Math.Clamp(Left + 48, wa.Left, Math.Max(wa.Left, wa.Right - _variableEditorForm.Width));
-            int y = Math.Clamp(Top + 48, wa.Top, Math.Max(wa.Top, wa.Bottom - _variableEditorForm.Height));
-            _variableEditorForm.Location = new Point(x, y);
+            PositionToolFormOnScreen(_variableEditorForm, preferRightOfMain: false);
         }
 
         _variableEditorForm.AttachSession(_session);
@@ -271,6 +267,25 @@ public sealed partial class MainForm
 
         _variableEditorForm.BringToFront();
         _variableEditorForm.Activate();
+    }
+
+    private void PositionToolFormOnScreen(Form toolForm, bool preferRightOfMain)
+    {
+        Rectangle wa = Screen.FromControl(this).WorkingArea;
+        int w = Math.Min(toolForm.Width, wa.Width);
+        int h = Math.Min(toolForm.Height, wa.Height);
+        if (w != toolForm.Width || h != toolForm.Height)
+        {
+            toolForm.Size = new Size(w, h);
+        }
+
+        int desiredX = preferRightOfMain && (Right + 8 + w <= wa.Right)
+            ? Right + 8
+            : wa.Left + Math.Max(0, (wa.Width - w) / 2);
+        int desiredY = wa.Top + Math.Max(0, (wa.Height - h) / 2);
+        int x = Math.Clamp(desiredX, wa.Left, Math.Max(wa.Left, wa.Right - w));
+        int y = Math.Clamp(desiredY, wa.Top, Math.Max(wa.Top, wa.Bottom - h));
+        toolForm.Location = new Point(x, y);
     }
 
     private void OnShowRuntimeInfoClick(object? sender, EventArgs e)
