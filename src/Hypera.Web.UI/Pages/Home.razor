@@ -5,31 +5,74 @@
 @inject IDialogService DialogService
 @inject NavigationManager Navigation
 
-<div class="hypera-page-header">
-    <div class="d-flex align-center gap-2">
-        <MudText Typo="Typo.h5" Style="font-weight: 600;">
+<header class="hypera-page-header">
+    <div class="hypera-page-title-group">
+        <h1 class="hypera-page-title">
             @(Ui.IsLocalSingleUser ? Ui.T("catalog.libraryTitle") : Ui.T("catalog.title"))
-        </MudText>
+        </h1>
         @if (!_loading && _apps.Count > 0)
         {
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Secondary">
-                @Ui.T("catalog.gameCount", _apps.Count.ToString())
-            </MudChip>
+            <span class="hypera-page-meta">@Ui.T("catalog.gameCount", _apps.Count.ToString())</span>
         }
     </div>
 
-    <div class="d-flex flex-wrap align-center gap-2">
-        <MudTextField @bind-Value="_search"
-                      Placeholder="@Ui.T("app.search")"
-                      Adornment="Adornment.Start"
-                      AdornmentIcon="@Icons.Material.Filled.Search"
-                      Variant="Variant.Outlined"
-                      Margin="Margin.Dense"
-                      Immediate="true"
-                      Clearable="true"
-                      Style="min-width: 220px;" />
+    <div class="hypera-catalog-controls">
+        @if (_apps.Count > 0)
+        {
+            <div class="hypera-search-wrap">
+                <MudTextField @bind-Value="_search"
+                              Placeholder="@Ui.T("app.search")"
+                              Adornment="Adornment.Start"
+                              AdornmentIcon="@Icons.Material.Filled.Search"
+                              Variant="Variant.Outlined"
+                              Margin="Margin.Dense"
+                              Immediate="true"
+                              Clearable="true" />
+            </div>
 
-        @if (Ui.IsAuthenticated)
+            @if (_apps.Any(a => !IsAppPlayable(a)))
+            {
+                <div class="hypera-segmented" role="radiogroup" aria-label="@Ui.T("version.status")">
+                    <button type="button"
+                            role="radio"
+                            aria-checked="@(!_playableOnly)"
+                            class="@(!_playableOnly ? "hypera-segmented-item is-active" : "hypera-segmented-item")"
+                            @onclick="@(() => _playableOnly = false)">
+                        @Ui.T("catalog.filterAll")
+                    </button>
+                    <button type="button"
+                            role="radio"
+                            aria-checked="@_playableOnly"
+                            class="@(_playableOnly ? "hypera-segmented-item is-active" : "hypera-segmented-item")"
+                            @onclick="@(() => _playableOnly = true)">
+                        @Ui.T("catalog.filterPlayable")
+                    </button>
+                </div>
+            }
+
+            <div class="hypera-segmented" role="radiogroup" aria-label="@Ui.T("settings.display")">
+                <button type="button"
+                        role="radio"
+                        aria-checked="@(!_listView)"
+                        class="@(!_listView ? "hypera-segmented-item is-active" : "hypera-segmented-item")"
+                        title="@Ui.T("catalog.viewGrid")"
+                        @onclick="@(() => _listView = false)">
+                    <MudIcon Icon="@Icons.Material.Filled.GridView" Size="Size.Small" />
+                    <span>@Ui.T("catalog.viewGrid")</span>
+                </button>
+                <button type="button"
+                        role="radio"
+                        aria-checked="@_listView"
+                        class="@(_listView ? "hypera-segmented-item is-active" : "hypera-segmented-item")"
+                        title="@Ui.T("catalog.viewList")"
+                        @onclick="@(() => _listView = true)">
+                    <MudIcon Icon="@Icons.Material.Filled.ViewList" Size="Size.Small" />
+                    <span>@Ui.T("catalog.viewList")</span>
+                </button>
+            </div>
+        }
+
+        @if (Ui.IsAuthenticated && (_apps.Count > 0 || !string.IsNullOrWhiteSpace(_search) || _playableOnly))
         {
             <MudButton Variant="Variant.Filled"
                        Color="Color.Primary"
@@ -40,7 +83,7 @@
         }
         else if (Ui.IsMultiUserServer)
         {
-            <MudButton Variant="Variant.Outlined"
+            <MudButton Variant="Variant.Filled"
                        Color="Color.Primary"
                        StartIcon="@Icons.Material.Filled.Login"
                        Href="/login">
@@ -48,7 +91,7 @@
             </MudButton>
         }
     </div>
-</div>
+</header>
 
 @if (_loading)
 {
@@ -56,137 +99,163 @@
 }
 else if (FilteredApps.Count == 0)
 {
-    <MudPaper Outlined="true" Class="pa-10 text-center">
-        <MudStack AlignItems="AlignItems.Center" Spacing="3">
-            <MudIcon Icon="@Icons.Material.Filled.LibraryBooks" Size="Size.Large" Color="Color.Secondary" />
-            <MudText Typo="Typo.body1" Color="Color.Secondary" Style="max-width: 480px;">
-                @(Ui.IsLocalSingleUser && string.IsNullOrWhiteSpace(_search)
-                    ? Ui.T("catalog.emptyLocalHint")
-                    : Ui.T("catalog.empty"))
-            </MudText>
-            @if (Ui.IsAuthenticated && string.IsNullOrWhiteSpace(_search))
-            {
-                <MudButton Variant="Variant.Filled"
-                           Color="Color.Primary"
-                           StartIcon="@Icons.Material.Filled.Add"
-                           OnClick="@OpenCreateDialogAsync">
-                    @(Ui.IsLocalSingleUser ? Ui.T("catalog.importGame") : Ui.T("catalog.newApp"))
-                </MudButton>
-            }
-        </MudStack>
-    </MudPaper>
+    <section class="hypera-empty-bay">
+        <div class="hypera-empty-glyph" aria-hidden="true">
+            <svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">
+                <rect x="3" y="4" width="18" height="16" rx="2.5" />
+                <line x1="7" y1="9" x2="13" y2="9" />
+                <line x1="7" y1="13" x2="11" y2="13" />
+                <circle cx="16.5" cy="14.5" r="1.5" fill="currentColor" stroke="none" />
+            </svg>
+        </div>
+
+        <p class="hypera-prose" style="text-align: center;">
+            @(Ui.IsLocalSingleUser && string.IsNullOrWhiteSpace(_search) && !_playableOnly
+                ? Ui.T("catalog.emptyLocalHint")
+                : Ui.T("catalog.empty"))
+        </p>
+
+        @if (Ui.IsAuthenticated && string.IsNullOrWhiteSpace(_search) && !_playableOnly)
+        {
+            <MudButton Variant="Variant.Filled"
+                       Color="Color.Primary"
+                       StartIcon="@Icons.Material.Filled.Add"
+                       OnClick="@OpenCreateDialogAsync">
+                @(Ui.IsLocalSingleUser ? Ui.T("catalog.importGame") : Ui.T("catalog.newApp"))
+            </MudButton>
+        }
+    </section>
+}
+else if (_listView)
+{
+    <section class="hypera-catalog-list">
+        @foreach (GameApp app in FilteredApps)
+        {
+            List<string> languages = GetPlayableLanguages(app);
+            bool playable = languages.Count > 0;
+            SubmissionStatus? latestStatus = GetLatestSubmissionStatus(app);
+            (string accentHex, string tintCss) = FormatHelpers.GetTitleAccent(app.Title);
+
+            <article class="hypera-game-row">
+                <div class="hypera-game-monogram"
+                     style="background-color: @tintCss; color: @accentHex;"
+                     aria-hidden="true">
+                    @FormatHelpers.GetTitleMonogram(app.Title)
+                </div>
+
+                <div class="hypera-game-row-info">
+                    <a href="@($"/apps/{app.Id}")" class="hypera-game-title-link">@app.Title</a>
+                    @if (!string.IsNullOrWhiteSpace(app.Summary))
+                    {
+                        <p class="hypera-game-row-summary">@app.Summary</p>
+                    }
+                </div>
+
+                <div class="hypera-game-row-meta">
+                    @RenderStatusIndicator(app, playable, latestStatus)
+
+                    @if (playable)
+                    {
+                        <span>@string.Join(" / ", languages)</span>
+                    }
+                    else
+                    {
+                        <span>@Ui.T("catalog.noPlayableVersion")</span>
+                    }
+
+                    @if (app.Versions.Count > 0)
+                    {
+                        <span class="hypera-meta-sep" aria-hidden="true">·</span>
+                        <span>@Ui.T("catalog.versionCount", app.Versions.Count.ToString())</span>
+                    }
+                </div>
+
+                <div class="hypera-game-row-actions">
+                    @if (Ui.IsAuthenticated)
+                    {
+                        <MudTooltip Text="@Ui.T("saves.title")">
+                            <MudIconButton Icon="@Icons.Material.Filled.Save"
+                                           Size="Size.Small"
+                                           Color="Color.Secondary"
+                                           Href="@($"/apps/{app.Id}/saves")" />
+                        </MudTooltip>
+                    }
+
+                    <MudButton Variant="Variant.Filled"
+                               Color="Color.Primary"
+                               Size="Size.Small"
+                               StartIcon="@Icons.Material.Filled.PlayArrow"
+                               Disabled="@(!playable || !Ui.IsAuthenticated)"
+                               Href="@($"/play/{app.Id}")">
+                        @Ui.T("app.play")
+                    </MudButton>
+                </div>
+            </article>
+        }
+    </section>
 }
 else
 {
-    <MudGrid Spacing="3">
+    <section class="hypera-catalog-grid">
         @foreach (GameApp app in FilteredApps)
         {
-            List<string> languages = app.Versions
-                .SelectMany(static v => v.Variants)
-                .Where(static vr => vr.ActiveSubmissionId.HasValue)
-                .Select(static vr => vr.LanguageCode)
-                .Distinct(StringComparer.OrdinalIgnoreCase)
-                .ToList();
-
+            List<string> languages = GetPlayableLanguages(app);
             bool playable = languages.Count > 0;
-            SubmissionStatus? latestStatus = app.Versions
-                .SelectMany(static v => v.Submissions)
-                .OrderByDescending(static s => s.CreatedAtUtc)
-                .Select(static s => (SubmissionStatus?)s.Status)
-                .FirstOrDefault();
+            SubmissionStatus? latestStatus = GetLatestSubmissionStatus(app);
+            (string accentHex, string tintCss) = FormatHelpers.GetTitleAccent(app.Title);
 
-            <MudItem xs="12" sm="6" md="4">
-                <MudCard Outlined="true" Class="hypera-app-card">
-                    <MudCardHeader Class="pb-1">
-                        <CardHeaderContent>
-                            <MudLink Href="@($"/apps/{app.Id}")"
-                                     Typo="Typo.h6"
-                                     Underline="Underline.Hover"
-                                     Color="Color.Default"
-                                     Class="hypera-ellipsis d-block"
-                                     Style="font-weight: 600;">
+            <article class="hypera-game-tile">
+                <div class="hypera-game-tile-accent" style="background-color: @accentHex;"></div>
+
+                <div class="hypera-game-tile-body">
+                    <div class="hypera-game-tile-head">
+                        <div class="hypera-game-monogram"
+                             style="background-color: @tintCss; color: @accentHex;"
+                             aria-hidden="true">
+                            @FormatHelpers.GetTitleMonogram(app.Title)
+                        </div>
+
+                        <div class="hypera-game-title-col">
+                            <a href="@($"/apps/{app.Id}")" class="hypera-game-title-link" title="@app.Title">
                                 @app.Title
-                            </MudLink>
-                        </CardHeaderContent>
-                        <CardHeaderActions>
-                            @if (!playable && latestStatus == SubmissionStatus.Compiling)
-                            {
-                                <MudChip T="string" Size="Size.Small" Color="Color.Info" Variant="Variant.Outlined">
-                                    <MudProgressCircular Size="Size.Small" Indeterminate="true" Class="mr-1" Style="width:11px;height:11px;" />
-                                    @Ui.T("catalog.statusCompiling")
-                                </MudChip>
-                            }
-                            else if (!playable && latestStatus == SubmissionStatus.CompileFailed)
-                            {
-                                <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined">
-                                    @Ui.T("catalog.statusFailed")
-                                </MudChip>
-                            }
-                            else if (!Ui.IsLocalSingleUser && !app.IsPublicPool)
-                            {
-                                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Text">
-                                    @Ui.T("catalog.privatePending")
-                                </MudChip>
-                            }
-                            else if (app.Versions.Count > 0)
-                            {
-                                <MudChip T="string" Size="Size.Small" Color="Color.Default" Variant="Variant.Text">
-                                    @Ui.T("catalog.versionCount", app.Versions.Count.ToString())
-                                </MudChip>
-                            }
-                            @if (!Ui.IsLocalSingleUser && app.ForkedFromAppId.HasValue)
-                            {
-                                <MudTooltip Text="@Ui.T("catalog.forkedFrom")">
-                                    <MudIcon Icon="@Icons.Material.Filled.AccountTree" Size="Size.Small" Color="Color.Secondary" Class="mt-2 mr-1" />
-                                </MudTooltip>
-                            }
-                        </CardHeaderActions>
-                    </MudCardHeader>
+                            </a>
 
-                    <MudCardContent Class="pt-1 flex-grow-1">
-                        <MudText Typo="Typo.body2" Color="Color.Secondary" Class="hypera-summary-clamp mb-2">
-                            @app.Summary
-                        </MudText>
-
-                        <div class="d-flex flex-wrap align-center gap-1 mt-1">
-                            @if (playable)
-                            {
-                                @foreach (string lang in languages)
+                            <div class="hypera-game-meta-line">
+                                @if (playable)
                                 {
-                                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Primary">
-                                        @lang
-                                    </MudChip>
+                                    <span>@string.Join(" / ", languages)</span>
                                 }
-                            }
-                            else
-                            {
-                                <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="Color.Default">
-                                    @Ui.T("catalog.noPlayableVersion")
-                                </MudChip>
-                            }
+                                else
+                                {
+                                    <span>@Ui.T("catalog.noPlayableVersion")</span>
+                                }
+
+                                @if (app.Versions.Count > 0)
+                                {
+                                    <span class="hypera-meta-sep" aria-hidden="true">·</span>
+                                    <span>@Ui.T("catalog.versionCount", app.Versions.Count.ToString())</span>
+                                }
+
+                                @if (!Ui.IsLocalSingleUser && app.ForkedFromAppId.HasValue)
+                                {
+                                    <span class="hypera-meta-sep" aria-hidden="true">·</span>
+                                    <span>@Ui.T("catalog.forkedFrom")</span>
+                                }
+                            </div>
                         </div>
-                    </MudCardContent>
+                    </div>
 
-                    <MudDivider />
+                    <div class="hypera-summary-clamp">
+                        @(string.IsNullOrWhiteSpace(app.Summary) ? "\u00A0" : app.Summary)
+                    </div>
+                </div>
 
-                    <MudCardActions Class="px-3 py-2 d-flex align-center justify-space-between">
-                        <div class="d-flex align-center gap-1">
-                            <MudButton Variant="Variant.Filled"
-                                       Color="Color.Primary"
-                                       Size="Size.Small"
-                                       StartIcon="@Icons.Material.Filled.PlayArrow"
-                                       Disabled="@(!playable || !Ui.IsAuthenticated)"
-                                       Href="@($"/play/{app.Id}")">
-                                @Ui.T("app.play")
-                            </MudButton>
-                            <MudButton Variant="Variant.Text"
-                                       Color="Color.Default"
-                                       Size="Size.Small"
-                                       Href="@($"/apps/{app.Id}")">
-                                @Ui.T("catalog.details")
-                            </MudButton>
-                        </div>
+                <div class="hypera-game-tile-foot">
+                    <div class="d-flex align-center gap-2" style="min-width: 0;">
+                        @RenderStatusIndicator(app, playable, latestStatus)
+                    </div>
 
+                    <div class="d-flex align-center gap-1">
                         @if (Ui.IsAuthenticated)
                         {
                             <MudTooltip Text="@Ui.T("saves.title")">
@@ -196,16 +265,27 @@ else
                                                Href="@($"/apps/{app.Id}/saves")" />
                             </MudTooltip>
                         }
-                    </MudCardActions>
-                </MudCard>
-            </MudItem>
+
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Primary"
+                                   Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.PlayArrow"
+                                   Disabled="@(!playable || !Ui.IsAuthenticated)"
+                                   Href="@($"/play/{app.Id}")">
+                            @Ui.T("app.play")
+                        </MudButton>
+                    </div>
+                </div>
+            </article>
         }
-    </MudGrid>
+    </section>
 }
 
 @code {
     private List<GameApp> _apps = [];
     private string _search = string.Empty;
+    private bool _playableOnly;
+    private bool _listView;
     private bool _loading = true;
     private CancellationTokenSource? _pollCts;
 
@@ -213,17 +293,73 @@ else
     {
         get
         {
-            if (string.IsNullOrWhiteSpace(_search))
+            IEnumerable<GameApp> query = _apps;
+            if (_playableOnly)
             {
-                return _apps;
+                query = query.Where(IsAppPlayable);
             }
 
-            string q = _search.Trim();
-            return _apps.Where(a =>
-                a.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
-                || a.Summary.Contains(q, StringComparison.OrdinalIgnoreCase)).ToList();
+            if (!string.IsNullOrWhiteSpace(_search))
+            {
+                string q = _search.Trim();
+                query = query.Where(a =>
+                    a.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
+                    || a.Summary.Contains(q, StringComparison.OrdinalIgnoreCase));
+            }
+
+            return query.ToList();
         }
     }
+
+    private static bool IsAppPlayable(GameApp app) =>
+        app.Versions.Any(static v => v.Variants.Any(static vr => vr.ActiveSubmissionId.HasValue));
+
+    private static List<string> GetPlayableLanguages(GameApp app) =>
+        app.Versions
+            .SelectMany(static v => v.Variants)
+            .Where(static vr => vr.ActiveSubmissionId.HasValue)
+            .Select(static vr => vr.LanguageCode)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+    private static SubmissionStatus? GetLatestSubmissionStatus(GameApp app) =>
+        app.Versions
+            .SelectMany(static v => v.Submissions)
+            .OrderByDescending(static s => s.CreatedAtUtc)
+            .Select(static s => (SubmissionStatus?)s.Status)
+            .FirstOrDefault();
+
+    private RenderFragment RenderStatusIndicator(GameApp app, bool playable, SubmissionStatus? latestStatus) => __builder =>
+    {
+        if (!playable && latestStatus == SubmissionStatus.Compiling)
+        {
+            <span class="hypera-status-inline hypera-status-compiling">
+                <span class="hypera-status-dot"></span>
+                <span>@Ui.T("catalog.statusCompiling")</span>
+            </span>
+        }
+        else if (!playable && latestStatus == SubmissionStatus.CompileFailed)
+        {
+            <span class="hypera-status-inline hypera-status-failed">
+                <span class="hypera-status-dot"></span>
+                <span>@Ui.T("catalog.statusFailed")</span>
+            </span>
+        }
+        else if (!Ui.IsLocalSingleUser && !app.IsPublicPool)
+        {
+            <span class="hypera-status-inline hypera-status-pending">
+                <span class="hypera-status-dot"></span>
+                <span>@Ui.T("catalog.privatePending")</span>
+            </span>
+        }
+        else if (playable)
+        {
+            <span class="hypera-status-inline hypera-status-ready">
+                <span class="hypera-status-dot"></span>
+                <span>@Ui.T("catalog.statusReady")</span>
+            </span>
+        }
+    };
 
     protected override async Task OnInitializedAsync()
     {

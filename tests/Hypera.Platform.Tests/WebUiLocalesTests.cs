@@ -47,7 +47,7 @@ public sealed class WebUiLocalesTests
 
             Assert.Equal(299, coreKeys.Count);
             Assert.Equal(145, inputKeys.Count);
-            Assert.Equal(420, webKeys.Count);
+            Assert.Equal(426, webKeys.Count);
             webKeysByLocale[code] = webKeys;
 
             Assert.Contains("player.filter.lcdGrid", webKeys);
@@ -66,7 +66,7 @@ public sealed class WebUiLocalesTests
             var union = new HashSet<string>(coreKeys, StringComparer.Ordinal);
             union.UnionWith(inputKeys);
             union.UnionWith(webKeys);
-            Assert.Equal(864, union.Count);
+            Assert.Equal(870, union.Count);
 
             foreach (string key in union)
             {

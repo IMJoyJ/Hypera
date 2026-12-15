@@ -6,154 +6,156 @@
 @inject ISnackbar Snackbar
 @inject IJSRuntime Js
 
-<MudContainer MaxWidth="MaxWidth.Medium" Class="px-0">
-    <div class="hypera-page-header">
-        <MudText Typo="Typo.h5" Style="font-weight: 600;">@Ui.T("settings.title")</MudText>
-    </div>
+<div class="hypera-page-shell-narrow" style="margin: 0 auto;">
+    <header class="hypera-page-header">
+        <div class="hypera-page-title-group">
+            <h1 class="hypera-page-title">@Ui.T("settings.title")</h1>
+        </div>
+    </header>
 
-    <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pt-4">
+    <MudTabs Elevation="0" Class="hypera-tabs" ApplyEffectsToContainer="true" PanelClass="pt-5">
         @* 1. Appearance, Language & Version Resolution *@
         <MudTabPanel Text="@Ui.T("settings.sectionGeneral")" Icon="@Icons.Material.Filled.Tune">
-            <MudPaper Outlined="true" Class="hypera-section-card">
-            <MudText Typo="Typo.subtitle1" Style="font-weight: 600;" Class="mb-3">
-                @Ui.T("settings.sectionGeneral")
-            </MudText>
+            <div class="hypera-surface-panel">
+                <h2 class="hypera-section-heading mb-4">
+                    @Ui.T("settings.sectionGeneral")
+                </h2>
 
-            <MudGrid Spacing="3" Class="align-center mb-3">
-                <MudItem xs="12" sm="6">
-                    <MudSelect T="string"
-                               Value="_uiLanguage"
-                               ValueChanged="@OnUiLanguageSelectedAsync"
-                               Label="@Ui.T("settings.uiLanguage")"
-                               Variant="Variant.Outlined"
-                               Margin="Margin.Dense">
-                        @foreach (LocaleInfo locale in Ui.AvailableLocales)
-                        {
-                            <MudSelectItem Value="@locale.Code">@locale.NativeName (@locale.Code)</MudSelectItem>
-                        }
-                    </MudSelect>
-                </MudItem>
-                <MudItem xs="12" sm="6">
-                    <MudSwitch T="bool"
-                               Value="Ui.IsDarkMode"
-                               ValueChanged="@OnDarkModeChangedAsync"
-                               Color="Color.Primary"
-                               Label="@Ui.T("settings.darkMode")" />
-                </MudItem>
-            </MudGrid>
-
-            @if (Ui.IsAuthenticated)
-            {
-                <MudDivider Class="my-4" />
-
-                <MudText Typo="Typo.subtitle2" Style="font-weight: 600;">@Ui.T("settings.knownLanguages")</MudText>
-                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
-                    @Ui.T("settings.knownLanguagesHint")
-                </MudText>
-
-                <MudStack Spacing="2" Class="mb-3">
-                    @for (int i = 0; i < _knownLanguages.Count; i++)
-                    {
-                        int index = i;
-                        string lang = _knownLanguages[index];
-                        <MudPaper Outlined="true" Class="px-3 py-2 d-flex align-center justify-space-between gap-2">
-                            <div class="d-flex align-center gap-2">
-                                <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">
-                                    @(index + 1)
-                                </MudChip>
-                                <MudText Typo="Typo.body2">@FormatHelpers.GetLanguageLabel(lang, Ui.Localizer)</MudText>
-                            </div>
-                            <div class="d-flex align-center gap-1">
-                                <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward"
-                                               Size="Size.Small"
-                                               Disabled="@(index == 0)"
-                                               OnClick="@(() => MoveLanguage(index, index - 1))" />
-                                <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward"
-                                               Size="Size.Small"
-                                               Disabled="@(index == _knownLanguages.Count - 1)"
-                                               OnClick="@(() => MoveLanguage(index, index + 1))" />
-                                <MudIconButton Icon="@Icons.Material.Filled.Close"
-                                               Size="Size.Small"
-                                               Color="Color.Error"
-                                               Disabled="@(_knownLanguages.Count <= 1)"
-                                               OnClick="@(() => RemoveLanguage(index))" />
-                            </div>
-                        </MudPaper>
-                    }
-                </MudStack>
-
-                @if (AddableLanguages.Count > 0)
-                {
-                    <div class="d-flex flex-wrap align-center gap-2 mb-4">
+                <MudGrid Spacing="3" Class="align-center">
+                    <MudItem xs="12" sm="6">
                         <MudSelect T="string"
-                                   @bind-Value="_langToAdd"
-                                   Label="@Ui.T("settings.addLanguage")"
+                                   Value="_uiLanguage"
+                                   ValueChanged="@OnUiLanguageSelectedAsync"
+                                   Label="@Ui.T("settings.uiLanguage")"
                                    Variant="Variant.Outlined"
-                                   Margin="Margin.Dense"
-                                   Style="max-width: 260px;">
-                            @foreach (string lang in AddableLanguages)
+                                   Margin="Margin.Dense">
+                            @foreach (LocaleInfo locale in Ui.AvailableLocales)
                             {
-                                <MudSelectItem Value="@lang">@FormatHelpers.GetLanguageLabel(lang, Ui.Localizer)</MudSelectItem>
+                                <MudSelectItem Value="@locale.Code">@locale.NativeName (@locale.Code)</MudSelectItem>
                             }
                         </MudSelect>
-                        <MudButton Variant="Variant.Outlined"
+                    </MudItem>
+                    <MudItem xs="12" sm="6">
+                        <MudSwitch T="bool"
+                                   Value="Ui.IsDarkMode"
+                                   ValueChanged="@OnDarkModeChangedAsync"
                                    Color="Color.Primary"
-                                   StartIcon="@Icons.Material.Filled.Add"
-                                   Disabled="@string.IsNullOrWhiteSpace(_langToAdd)"
-                                   OnClick="@AddLanguage">
-                            @Ui.T("settings.addLanguage")
+                                   Label="@Ui.T("settings.darkMode")" />
+                    </MudItem>
+                </MudGrid>
+
+                @if (Ui.IsAuthenticated)
+                {
+                    <div class="hypera-setting-divider"></div>
+
+                    <h3 class="hypera-subheading">@Ui.T("settings.knownLanguages")</h3>
+                    <p class="hypera-meta-text mt-1 mb-3">
+                        @Ui.T("settings.knownLanguagesHint")
+                    </p>
+
+                    <div class="hypera-lang-order-list mb-3">
+                        @for (int i = 0; i < _knownLanguages.Count; i++)
+                        {
+                            int index = i;
+                            string lang = _knownLanguages[index];
+                            <div class="hypera-lang-order-row">
+                                <div class="d-flex align-center gap-3">
+                                    <span class="hypera-lang-rank">@(index + 1)</span>
+                                    <span style="font-size: var(--hypera-text-body);">
+                                        @FormatHelpers.GetLanguageLabel(lang, Ui.Localizer)
+                                    </span>
+                                </div>
+                                <div class="d-flex align-center gap-1">
+                                    <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward"
+                                                   Size="Size.Small"
+                                                   Disabled="@(index == 0)"
+                                                   OnClick="@(() => MoveLanguage(index, index - 1))" />
+                                    <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward"
+                                                   Size="Size.Small"
+                                                   Disabled="@(index == _knownLanguages.Count - 1)"
+                                                   OnClick="@(() => MoveLanguage(index, index + 1))" />
+                                    <MudIconButton Icon="@Icons.Material.Filled.Close"
+                                                   Size="Size.Small"
+                                                   Color="Color.Error"
+                                                   Disabled="@(_knownLanguages.Count <= 1)"
+                                                   OnClick="@(() => RemoveLanguage(index))" />
+                                </div>
+                            </div>
+                        }
+                    </div>
+
+                    @if (AddableLanguages.Count > 0)
+                    {
+                        <div class="d-flex flex-wrap align-center gap-2">
+                            <MudSelect T="string"
+                                       @bind-Value="_langToAdd"
+                                       Label="@Ui.T("settings.addLanguage")"
+                                       Variant="Variant.Outlined"
+                                       Margin="Margin.Dense"
+                                       Style="max-width: 260px;">
+                                @foreach (string lang in AddableLanguages)
+                                {
+                                    <MudSelectItem Value="@lang">@FormatHelpers.GetLanguageLabel(lang, Ui.Localizer)</MudSelectItem>
+                                }
+                            </MudSelect>
+                            <MudButton Variant="Variant.Outlined"
+                                       Color="Color.Primary"
+                                       StartIcon="@Icons.Material.Filled.Add"
+                                       Disabled="@string.IsNullOrWhiteSpace(_langToAdd)"
+                                       OnClick="@AddLanguage">
+                                @Ui.T("settings.addLanguage")
+                            </MudButton>
+                        </div>
+                    }
+
+                    <div class="hypera-setting-divider"></div>
+
+                    <h3 class="hypera-subheading mb-2">
+                        @Ui.T("settings.versionStrategy")
+                    </h3>
+
+                    <MudRadioGroup T="VersionResolutionStrategy" @bind-Value="_strategy">
+                        <MudStack Spacing="2">
+                            <div>
+                                <MudRadio Value="VersionResolutionStrategy.KnownLanguagePriority" Color="Color.Primary">
+                                    <span style="font-size: var(--hypera-text-body); font-weight: 500;">@Ui.T("settings.strategyKnownLang")</span>
+                                </MudRadio>
+                                <div class="hypera-meta-text ml-8">
+                                    @Ui.T("settings.strategyKnownLangDesc")
+                                </div>
+                            </div>
+
+                            <div>
+                                <MudRadio Value="VersionResolutionStrategy.VersionPriority" Color="Color.Primary">
+                                    <span style="font-size: var(--hypera-text-body); font-weight: 500;">@Ui.T("settings.strategyVersion")</span>
+                                </MudRadio>
+                                <div class="hypera-meta-text ml-8">
+                                    @Ui.T("settings.strategyVersionDesc")
+                                </div>
+                            </div>
+
+                            <div>
+                                <MudRadio Value="VersionResolutionStrategy.AlwaysLastRun" Color="Color.Primary">
+                                    <span style="font-size: var(--hypera-text-body); font-weight: 500;">@Ui.T("settings.strategyLastRun")</span>
+                                </MudRadio>
+                                <div class="hypera-meta-text ml-8">
+                                    @Ui.T("settings.strategyLastRunDesc")
+                                </div>
+                            </div>
+                        </MudStack>
+                    </MudRadioGroup>
+
+                    <div class="d-flex justify-end mt-5">
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Primary"
+                                   StartIcon="@Icons.Material.Filled.Save"
+                                   Disabled="@_savingPrefs"
+                                   OnClick="@SavePreferencesAsync">
+                            @Ui.T("app.save")
                         </MudButton>
                     </div>
                 }
-
-                <MudDivider Class="my-4" />
-
-                <MudText Typo="Typo.subtitle2" Class="mb-2" Style="font-weight: 600;">
-                    @Ui.T("settings.versionStrategy")
-                </MudText>
-
-                <MudRadioGroup T="VersionResolutionStrategy" @bind-Value="_strategy">
-                    <MudStack Spacing="2">
-                        <div>
-                            <MudRadio Value="VersionResolutionStrategy.KnownLanguagePriority" Color="Color.Primary">
-                                <MudText Typo="Typo.body2" Style="font-weight: 500;">@Ui.T("settings.strategyKnownLang")</MudText>
-                            </MudRadio>
-                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="ml-8 d-block">
-                                @Ui.T("settings.strategyKnownLangDesc")
-                            </MudText>
-                        </div>
-
-                        <div>
-                            <MudRadio Value="VersionResolutionStrategy.VersionPriority" Color="Color.Primary">
-                                <MudText Typo="Typo.body2" Style="font-weight: 500;">@Ui.T("settings.strategyVersion")</MudText>
-                            </MudRadio>
-                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="ml-8 d-block">
-                                @Ui.T("settings.strategyVersionDesc")
-                            </MudText>
-                        </div>
-
-                        <div>
-                            <MudRadio Value="VersionResolutionStrategy.AlwaysLastRun" Color="Color.Primary">
-                                <MudText Typo="Typo.body2" Style="font-weight: 500;">@Ui.T("settings.strategyLastRun")</MudText>
-                            </MudRadio>
-                            <MudText Typo="Typo.caption" Color="Color.Secondary" Class="ml-8 d-block">
-                                @Ui.T("settings.strategyLastRunDesc")
-                            </MudText>
-                        </div>
-                    </MudStack>
-                </MudRadioGroup>
-
-                <div class="d-flex justify-end mt-4">
-                    <MudButton Variant="Variant.Filled"
-                               Color="Color.Primary"
-                               StartIcon="@Icons.Material.Filled.Save"
-                               Disabled="@_savingPrefs"
-                               OnClick="@SavePreferencesAsync">
-                        @Ui.T("app.save")
-                    </MudButton>
-                </div>
-            }
-            </MudPaper>
+            </div>
         </MudTabPanel>
 
         @* 2. Input & Controls (Keyboard Mode, Gamepad, Hotkeys, OSK) *@
@@ -168,79 +170,79 @@
         @if (Ui.IsAuthenticated && (Ui.IsLocalSingleUser || Ui.IsAdmin))
         {
             <MudTabPanel Text="@Ui.T("settings.sectionCompiler")" Icon="@Icons.Material.Filled.Build">
-                <MudPaper Outlined="true" Class="hypera-section-card">
-                <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">
-                    @Ui.T("settings.sectionCompiler")
-                </MudText>
-                <MudText Typo="Typo.caption" Color="Color.Secondary" Class="mb-3 d-block">
-                    @Ui.T("settings.sectionCompilerHint")
-                </MudText>
+                <div class="hypera-surface-panel">
+                    <h2 class="hypera-section-heading">
+                        @Ui.T("settings.sectionCompiler")
+                    </h2>
+                    <p class="hypera-meta-text mt-1 mb-4">
+                        @Ui.T("settings.sectionCompilerHint")
+                    </p>
 
-                <CompilerOptionsEditor @bind-Value="_defaultCompilerOptions"
-                                       Collapsible="false"
-                                       Disabled="@_savingPlatform" />
+                    <CompilerOptionsEditor @bind-Value="_defaultCompilerOptions"
+                                           Collapsible="false"
+                                           Disabled="@_savingPlatform" />
 
-                <MudDivider Class="my-5" />
+                    <div class="hypera-setting-divider"></div>
 
-                <MudText Typo="Typo.subtitle1" Style="font-weight: 600;" Class="mb-3">
-                    @Ui.T("settings.sectionRuntime")
-                </MudText>
+                    <h2 class="hypera-section-heading mb-4">
+                        @Ui.T("settings.sectionRuntime")
+                    </h2>
 
-                <MudGrid Spacing="3">
-                    <MudItem xs="12" sm="6">
-                        <MudNumericField T="int"
-                                         @bind-Value="_maxUndoSteps"
-                                         Label="@Ui.T("settings.maxUndoSteps")"
-                                         Variant="Variant.Outlined"
-                                         Margin="Margin.Dense"
-                                         Min="0"
-                                         Max="50" />
-                    </MudItem>
-                    <MudItem xs="12" sm="6" Class="d-flex align-center">
-                        <MudSwitch @bind-Value="_autoRollbackOnError"
+                    <MudGrid Spacing="3">
+                        <MudItem xs="12" sm="6">
+                            <MudNumericField T="int"
+                                             @bind-Value="_maxUndoSteps"
+                                             Label="@Ui.T("settings.maxUndoSteps")"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense"
+                                             Min="0"
+                                             Max="50" />
+                        </MudItem>
+                        <MudItem xs="12" sm="6" Class="d-flex align-center">
+                            <MudSwitch @bind-Value="_autoRollbackOnError"
+                                       Color="Color.Primary"
+                                       Label="@Ui.T("settings.autoRollbackOnError")" />
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudNumericField T="int"
+                                             @bind-Value="_maxStepsPerTurn"
+                                             Label="@Ui.T("admin.maxStepsPerTurn")"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense"
+                                             Min="1000" />
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudNumericField T="long"
+                                             @bind-Value="_maxUploadMiB"
+                                             Label="@Ui.T("admin.maxUploadMb")"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense"
+                                             Min="1" />
+                        </MudItem>
+                        <MudItem xs="12" sm="4">
+                            <MudNumericField T="long"
+                                             @bind-Value="_maxSaveQuotaMiB"
+                                             Label="@Ui.T("admin.maxSaveQuotaMb")"
+                                             Variant="Variant.Outlined"
+                                             Margin="Margin.Dense"
+                                             Min="1" />
+                        </MudItem>
+                    </MudGrid>
+
+                    <div class="d-flex justify-end mt-5">
+                        <MudButton Variant="Variant.Filled"
                                    Color="Color.Primary"
-                                   Label="@Ui.T("settings.autoRollbackOnError")" />
-                    </MudItem>
-                    <MudItem xs="12" sm="4">
-                        <MudNumericField T="int"
-                                         @bind-Value="_maxStepsPerTurn"
-                                         Label="@Ui.T("admin.maxStepsPerTurn")"
-                                         Variant="Variant.Outlined"
-                                         Margin="Margin.Dense"
-                                         Min="1000" />
-                    </MudItem>
-                    <MudItem xs="12" sm="4">
-                        <MudNumericField T="long"
-                                         @bind-Value="_maxUploadMiB"
-                                         Label="@Ui.T("admin.maxUploadMb")"
-                                         Variant="Variant.Outlined"
-                                         Margin="Margin.Dense"
-                                         Min="1" />
-                    </MudItem>
-                    <MudItem xs="12" sm="4">
-                        <MudNumericField T="long"
-                                         @bind-Value="_maxSaveQuotaMiB"
-                                         Label="@Ui.T("admin.maxSaveQuotaMb")"
-                                         Variant="Variant.Outlined"
-                                         Margin="Margin.Dense"
-                                         Min="1" />
-                    </MudItem>
-                </MudGrid>
-
-                <div class="d-flex justify-end mt-4">
-                    <MudButton Variant="Variant.Filled"
-                               Color="Color.Primary"
-                               StartIcon="@Icons.Material.Filled.Save"
-                               Disabled="@_savingPlatform"
-                               OnClick="@SavePlatformSettingsAsync">
-                        @Ui.T("settings.saveCompilerAndRuntime")
-                    </MudButton>
+                                   StartIcon="@Icons.Material.Filled.Save"
+                                   Disabled="@_savingPlatform"
+                                   OnClick="@SavePlatformSettingsAsync">
+                            @Ui.T("settings.saveCompilerAndRuntime")
+                        </MudButton>
+                    </div>
                 </div>
-                </MudPaper>
             </MudTabPanel>
         }
     </MudTabs>
-</MudContainer>
+</div>
 
 @code {
     private string _uiLanguage = HyperaLocalizer.DefaultLocaleCode;
@@ -323,6 +325,7 @@
         try
         {
             await Js.InvokeVoidAsync("hyperaPlayer.setLocalStorage", "hypera.theme", isDark ? "dark" : "light");
+            await Js.InvokeVoidAsync("hyperaPlayer.setThemeAttribute", isDark);
         }
         catch
         {

@@ -9,13 +9,11 @@
 @inject IJSRuntime Js
 @inject NavigationManager Navigation
 
-<div class="d-flex align-center gap-2 mb-3">
-    <MudButton Variant="Variant.Text"
-               Size="Size.Small"
-               StartIcon="@Icons.Material.Filled.ArrowBack"
-               Href="/">
-        @(Ui.IsLocalSingleUser ? Ui.T("appDetail.backToLibrary") : Ui.T("appDetail.backToCatalog"))
-    </MudButton>
+<div class="hypera-back-row">
+    <a href="/" class="hypera-back-link">
+        <MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" />
+        <span>@(Ui.IsLocalSingleUser ? Ui.T("appDetail.backToLibrary") : Ui.T("appDetail.backToCatalog"))</span>
+    </a>
 </div>
 
 @if (_loading)
@@ -34,179 +32,189 @@ else
     int attentionBuilds = _allSubmissions.Count(static s =>
         s.Status is SubmissionStatus.Compiling or SubmissionStatus.CompileFailed);
 
-    @* Hero Card: Metadata + Primary Actions + Smart Launch Bar *@
-    <MudPaper Outlined="true" Class="hypera-section-card mb-4">
-        <div class="d-flex flex-wrap align-start justify-space-between gap-3">
-            <div style="min-width: 0; flex: 1 1 280px;">
-                <div class="d-flex flex-wrap align-center gap-2">
-                    <MudText Typo="Typo.h5" Style="font-weight: 600;">@_app.Title</MudText>
+    (string accentHex, string tintCss) = FormatHelpers.GetTitleAccent(_app.Title);
+
+    @* Unboxed Architectural Dossier Header *@
+    <header class="hypera-dossier-head">
+        <div class="hypera-dossier-identity">
+            <div class="hypera-dossier-monogram"
+                 style="background-color: @tintCss; color: @accentHex;"
+                 aria-hidden="true">
+                @FormatHelpers.GetTitleMonogram(_app.Title)
+            </div>
+
+            <div style="min-width: 0; flex: 1 1 auto;">
+                <h1 class="hypera-page-title">@_app.Title</h1>
+
+                <div class="hypera-game-meta-line mt-2">
                     @if (!Ui.IsLocalSingleUser && !_app.IsPublicPool)
                     {
-                        <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Filled">
-                            @Ui.T("catalog.privatePending")
-                        </MudChip>
+                        <span class="hypera-status-inline hypera-status-pending">
+                            <span class="hypera-status-dot"></span>
+                            <span>@Ui.T("catalog.privatePending")</span>
+                        </span>
                     }
                     @if (_app.IsUnlistedOrDeleted)
                     {
-                        <MudChip T="string" Size="Size.Small" Color="Color.Error" Variant="Variant.Outlined">
-                            @Ui.T("catalog.unlisted")
-                        </MudChip>
+                        <span class="hypera-status-inline hypera-status-failed">
+                            <span class="hypera-status-dot"></span>
+                            <span>@Ui.T("catalog.unlisted")</span>
+                        </span>
                     }
-                </div>
-
-                @if (!Ui.IsLocalSingleUser && _app.ForkedFromAppId.HasValue)
-                {
-                    <div class="d-flex align-center gap-1 mt-1">
-                        <MudIcon Icon="@Icons.Material.Filled.AccountTree" Size="Size.Small" Color="Color.Secondary" />
-                        <MudText Typo="Typo.caption" Color="Color.Secondary">@Ui.T("catalog.forkedFrom"):</MudText>
-                        <MudLink Href="@($"/apps/{_app.ForkedFromAppId}")" Typo="Typo.caption">
+                    @if (!Ui.IsLocalSingleUser && _app.ForkedFromAppId.HasValue)
+                    {
+                        <span>@Ui.T("catalog.forkedFrom"):</span>
+                        <MudLink Href="@($"/apps/{_app.ForkedFromAppId}")" Style="font-size: var(--hypera-text-sm);">
                             @(_app.ForkedFromApp?.Title ?? _app.ForkedFromAppId.ToString())
                         </MudLink>
-                    </div>
-                }
+                    }
+                    @if (_orderedVersions.Count > 0)
+                    {
+                        <span>@Ui.T("catalog.versionCount", _orderedVersions.Count.ToString())</span>
+                    }
+                </div>
 
                 @if (!string.IsNullOrWhiteSpace(_app.Summary))
                 {
-                    <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mt-2">@_app.Summary</MudText>
+                    <p class="hypera-prose mt-3">@_app.Summary</p>
                 }
             </div>
-
-            @if (Ui.IsAuthenticated)
-            {
-                <div class="d-flex flex-wrap align-center gap-1">
-                    <MudButton Variant="Variant.Outlined"
-                               Size="Size.Small"
-                               StartIcon="@Icons.Material.Filled.Add"
-                               OnClick="@OpenSubmitVersionDialogAsync">
-                        @(Ui.IsLocalSingleUser ? Ui.T("appDetail.importNewVersion") : Ui.T("appDetail.newVersion"))
-                    </MudButton>
-                    @if (_orderedVersions.Count > 0)
-                    {
-                        <MudButton Variant="Variant.Outlined"
-                                   Size="Size.Small"
-                                   StartIcon="@Icons.Material.Filled.Translate"
-                                   OnClick="@(() => OpenAddVariantDialogAsync(null, null))">
-                            @(Ui.IsLocalSingleUser ? Ui.T("appDetail.importVariant") : Ui.T("appDetail.addVariant"))
-                        </MudButton>
-                    }
-                    @if (!Ui.IsLocalSingleUser && _orderedVersions.Count > 0)
-                    {
-                        <MudButton Variant="Variant.Outlined"
-                                   Size="Size.Small"
-                                   StartIcon="@Icons.Material.Filled.CallSplit"
-                                   OnClick="@OpenForkDialogAsync">
-                            @Ui.T("appDetail.fork")
-                        </MudButton>
-                    }
-                    @if (canManageApp && _orderedVersions.Count >= 2)
-                    {
-                        <MudTooltip Text="@Ui.T("admin.reorderVersions")">
-                            <MudIconButton Icon="@Icons.Material.Filled.SwapVert"
-                                           Size="Size.Small"
-                                           OnClick="@OpenReorderVersionsDialogAsync" />
-                        </MudTooltip>
-                    }
-                    @if (canManageApp)
-                    {
-                        <MudTooltip Text="@Ui.T("appDetail.editApp")">
-                            <MudIconButton Icon="@Icons.Material.Filled.Edit"
-                                           Size="Size.Small"
-                                           OnClick="@OpenEditAppDialogAsync" />
-                        </MudTooltip>
-                        <MudTooltip Text="@Ui.T("appDetail.deleteApp")">
-                            <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline"
-                                           Size="Size.Small"
-                                           Color="Color.Error"
-                                           OnClick="@DeleteAppAsync" />
-                        </MudTooltip>
-                    }
-                </div>
-            }
         </div>
 
-        @if (_playableVersions.Count > 0)
+        @if (Ui.IsAuthenticated)
         {
-            <MudDivider Class="my-4" />
-            <div class="d-flex flex-wrap align-center gap-3">
+            <div class="hypera-dossier-actions">
+                <MudButton Variant="Variant.Outlined"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.Add"
+                           OnClick="@OpenSubmitVersionDialogAsync">
+                    @(Ui.IsLocalSingleUser ? Ui.T("appDetail.importNewVersion") : Ui.T("appDetail.newVersion"))
+                </MudButton>
+
+                @if (_orderedVersions.Count > 0 || canManageApp)
+                {
+                    <MudMenu Icon="@Icons.Material.Filled.MoreHoriz"
+                             Size="Size.Small"
+                             Dense="true"
+                             AnchorOrigin="Origin.BottomRight"
+                             TransformOrigin="Origin.TopRight"
+                             AriaLabel="@Ui.T("appDetail.moreActions")">
+                        @if (_orderedVersions.Count > 0)
+                        {
+                            <MudMenuItem Icon="@Icons.Material.Filled.Translate"
+                                         OnClick="@(() => OpenAddVariantDialogAsync(null, null))">
+                                @(Ui.IsLocalSingleUser ? Ui.T("appDetail.importVariant") : Ui.T("appDetail.addVariant"))
+                            </MudMenuItem>
+                        }
+                        @if (!Ui.IsLocalSingleUser && _orderedVersions.Count > 0)
+                        {
+                            <MudMenuItem Icon="@Icons.Material.Filled.CallSplit"
+                                         OnClick="@OpenForkDialogAsync">
+                                @Ui.T("appDetail.fork")
+                            </MudMenuItem>
+                        }
+                        @if (canManageApp && _orderedVersions.Count >= 2)
+                        {
+                            <MudMenuItem Icon="@Icons.Material.Filled.SwapVert"
+                                         OnClick="@OpenReorderVersionsDialogAsync">
+                                @Ui.T("admin.reorderVersions")
+                            </MudMenuItem>
+                        }
+                        @if (canManageApp)
+                        {
+                            <MudDivider />
+                            <MudMenuItem Icon="@Icons.Material.Filled.Edit"
+                                         OnClick="@OpenEditAppDialogAsync">
+                                @Ui.T("appDetail.editApp")
+                            </MudMenuItem>
+                            <MudMenuItem Icon="@Icons.Material.Filled.DeleteOutline"
+                                         IconColor="Color.Error"
+                                         OnClick="@DeleteAppAsync">
+                                @Ui.T("appDetail.deleteApp")
+                            </MudMenuItem>
+                        }
+                    </MudMenu>
+                }
+            </div>
+        }
+    </header>
+
+    @* Integrated Launch Console Strip *@
+    @if (_playableVersions.Count > 0)
+    {
+        <section class="hypera-launch-console">
+            <div class="hypera-launch-select">
                 <MudSelect T="Guid"
                            Value="_selectedVersionId"
                            ValueChanged="@OnLaunchVersionChanged"
                            Label="@Ui.T("appDetail.launchVersion")"
                            Variant="Variant.Outlined"
-                           Margin="Margin.Dense"
-                           Style="min-width: 170px; max-width: 240px;">
+                           Margin="Margin.Dense">
                     @foreach (GameVersion ver in _playableVersions)
                     {
                         <MudSelectItem Value="@ver.Id">@ver.VersionLabel</MudSelectItem>
                     }
                 </MudSelect>
+            </div>
 
+            <div class="hypera-launch-select">
                 <MudSelect T="string"
                            @bind-Value="_selectedLanguageCode"
                            Label="@Ui.T("appDetail.launchLanguage")"
                            Variant="Variant.Outlined"
-                           Margin="Margin.Dense"
-                           Style="min-width: 170px; max-width: 240px;">
+                           Margin="Margin.Dense">
                     @foreach (string lang in PlayableLanguagesForSelectedVersion)
                     {
                         <MudSelectItem Value="@lang">@FormatHelpers.GetLanguageLabel(lang, Ui.Localizer)</MudSelectItem>
                     }
                 </MudSelect>
-
-                @if (_resolvedTarget is not null)
-                {
-                    bool matchesResolved = _resolvedTarget.VersionId == _selectedVersionId
-                        && string.Equals(_resolvedTarget.LanguageCode, _selectedLanguageCode, StringComparison.OrdinalIgnoreCase);
-                    <MudChip T="string"
-                             Size="Size.Small"
-                             Variant="Variant.Outlined"
-                             Color="@(matchesResolved && _resolvedTarget.IsAutoDefault ? Color.Primary : Color.Secondary)">
-                        @(matchesResolved && _resolvedTarget.IsAutoDefault ? Ui.T("appDetail.autoRecommended") : Ui.T("appDetail.manualPin"))
-                    </MudChip>
-                }
-
-                <MudSpacer />
-
-                <MudButton Variant="Variant.Filled"
-                           Color="Color.Primary"
-                           Size="Size.Medium"
-                           StartIcon="@Icons.Material.Filled.PlayArrow"
-                           Disabled="@(!Ui.IsAuthenticated || _selectedVersionId == Guid.Empty || string.IsNullOrWhiteSpace(_selectedLanguageCode))"
-                           OnClick="@LaunchSelected">
-                    @Ui.T("appDetail.launch")
-                </MudButton>
             </div>
-        }
-    </MudPaper>
 
-    @* Clean Tabbed Body: Versions | Builds & Diagnostics | Saves *@
+            @if (_resolvedTarget is not null)
+            {
+                bool matchesResolved = _resolvedTarget.VersionId == _selectedVersionId
+                    && string.Equals(_resolvedTarget.LanguageCode, _selectedLanguageCode, StringComparison.OrdinalIgnoreCase);
+                <span class="hypera-meta-text">
+                    @(matchesResolved && _resolvedTarget.IsAutoDefault ? Ui.T("appDetail.autoRecommended") : Ui.T("appDetail.manualPin"))
+                </span>
+            }
+
+            <MudSpacer />
+
+            <MudButton Variant="Variant.Filled"
+                       Color="Color.Primary"
+                       Size="Size.Medium"
+                       StartIcon="@Icons.Material.Filled.PlayArrow"
+                       Disabled="@(!Ui.IsAuthenticated || _selectedVersionId == Guid.Empty || string.IsNullOrWhiteSpace(_selectedLanguageCode))"
+                       OnClick="@LaunchSelected">
+                @Ui.T("appDetail.launch")
+            </MudButton>
+        </section>
+    }
+
+    @* Underlined Tabbed Workspace: Versions | Builds & Diagnostics | Saves *@
     <MudTabs @bind-ActivePanelIndex="_activeTab"
              Elevation="0"
-             Outlined="true"
-             Rounded="true"
+             Class="hypera-tabs"
              ApplyEffectsToContainer="true"
-             PanelClass="pa-4">
-        <MudTabPanel Text="@Ui.T("appDetail.tabVersions")"
-                     BadgeData="@(_orderedVersions.Count > 0 ? _orderedVersions.Count : null)"
-                     BadgeColor="Color.Default">
+             PanelClass="pt-5">
+        <MudTabPanel Text="@(_orderedVersions.Count > 0 ? $"{Ui.T("appDetail.tabVersions")} ({_orderedVersions.Count})" : Ui.T("appDetail.tabVersions"))">
             @if (_orderedVersions.Count == 0)
             {
-                <MudPaper Outlined="true" Class="pa-6 text-center">
-                    <MudText Typo="Typo.body2" Color="Color.Secondary">@Ui.T("appDetail.noVersions")</MudText>
-                </MudPaper>
+                <div class="hypera-empty-bay">
+                    <p class="hypera-prose">@Ui.T("appDetail.noVersions")</p>
+                </div>
             }
             else
             {
-                <MudStack Spacing="2">
+                <div class="hypera-timeline-list">
                     @foreach (GameVersion ver in _orderedVersions)
                     {
-                        <MudPaper Outlined="true" Class="pa-3">
-                            <div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-2">
-                                <div class="d-flex align-center gap-2">
-                                    <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">@ver.VersionLabel</MudText>
-                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
-                                        @FormatHelpers.FormatUtc(ver.CreatedAtUtc)
-                                    </MudText>
+                        <div class="hypera-timeline-row">
+                            <div class="d-flex flex-wrap align-center justify-space-between gap-2">
+                                <div class="d-flex flex-wrap align-baseline gap-3">
+                                    <h2 class="hypera-section-heading">@ver.VersionLabel</h2>
+                                    <span class="hypera-meta-text">@FormatHelpers.FormatUtc(ver.CreatedAtUtc)</span>
                                 </div>
 
                                 @if (Ui.IsAuthenticated)
@@ -233,10 +241,10 @@ else
 
                             @if (!string.IsNullOrWhiteSpace(ver.Changelog))
                             {
-                                <MudText Typo="Typo.body2" Color="Color.Secondary" Class="mb-3" Style="white-space: pre-wrap;">@ver.Changelog</MudText>
+                                <p class="hypera-prose mt-2" style="white-space: pre-wrap;">@ver.Changelog</p>
                             }
 
-                            <div class="d-flex flex-wrap align-center gap-2">
+                            <div class="hypera-variant-row">
                                 @foreach (GameLanguageVariant variant in ver.Variants.OrderBy(static x => x.LanguageCode, StringComparer.OrdinalIgnoreCase))
                                 {
                                     GameLanguageSubmission? activeSub = variant.ActiveSubmission
@@ -249,46 +257,39 @@ else
                                             || activeSub.UploadedByUserId == Ui.CurrentUser!.Id
                                             || Ui.IsAdmin);
 
-                                    <MudPaper Outlined="true" Class="px-2 py-1 d-flex align-center gap-1">
-                                        <MudChip T="string"
-                                                 Size="Size.Small"
-                                                 Variant="@(isPublished ? Variant.Filled : Variant.Outlined)"
-                                                 Color="@(isPublished ? Color.Primary : Color.Default)">
-                                            @variant.LanguageCode
-                                        </MudChip>
-
-                                        @if (isPublished && Ui.IsAuthenticated)
-                                        {
-                                            <MudTooltip Text="@Ui.T("app.play")">
-                                                <MudIconButton Icon="@Icons.Material.Filled.PlayArrow"
-                                                               Size="Size.Small"
-                                                               Color="Color.Primary"
-                                                               OnClick="@(() => LaunchExplicit(ver.Id, variant.LanguageCode))" />
-                                            </MudTooltip>
-                                        }
+                                    <div class="hypera-variant-control">
+                                        <button type="button"
+                                                class="hypera-variant-launch"
+                                                disabled="@(!(isPublished && Ui.IsAuthenticated))"
+                                                title="@(isPublished ? Ui.T("app.play") : variant.LanguageCode)"
+                                                @onclick="@(() => LaunchExplicit(ver.Id, variant.LanguageCode))">
+                                            @if (isPublished)
+                                            {
+                                                <MudIcon Icon="@Icons.Material.Filled.PlayArrow" Size="Size.Small" Color="Color.Primary" />
+                                            }
+                                            <span>@variant.LanguageCode</span>
+                                        </button>
 
                                         @if (!Ui.IsLocalSingleUser && canDownload && activeSub is not null)
                                         {
-                                            <MudTooltip Text="@Ui.T("appDetail.sourceDownloadTooltip")">
-                                                <MudIconButton Icon="@Icons.Material.Filled.Download"
-                                                               Size="Size.Small"
-                                                               Color="Color.Secondary"
-                                                               OnClick="@(() => DownloadSourceAsync(activeSub, ver.VersionLabel))" />
-                                            </MudTooltip>
+                                            <button type="button"
+                                                    class="hypera-variant-dl"
+                                                    title="@Ui.T("appDetail.sourceDownloadTooltip")"
+                                                    @onclick="@(() => DownloadSourceAsync(activeSub, ver.VersionLabel))">
+                                                <MudIcon Icon="@Icons.Material.Filled.Download" Size="Size.Small" />
+                                            </button>
                                         }
-                                    </MudPaper>
+                                    </div>
                                 }
                             </div>
-                        </MudPaper>
+                        </div>
                     }
-                </MudStack>
+                </div>
             }
         </MudTabPanel>
 
-        <MudTabPanel Text="@Ui.T("appDetail.tabBuilds")"
-                     BadgeData="@(attentionBuilds > 0 ? attentionBuilds : null)"
-                     BadgeColor="@(_allSubmissions.Any(static s => s.Status == SubmissionStatus.CompileFailed) ? Color.Error : Color.Info)">
-            <div class="d-flex justify-end mb-2">
+        <MudTabPanel Text="@(attentionBuilds > 0 ? $"{Ui.T("appDetail.tabBuilds")} ({attentionBuilds})" : Ui.T("appDetail.tabBuilds"))">
+            <div class="d-flex justify-end mb-3">
                 <MudButton Variant="Variant.Text"
                            Size="Size.Small"
                            StartIcon="@Icons.Material.Filled.Refresh"
@@ -302,7 +303,9 @@ else
         @if (Ui.IsAuthenticated)
         {
             <MudTabPanel Text="@Ui.T("appDetail.tabSaves")">
-                <SaveManagerPanel AppId="@AppId" UserId="@Ui.CurrentUser!.Id" />
+                <div class="hypera-surface-panel">
+                    <SaveManagerPanel AppId="@AppId" UserId="@Ui.CurrentUser!.Id" />
+                </div>
             </MudTabPanel>
         }
     </MudTabs>
@@ -400,7 +403,6 @@ else
                 _selectedLanguageCode = PlayableLanguagesForSelectedVersion.FirstOrDefault() ?? string.Empty;
             }
 
-            // If there are no playable builds yet and a build is compiling or failed, focus Builds tab on initial open.
             if (initialLoad
                 && _playableVersions.Count == 0
                 && _allSubmissions.Any(static s => s.Status is SubmissionStatus.Compiling or SubmissionStatus.CompileFailed))

@@ -3,19 +3,19 @@
 
 <MudStack Spacing="2">
     <div class="d-flex flex-wrap align-center justify-space-between gap-2">
-        <div class="d-flex align-center gap-2">
-            <MudText Typo="Typo.subtitle2" Style="font-weight: 600;">@Ui.T("compiler.title")</MudText>
+        <div class="d-flex align-baseline gap-3">
+            <h3 class="hypera-subheading">@Ui.T("compiler.title")</h3>
             @if (EffectiveValue.HasAnyOverride)
             {
-                <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">
+                <span class="hypera-meta-text" style="color: var(--hypera-accent); font-weight: 600;">
                     @Ui.T("compiler.overrideCount", EffectiveValue.OverrideCount.ToString())
-                </MudChip>
+                </span>
             }
             else
             {
-                <MudChip T="string" Size="Size.Small" Color="Color.Default" Variant="Variant.Text">
+                <span class="hypera-meta-text">
                     @Ui.T("compiler.allDefault")
-                </MudChip>
+                </span>
             }
         </div>
 

@@ -1,20 +1,1275 @@
-/* Hypera Slate & Teal UI + Locked Logical Viewport Stage (100dvh zero-overflow) */
+/* ==========================================================================
+   Hypera Web UI — Obsidian Instrument (Dark) & Crisp Architectural Stone (Light)
+   Strict 2-family typography (IBM Plex Sans + JetBrains Mono), 3 body sizes,
+   1px hairline surface ladder, and sacred Emuera .hypera-stage render isolation.
+   ========================================================================== */
+
+:root {
+    --hypera-font-sans: "IBM Plex Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC",
+        "Hiragino Sans", "Microsoft YaHei", "Yu Gothic UI", "Noto Sans SC", "Noto Sans JP", sans-serif;
+    --hypera-font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas,
+        "Liberation Mono", "Courier New", monospace;
+
+    /* Strict 3-step body scale (h1 & brand wordmark exempt) */
+    --hypera-text-heading: 1.125rem;
+    --hypera-text-body: 0.9375rem;
+    --hypera-text-sm: 0.8125rem;
+
+    /* Motion */
+    --hypera-ease: cubic-bezier(0.22, 1, 0.36, 1);
+    --hypera-dur-fast: 150ms;
+    --hypera-dur-med: 210ms;
+
+    /* Default Dark Mode ("Obsidian Instrument") tokens */
+    --hypera-canvas: #0B0E12;
+    --hypera-inset: #07090C;
+    --hypera-surface: #12171E;
+    --hypera-surface-raised: #18202A;
+    --hypera-surface-hover: #1B2430;
+    --hypera-border: #1F2934;
+    --hypera-border-strong: #2E3B4A;
+    --hypera-text: #E8EEF5;
+    --hypera-text-muted: #8E9DAE;
+    --hypera-accent: #1CC5B3;
+    --hypera-accent-hover: #36D8C6;
+    --hypera-accent-ink: #041E1C;
+    --hypera-accent-soft: rgba(28, 197, 179, 0.14);
+    --hypera-accent-border: rgba(28, 197, 179, 0.42);
+    --hypera-header-bg: rgba(11, 14, 18, 0.92);
+    --hypera-stage-bay: #06080B;
+    --hypera-stage-bezel: rgba(232, 238, 245, 0.1);
+    --hypera-shadow-float: 0 12px 32px rgba(0, 0, 0, 0.48);
+    --hypera-osk-bg: rgba(15, 20, 27, 0.96);
+    --hypera-osk-key: #1B2430;
+    --hypera-osk-key-hover: #243040;
+    --hypera-osk-key-action: #232E3D;
+    --hypera-osk-key-border: rgba(142, 157, 174, 0.22);
+    --hypera-osk-text: #E8EEF5;
+}
+
+html[data-theme="light"] {
+    --hypera-canvas: #F3F5F7;
+    --hypera-inset: #E8EDF2;
+    --hypera-surface: #FFFFFF;
+    --hypera-surface-raised: #F8FAFC;
+    --hypera-surface-hover: #F1F5F8;
+    --hypera-border: #D7E0E7;
+    --hypera-border-strong: #B5C2CE;
+    --hypera-text: #0F1720;
+    --hypera-text-muted: #4A5968;
+    --hypera-accent: #0F766E;
+    --hypera-accent-hover: #0B5D57;
+    --hypera-accent-ink: #FFFFFF;
+    --hypera-accent-soft: rgba(15, 118, 110, 0.1);
+    --hypera-accent-border: rgba(15, 118, 110, 0.36);
+    --hypera-header-bg: #F3F5F7;
+    --hypera-stage-bay: #0B0E12;
+    --hypera-stage-bezel: rgba(15, 23, 32, 0.22);
+    --hypera-shadow-float: 0 12px 28px rgba(15, 23, 32, 0.14);
+    --hypera-osk-bg: rgba(248, 250, 252, 0.97);
+    --hypera-osk-key: #FFFFFF;
+    --hypera-osk-key-hover: #EDF2F6;
+    --hypera-osk-key-action: #E4EBF1;
+    --hypera-osk-key-border: rgba(74, 89, 104, 0.22);
+    --hypera-osk-text: #0F1720;
+
+    /* Immediate Light-mode MudBlazor token sync (prevents SSR dark-button flash before SignalR hydrates) */
+    --mud-palette-primary: #0F766E;
+    --mud-palette-primary-darken: #0B5D57;
+    --mud-palette-primary-lighten: #149187;
+    --mud-palette-primary-text: #FFFFFF;
+    --mud-palette-background: #F3F5F7;
+    --mud-palette-background-gray: #E8EDF2;
+    --mud-palette-surface: #FFFFFF;
+    --mud-palette-appbar-background: #F3F5F7;
+    --mud-palette-appbar-text: #0F1720;
+    --mud-palette-text-primary: #0F1720;
+    --mud-palette-text-secondary: #4A5968;
+    --mud-palette-action-default: #4A5968;
+    --mud-palette-lines-default: #D7E0E7;
+    --mud-palette-lines-inputs: #B5C2CE;
+    --mud-palette-divider: #D7E0E7;
+}
+
+html[data-theme="light"] input::placeholder,
+html[data-theme="light"] textarea::placeholder {
+    color: #4A5968 !important;
+    opacity: 0.78 !important;
+}
+
+/* Suppress programmatic FocusOnNavigate outline ring on page headings */
+h1:focus {
+    outline: none;
+}
 
 html,
 body {
     height: 100%;
     margin: 0;
     padding: 0;
+    background-color: var(--hypera-canvas);
+    color: var(--hypera-text);
+    font-family: var(--hypera-font-sans);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+}
+
+/* ==========================================================================
+   MudBlazor 8 Surface Ladder & Hairline Overrides (Portal-safe global scope)
+   ========================================================================== */
+
+.mud-appbar.hypera-appbar {
+    background-color: var(--hypera-canvas) !important;
+    color: var(--hypera-text) !important;
+    border-bottom: 1px solid var(--hypera-border);
+    box-shadow: none !important;
+}
+
+.mud-drawer {
+    border-color: var(--hypera-border) !important;
+    box-shadow: var(--hypera-shadow-float) !important;
+}
+
+.mud-drawer.mud-drawer-pos-right.mud-drawer--closed {
+    transform: translateX(100%) !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+
+.mud-drawer.mud-drawer-pos-left.mud-drawer--closed {
+    transform: translateX(-100%) !important;
+    visibility: hidden !important;
+    pointer-events: none !important;
+}
+
+.mud-popover.mud-popover-open {
+    border: 1px solid var(--hypera-border-strong) !important;
+    border-radius: 10px !important;
+    background-color: var(--hypera-surface-raised) !important;
+    box-shadow: var(--hypera-shadow-float) !important;
+}
+
+.mud-dialog {
+    border: 1px solid var(--hypera-border-strong);
+    border-radius: 12px !important;
+    background-color: var(--hypera-surface) !important;
+    box-shadow: var(--hypera-shadow-float) !important;
+}
+
+.mud-dialog .mud-dialog-title {
+    border-bottom: 1px solid var(--hypera-border);
+    padding: 16px 20px;
+}
+
+.mud-dialog .mud-dialog-content {
+    padding: 18px 20px;
+}
+
+.mud-dialog .mud-dialog-actions {
+    border-top: 1px solid var(--hypera-border);
+    padding: 12px 20px;
+}
+
+.mud-paper-outlined {
+    border-color: var(--hypera-border) !important;
+    box-shadow: none !important;
+}
+
+.mud-tabs.hypera-tabs > .mud-tabs-toolbar {
+    background-color: transparent !important;
+    border-bottom: 1px solid var(--hypera-border);
+}
+
+.mud-tabs.hypera-tabs .mud-tab {
+    text-transform: none;
+    font-size: var(--hypera-text-body);
+    font-weight: 500;
+    min-height: 44px;
+    padding: 8px 16px;
+    letter-spacing: 0;
+}
+
+.mud-tabs.hypera-tabs .mud-tab-active {
+    font-weight: 600;
+}
+
+.mud-button-root {
+    text-transform: none !important;
+    letter-spacing: 0 !important;
+    transition: background-color var(--hypera-dur-fast) var(--hypera-ease),
+        border-color var(--hypera-dur-fast) var(--hypera-ease),
+        color var(--hypera-dur-fast) var(--hypera-ease),
+        opacity var(--hypera-dur-fast) var(--hypera-ease) !important;
+}
+
+.mud-input-control .mud-input-outlined-border {
+    border-color: var(--hypera-border-strong);
+    transition: border-color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.mud-simple-table {
+    background-color: var(--hypera-surface) !important;
+    border-radius: 8px !important;
+}
+
+.mud-simple-table th {
+    font-size: var(--hypera-text-sm) !important;
+    font-weight: 600 !important;
+    color: var(--hypera-text-muted) !important;
+    background-color: var(--hypera-inset) !important;
+    white-space: nowrap;
+}
+
+.mud-simple-table td {
+    font-size: var(--hypera-text-sm) !important;
+    font-variant-numeric: tabular-nums;
+}
+
+.mud-expansion-panels {
+    border-radius: 8px !important;
+}
+
+.mud-expansion-panel {
+    background-color: var(--hypera-surface) !important;
+    border-color: var(--hypera-border) !important;
+}
+
+/* ==========================================================================
+   Top Navigation Shell (Single-line Desktop Console Bar)
+   ========================================================================== */
+
+.hypera-nav-inner {
+    width: 100%;
+    max-width: 1320px;
+    margin: 0 auto;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-width: 0;
+}
+
+.hypera-nav-inner-play {
+    max-width: none;
+}
+
+.hypera-brand-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 9px;
+    text-decoration: none;
+    color: var(--hypera-text) !important;
+    flex-shrink: 0;
+    padding: 4px 2px;
+    border-radius: 6px;
 }
 
 .hypera-brand-icon {
-    width: 24px;
-    height: 24px;
-    border-radius: 5px;
+    width: 26px;
+    height: 26px;
+    border-radius: 6px;
     display: block;
     flex-shrink: 0;
     object-fit: cover;
 }
+
+.hypera-brand-wordmark {
+    font-family: var(--hypera-font-sans);
+    font-size: 1.0625rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1;
+    color: var(--hypera-text);
+}
+
+.hypera-nav-divider {
+    width: 1px;
+    height: 20px;
+    background-color: var(--hypera-border);
+    flex-shrink: 0;
+}
+
+.hypera-nav-links {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    min-width: 0;
+}
+
+.hypera-nav-link {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 36px;
+    padding: 0 12px;
+    border-radius: 6px;
+    font-size: var(--hypera-text-body);
+    font-weight: 500;
+    color: var(--hypera-text-muted);
+    text-decoration: none;
+    white-space: nowrap;
+    transition: color var(--hypera-dur-fast) var(--hypera-ease),
+        background-color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-nav-link:hover {
+    color: var(--hypera-text);
+    background-color: var(--hypera-surface-hover);
+}
+
+.hypera-nav-link.active {
+    color: var(--hypera-text);
+    font-weight: 600;
+}
+
+.hypera-nav-link.active::after {
+    content: "";
+    position: absolute;
+    left: 12px;
+    right: 12px;
+    bottom: -10px;
+    height: 2px;
+    border-radius: 2px 2px 0 0;
+    background-color: var(--hypera-accent);
+}
+
+.hypera-nav-utilities {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    min-width: 0;
+}
+
+.hypera-nav-icon-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    padding: 0;
+    border: none;
+    border-radius: 7px;
+    background: transparent;
+    color: var(--hypera-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color var(--hypera-dur-fast) var(--hypera-ease),
+        color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-nav-icon-btn:hover {
+    background-color: var(--hypera-surface-hover);
+    color: var(--hypera-text);
+}
+
+.hypera-nav-menu-btn {
+    display: none;
+}
+
+.hypera-user-trigger-text {
+    display: inline-block;
+    max-width: 120px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    vertical-align: middle;
+}
+
+.hypera-lang-trigger {
+    height: 34px;
+    padding: 0 10px !important;
+    min-width: 0 !important;
+    font-size: var(--hypera-text-sm) !important;
+    font-weight: 500 !important;
+    color: var(--hypera-text-muted) !important;
+}
+
+.hypera-lang-trigger:hover {
+    color: var(--hypera-text) !important;
+}
+
+/* Native Mobile Slide-Over Navigation Drawer (Rendered outside MudLayout, guaranteed top layer) */
+.hypera-mobile-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1990;
+    background-color: rgba(6, 8, 11, 0.62);
+    opacity: 1;
+    visibility: visible;
+}
+
+.hypera-mobile-drawer {
+    position: fixed;
+    top: 0;
+    left: 0;
+    bottom: 0;
+    width: min(280px, 84vw);
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--hypera-surface);
+    color: var(--hypera-text);
+    border-right: 1px solid var(--hypera-border);
+    box-shadow: var(--hypera-shadow-float);
+    overflow-y: auto;
+    opacity: 1;
+    visibility: visible;
+}
+
+.hypera-mobile-drawer-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 12px 14px;
+    border-bottom: 1px solid var(--hypera-border);
+}
+
+.hypera-mobile-drawer-nav {
+    display: flex;
+    flex-direction: column;
+    padding: 10px 8px;
+    gap: 2px;
+}
+
+.hypera-mobile-drawer-link {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    padding: 10px 12px;
+    border-radius: 7px;
+    font-size: var(--hypera-text-body);
+    font-weight: 500;
+    color: var(--hypera-text-muted);
+    text-decoration: none;
+    transition: background-color var(--hypera-dur-fast) var(--hypera-ease),
+        color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-mobile-drawer-link:hover,
+.hypera-mobile-drawer-link.active {
+    background-color: var(--hypera-accent-soft);
+    color: var(--hypera-text);
+    font-weight: 600;
+}
+
+/* ==========================================================================
+   Shared Page Architecture & Typography Discipline
+   ========================================================================== */
+
+.hypera-main-standard {
+    min-height: 100dvh;
+    padding-top: var(--mud-appbar-height, 56px) !important;
+    background-color: var(--hypera-canvas);
+}
+
+.hypera-page-shell {
+    max-width: 1240px;
+    margin: 0 auto;
+    width: 100%;
+    padding: 32px 24px 56px;
+    box-sizing: border-box;
+}
+
+.hypera-page-shell-narrow {
+    max-width: 920px;
+}
+
+.hypera-page-header {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    padding-bottom: 20px;
+    margin-bottom: 24px;
+    border-bottom: 1px solid var(--hypera-border);
+}
+
+.hypera-page-title-group {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 12px;
+    min-width: 0;
+}
+
+.hypera-page-title {
+    margin: 0;
+    font-family: var(--hypera-font-sans);
+    font-size: clamp(1.625rem, 2.4vw, 2.125rem);
+    font-weight: 700;
+    line-height: 1.15;
+    letter-spacing: -0.03em;
+    color: var(--hypera-text);
+}
+
+.hypera-page-meta {
+    font-size: var(--hypera-text-sm);
+    color: var(--hypera-text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+}
+
+.hypera-section-heading {
+    margin: 0;
+    font-size: var(--hypera-text-heading);
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    color: var(--hypera-text);
+}
+
+.hypera-subheading {
+    margin: 0;
+    font-size: var(--hypera-text-body);
+    font-weight: 600;
+    line-height: 1.45;
+    color: var(--hypera-text);
+}
+
+.hypera-prose {
+    margin: 0;
+    max-width: 65ch;
+    font-size: var(--hypera-text-body);
+    line-height: 1.55;
+    color: var(--hypera-text-muted);
+}
+
+.hypera-meta-text {
+    font-size: var(--hypera-text-sm);
+    line-height: 1.45;
+    color: var(--hypera-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.hypera-tabular {
+    font-variant-numeric: tabular-nums;
+}
+
+.hypera-mono {
+    font-family: var(--hypera-font-mono);
+    font-variant-numeric: tabular-nums;
+}
+
+.hypera-hash {
+    font-family: var(--hypera-font-mono);
+    font-size: var(--hypera-text-sm);
+    font-variant-numeric: tabular-nums;
+    word-break: break-all;
+}
+
+.hypera-ellipsis {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.hypera-summary-clamp {
+    display: -webkit-box;
+    -webkit-line-clamp: 2;
+    -webkit-box-orient: vertical;
+    overflow: hidden;
+    min-height: 2.9em;
+    font-size: var(--hypera-text-body);
+    line-height: 1.5;
+    color: var(--hypera-text-muted);
+}
+
+/* Connected Segmented Control (Non-button mode/view selector) */
+.hypera-segmented {
+    display: inline-flex;
+    align-items: center;
+    padding: 3px;
+    border-radius: 8px;
+    background-color: var(--hypera-inset);
+    border: 1px solid var(--hypera-border);
+    gap: 2px;
+    flex-shrink: 0;
+}
+
+.hypera-segmented-item {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    height: 30px;
+    padding: 0 11px;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: var(--hypera-text-muted);
+    font-family: var(--hypera-font-sans);
+    font-size: var(--hypera-text-sm);
+    font-weight: 500;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: background-color var(--hypera-dur-fast) var(--hypera-ease),
+        color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-segmented-item:hover {
+    color: var(--hypera-text);
+}
+
+.hypera-segmented-item.is-active {
+    background-color: var(--hypera-surface);
+    color: var(--hypera-text);
+    font-weight: 600;
+    box-shadow: 0 1px 2px rgba(0, 0, 0, 0.14);
+}
+
+/* Semantic Status Indicator (Dot + plain text, zero decorative badge clutter) */
+.hypera-status-inline {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--hypera-text-sm);
+    font-weight: 500;
+    line-height: 1.45;
+    white-space: nowrap;
+}
+
+.hypera-status-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    flex-shrink: 0;
+    background-color: var(--hypera-text-muted);
+}
+
+.hypera-status-ready .hypera-status-dot {
+    background-color: #10B981;
+}
+
+.hypera-status-compiling {
+    color: #38BDF8;
+}
+
+.hypera-status-compiling .hypera-status-dot {
+    background-color: #38BDF8;
+    animation: hypera-pulse 1.4s ease-in-out infinite;
+}
+
+.hypera-status-failed {
+    color: #F43F5E;
+}
+
+.hypera-status-failed .hypera-status-dot {
+    background-color: #F43F5E;
+}
+
+.hypera-status-pending {
+    color: #F59E0B;
+}
+
+.hypera-status-pending .hypera-status-dot {
+    background-color: #F59E0B;
+}
+
+.hypera-status-recording {
+    color: #F43F5E;
+}
+
+.hypera-status-recording .hypera-status-dot {
+    background-color: #F43F5E;
+    animation: hypera-pulse 1.1s ease-in-out infinite;
+}
+
+@keyframes hypera-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.4; transform: scale(0.85); }
+}
+
+/* ==========================================================================
+   Catalog / Library Workspace (Home.razor)
+   ========================================================================== */
+
+.hypera-catalog-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 10px;
+}
+
+.hypera-search-wrap {
+    min-width: 220px;
+    flex: 1 1 220px;
+    max-width: 300px;
+}
+
+.hypera-catalog-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(min(100%, 340px), 1fr));
+    gap: 16px;
+}
+
+.hypera-game-tile {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--hypera-surface);
+    border: 1px solid var(--hypera-border);
+    border-radius: 10px;
+    overflow: hidden;
+    transition: border-color var(--hypera-dur-fast) var(--hypera-ease),
+        transform var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-game-tile:hover {
+    border-color: var(--hypera-accent-border);
+    transform: translateY(-1px);
+}
+
+.hypera-game-tile-accent {
+    height: 3px;
+    width: 100%;
+    flex-shrink: 0;
+}
+
+.hypera-game-tile-body {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 18px 18px 14px;
+    flex: 1 1 auto;
+    min-width: 0;
+}
+
+.hypera-game-tile-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    min-width: 0;
+}
+
+.hypera-game-monogram {
+    width: 38px;
+    height: 38px;
+    border-radius: 8px;
+    flex-shrink: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: var(--hypera-text-heading);
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    border: 1px solid var(--hypera-border);
+}
+
+.hypera-game-title-col {
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.hypera-game-title-link {
+    display: block;
+    font-size: var(--hypera-text-heading);
+    font-weight: 600;
+    line-height: 1.3;
+    letter-spacing: -0.015em;
+    color: var(--hypera-text);
+    text-decoration: none;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    transition: color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-game-title-link:hover {
+    color: var(--hypera-accent);
+}
+
+.hypera-game-meta-line {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin-top: 3px;
+    font-size: var(--hypera-text-sm);
+    color: var(--hypera-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.hypera-meta-sep {
+    opacity: 0.45;
+    user-select: none;
+}
+
+.hypera-game-tile-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 10px 18px 12px;
+    border-top: 1px solid var(--hypera-border);
+    background-color: var(--hypera-inset);
+}
+
+/* List View (High-density archive index) */
+.hypera-catalog-list {
+    display: flex;
+    flex-direction: column;
+    background-color: var(--hypera-surface);
+    border: 1px solid var(--hypera-border);
+    border-radius: 10px;
+    overflow: hidden;
+}
+
+.hypera-game-row {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    padding: 14px 18px;
+    border-bottom: 1px solid var(--hypera-border);
+    transition: background-color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-game-row:last-child {
+    border-bottom: none;
+}
+
+.hypera-game-row:hover {
+    background-color: var(--hypera-surface-hover);
+}
+
+.hypera-game-row-info {
+    flex: 1 1 240px;
+    min-width: 0;
+}
+
+.hypera-game-row-summary {
+    margin: 2px 0 0;
+    font-size: var(--hypera-text-sm);
+    color: var(--hypera-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.hypera-game-row-meta {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    flex-shrink: 0;
+    font-size: var(--hypera-text-sm);
+    color: var(--hypera-text-muted);
+    font-variant-numeric: tabular-nums;
+}
+
+.hypera-game-row-actions {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-shrink: 0;
+}
+
+/* Empty Console Bay */
+.hypera-empty-bay {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+    gap: 14px;
+    padding: 56px 24px;
+    border-radius: 12px;
+    background-color: var(--hypera-surface);
+    border: 1px dashed var(--hypera-border-strong);
+}
+
+.hypera-empty-glyph {
+    width: 56px;
+    height: 56px;
+    border-radius: 12px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    background-color: var(--hypera-inset);
+    border: 1px solid var(--hypera-border);
+    color: var(--hypera-accent);
+}
+
+/* ==========================================================================
+   Game Dossier (AppDetail.razor) & Build Diagnostics
+   ========================================================================== */
+
+.hypera-back-row {
+    margin-bottom: 16px;
+}
+
+.hypera-back-link {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--hypera-text-sm);
+    font-weight: 500;
+    color: var(--hypera-text-muted);
+    text-decoration: none;
+    padding: 4px 0;
+    transition: color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-back-link:hover {
+    color: var(--hypera-text);
+}
+
+.hypera-dossier-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 16px;
+    margin-bottom: 20px;
+}
+
+.hypera-dossier-identity {
+    display: flex;
+    align-items: flex-start;
+    gap: 16px;
+    flex: 1 1 320px;
+    min-width: 0;
+}
+
+.hypera-dossier-monogram {
+    width: 52px;
+    height: 52px;
+    border-radius: 10px;
+    font-size: 1.375rem;
+    font-weight: 700;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    border: 1px solid var(--hypera-border);
+}
+
+.hypera-dossier-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-shrink: 0;
+}
+
+.hypera-launch-console {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 12px;
+    padding: 14px 18px;
+    margin-bottom: 24px;
+    border-radius: 10px;
+    background-color: var(--hypera-surface);
+    border: 1px solid var(--hypera-border);
+}
+
+.hypera-launch-select {
+    min-width: 170px;
+    flex: 0 1 220px;
+}
+
+.hypera-timeline-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--hypera-border);
+    border-radius: 10px;
+    background-color: var(--hypera-surface);
+    overflow: hidden;
+}
+
+.hypera-timeline-row {
+    padding: 16px 20px;
+    border-bottom: 1px solid var(--hypera-border);
+}
+
+.hypera-timeline-row:last-child {
+    border-bottom: none;
+}
+
+.hypera-variant-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    margin-top: 10px;
+}
+
+.hypera-variant-control {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 7px;
+    border: 1px solid var(--hypera-border-strong);
+    background-color: var(--hypera-inset);
+    overflow: hidden;
+}
+
+.hypera-variant-launch {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    height: 32px;
+    padding: 0 11px;
+    border: none;
+    background: transparent;
+    color: var(--hypera-text);
+    font-family: var(--hypera-font-sans);
+    font-size: var(--hypera-text-sm);
+    font-weight: 600;
+    cursor: pointer;
+    transition: background-color var(--hypera-dur-fast) var(--hypera-ease),
+        color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-variant-launch:hover:not(:disabled) {
+    background-color: var(--hypera-accent-soft);
+    color: var(--hypera-accent);
+}
+
+.hypera-variant-launch:disabled {
+    opacity: 0.55;
+    cursor: default;
+}
+
+.hypera-variant-dl {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 30px;
+    height: 32px;
+    border: none;
+    border-left: 1px solid var(--hypera-border);
+    background: transparent;
+    color: var(--hypera-text-muted);
+    cursor: pointer;
+    transition: background-color var(--hypera-dur-fast) var(--hypera-ease),
+        color var(--hypera-dur-fast) var(--hypera-ease);
+}
+
+.hypera-variant-dl:hover {
+    background-color: var(--hypera-surface-hover);
+    color: var(--hypera-text);
+}
+
+/* Diagnostics Console List */
+.hypera-diag-list {
+    max-height: 360px;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+.hypera-diag-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding: 10px 12px;
+    border-radius: 6px;
+    background-color: var(--hypera-inset);
+    border-left: 3px solid var(--hypera-border-strong);
+}
+
+.hypera-diag-error {
+    border-left-color: #F43F5E;
+}
+
+.hypera-diag-warning {
+    border-left-color: #F59E0B;
+}
+
+.hypera-diag-info {
+    border-left-color: #38BDF8;
+}
+
+.hypera-diag-code {
+    font-family: var(--hypera-font-mono);
+    font-size: var(--hypera-text-sm);
+    font-weight: 600;
+}
+
+.hypera-override-inline {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    margin-top: 8px;
+    font-family: var(--hypera-font-mono);
+    font-size: var(--hypera-text-sm);
+    color: var(--hypera-text-muted);
+}
+
+/* ==========================================================================
+   Settings, Admin, Saves & Auth Sheets (Flat Surface + 1px Hairlines)
+   ========================================================================== */
+
+.hypera-surface-panel {
+    background-color: var(--hypera-surface);
+    border: 1px solid var(--hypera-border);
+    border-radius: 10px;
+    padding: 22px 24px;
+}
+
+.hypera-section-card {
+    padding: 22px 24px;
+    border-radius: 10px;
+    background-color: var(--hypera-surface);
+    border: 1px solid var(--hypera-border);
+}
+
+.hypera-setting-divider {
+    height: 1px;
+    background-color: var(--hypera-border);
+    margin: 22px 0;
+}
+
+.hypera-lang-order-list {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid var(--hypera-border);
+    border-radius: 8px;
+    overflow: hidden;
+    background-color: var(--hypera-inset);
+}
+
+.hypera-lang-order-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--hypera-border);
+    background-color: var(--hypera-surface);
+}
+
+.hypera-lang-order-row:last-child {
+    border-bottom: none;
+}
+
+.hypera-lang-rank {
+    width: 24px;
+    font-size: var(--hypera-text-sm);
+    font-weight: 600;
+    color: var(--hypera-accent);
+    font-variant-numeric: tabular-nums;
+    text-align: center;
+    flex-shrink: 0;
+}
+
+.hypera-table-scroll {
+    width: 100%;
+    overflow-x: auto;
+    border-radius: 8px;
+}
+
+/* Auth Console Sheet */
+.hypera-auth-wrap {
+    min-height: calc(100dvh - 150px);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 12px 0;
+}
+
+.hypera-auth-sheet {
+    width: 100%;
+    max-width: 400px;
+    padding: 32px 28px;
+    border-radius: 12px;
+    background-color: var(--hypera-surface);
+    border: 1px solid var(--hypera-border);
+}
+
+.hypera-auth-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 20px;
+}
+
+.hypera-auth-title {
+    margin: 0 0 20px;
+    font-size: 1.5rem;
+    font-weight: 700;
+    letter-spacing: -0.025em;
+    line-height: 1.2;
+    color: var(--hypera-text);
+}
+
+/* Native Responsive Slide-Over Drawers (PlayStage) */
+.hypera-side-drawer-backdrop {
+    position: fixed;
+    inset: 0;
+    z-index: 1990;
+    background-color: rgba(6, 8, 11, 0.56);
+    opacity: 1;
+    visibility: visible;
+}
+
+.hypera-side-drawer {
+    position: fixed;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: min(440px, 100vw);
+    max-width: 100vw;
+    z-index: 2000;
+    display: flex;
+    flex-direction: column;
+    background-color: var(--hypera-surface);
+    color: var(--hypera-text);
+    border-left: 1px solid var(--hypera-border);
+    box-shadow: var(--hypera-shadow-float);
+    overflow: hidden;
+    opacity: 1;
+    visibility: visible;
+}
+
+.hypera-side-drawer-wide {
+    width: min(480px, 100vw);
+}
+
+.hypera-side-drawer-body {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+}
+
+.hypera-side-drawer-close {
+    position: absolute;
+    top: 10px;
+    right: 10px;
+    z-index: 10;
+    background-color: var(--hypera-surface);
+}
+
+.hypera-side-drawer .hypera-drawer-header {
+    padding-right: 42px;
+}
+
+.hypera-drawer-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-bottom: 12px;
+    margin-bottom: 12px;
+    border-bottom: 1px solid var(--hypera-border);
+}
+
+.hypera-drawer-section {
+    padding: 14px 0;
+    border-bottom: 1px solid var(--hypera-border);
+}
+
+.hypera-drawer-section:last-child {
+    border-bottom: none;
+    padding-bottom: 4px;
+}
+
+/* ==========================================================================
+   PlayStage: Locked 100dvh Console Viewport & Sacred Emuera Render Boundary
+   ========================================================================== */
 
 /* Lock outer scrolling while PlayStage is active so the viewport never exceeds 100dvh */
 .hypera-layout-play {
@@ -29,7 +1284,8 @@ body {
     display: flex;
     flex-direction: column;
     box-sizing: border-box;
-    padding-top: var(--mud-appbar-height, 52px) !important;
+    padding-top: var(--mud-appbar-height, 56px) !important;
+    background-color: var(--hypera-stage-bay);
 }
 
 .hypera-main-fullscreen {
@@ -41,45 +1297,103 @@ body {
     box-sizing: border-box;
     padding: 0 !important;
     margin: 0 !important;
+    background-color: #000000;
+}
+
+.hypera-play-host {
+    width: 100%;
+    height: 100%;
+    flex: 1 1 0%;
+    min-height: 0;
+    display: flex;
+    flex-direction: column;
+    overflow: hidden;
 }
 
 .hypera-play-shell {
     position: relative;
+    flex: 1 1 0%;
     display: flex;
     flex-direction: column;
     width: 100%;
     height: 100%;
     min-height: 0;
     overflow: hidden;
-    background-color: #0B0F14;
+    background-color: var(--hypera-stage-bay);
 }
 
 .hypera-play-topbar {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    min-height: 46px;
+    padding: 4px 12px;
+    background-color: var(--hypera-surface);
+    border-bottom: 1px solid var(--hypera-border);
+    box-sizing: border-box;
+}
+
+.hypera-play-topbar-left {
+    display: flex;
+    align-items: center;
     gap: 6px;
-    height: 44px;
-    padding: 0 10px;
-    background-color: var(--mud-palette-surface);
-    border-bottom: 1px solid var(--mud-palette-divider);
-    overflow: hidden;
+    min-width: 0;
+    flex: 1 1 auto;
+}
+
+.hypera-play-topbar-controls {
+    display: flex;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+    margin-left: auto;
 }
 
 .hypera-play-title {
     font-weight: 600;
-    font-size: 0.95rem;
+    font-size: var(--hypera-text-body);
+    color: var(--hypera-text);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
     min-width: 0;
-    max-width: 260px;
+    max-width: 240px;
+}
+
+.hypera-play-build-label {
+    font-size: var(--hypera-text-sm);
+    color: var(--hypera-text-muted);
+    font-variant-numeric: tabular-nums;
+    white-space: nowrap;
+    padding-left: 4px;
+}
+
+.hypera-play-sep {
+    width: 1px;
+    height: 18px;
+    background-color: var(--hypera-border);
+    flex-shrink: 0;
+    margin: 0 2px;
+}
+
+.hypera-slot-deck {
+    display: inline-flex;
+    align-items: center;
+    gap: 1px;
+    padding: 2px 4px;
+    border-radius: 7px;
+    border: 1px solid var(--hypera-border);
+    background-color: var(--hypera-inset);
+    flex-shrink: 0;
+    font-variant-numeric: tabular-nums;
 }
 
 .hypera-play-banner {
     flex: 0 0 auto;
-    padding: 6px 10px 0 10px;
-    background-color: #0B0F14;
+    padding: 6px 12px 0 12px;
+    background-color: var(--hypera-stage-bay);
 }
 
 .hypera-stage-wrapper {
@@ -91,20 +1405,29 @@ body {
     align-items: center;
     justify-content: center;
     overflow: hidden;
-    background-color: #000000;
+    background: radial-gradient(ellipse at center, #0D1218 0%, #05070A 100%);
+}
+
+.hypera-play-shell-fullscreen .hypera-stage-wrapper {
+    background: #000000;
 }
 
 .hypera-stage-box {
     position: relative;
     overflow: hidden;
     flex-shrink: 0;
-    box-shadow: 0 6px 24px rgba(0, 0, 0, 0.55);
+    outline: 1px solid var(--hypera-stage-bezel);
+    box-shadow: 0 12px 36px rgba(0, 0, 0, 0.62);
 }
 
 .hypera-play-shell-fullscreen .hypera-stage-box {
+    outline: none;
     box-shadow: none;
 }
 
+/* SACRED EMUERA RENDER BOUNDARY:
+   Explicit metric firewall so outer UI typography/spacing never leaks into
+   font-width-sensitive Emuera text layouts. Do NOT alter .hypera-op* metrics! */
 .hypera-stage {
     position: relative;
     overflow: hidden;
@@ -114,91 +1437,151 @@ body {
     box-sizing: border-box;
     outline: none;
     isolation: isolate;
+    transform: scale(var(--hypera-stage-scale, 1));
+    transform-origin: top left;
+    letter-spacing: normal;
+    word-spacing: normal;
+    font-variant-numeric: normal;
+    font-feature-settings: normal;
+    font-kerning: auto;
+    text-autospace: no-autospace;
+    text-transform: none;
 }
 
+/* Dedicated Bottom Command Deck */
 .hypera-play-inputbar {
     flex: 0 0 auto;
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 46px;
-    padding: 4px 10px;
-    background-color: var(--mud-palette-surface);
-    border-top: 1px solid var(--mud-palette-divider);
+    min-height: 48px;
+    padding: 5px 12px;
+    background-color: var(--hypera-surface);
+    border-top: 1px solid var(--hypera-border);
     box-sizing: border-box;
 }
 
 .hypera-play-inputbar-compact {
-    min-height: 36px;
-    padding: 2px 10px;
+    min-height: 38px;
+    padding: 3px 12px;
+}
+
+.hypera-play-input-wrap {
+    position: relative;
+    flex: 1 1 auto;
+    min-width: 0;
+    display: flex;
+    align-items: center;
+}
+
+.hypera-play-prompt-cue {
+    position: absolute;
+    left: 11px;
+    pointer-events: none;
+    font-family: var(--hypera-font-mono);
+    font-size: var(--hypera-text-body);
+    font-weight: 600;
+    color: var(--hypera-accent);
+    user-select: none;
 }
 
 .hypera-play-input {
     flex: 1 1 auto;
     min-width: 0;
-    height: 34px;
-    padding: 0 10px;
-    border-radius: 6px;
-    border: 1px solid var(--mud-palette-lines-inputs);
-    background-color: var(--mud-palette-background);
-    color: var(--mud-palette-text-primary);
-    font-size: 0.9rem;
+    width: 100%;
+    height: 36px;
+    padding: 0 12px 0 26px;
+    border-radius: 7px;
+    border: 1px solid var(--hypera-border-strong);
+    background-color: var(--hypera-inset);
+    color: var(--hypera-text);
+    font-family: var(--hypera-font-sans);
+    font-size: var(--hypera-text-body);
     outline: none;
     box-sizing: border-box;
-    transition: border-color 120ms ease;
+    transition: border-color var(--hypera-dur-fast) var(--hypera-ease),
+        box-shadow var(--hypera-dur-fast) var(--hypera-ease);
 }
 
 .hypera-play-input:focus {
-    border-color: var(--mud-palette-primary);
+    border-color: var(--hypera-accent);
+    box-shadow: 0 0 0 2px var(--hypera-accent-soft);
 }
 
 .hypera-play-input:disabled {
-    opacity: 0.6;
+    opacity: 0.55;
 }
 
 /* Minimal translucent floating corner toolbar in fullscreen mode */
 .hypera-fs-overlay {
     position: absolute;
-    top: 10px;
-    right: 10px;
+    top: 12px;
+    right: 12px;
     z-index: 40;
     display: flex;
     align-items: center;
-    gap: 4px;
-    padding: 4px 6px;
+    gap: 3px;
+    padding: 4px 7px;
     border-radius: 999px;
-    background-color: rgba(16, 21, 26, 0.78);
-    border: 1px solid rgba(148, 163, 184, 0.28);
-    backdrop-filter: blur(8px);
-    -webkit-backdrop-filter: blur(8px);
-    opacity: 0.32;
-    transition: opacity 160ms ease;
+    background-color: rgba(11, 14, 18, 0.84);
+    border: 1px solid rgba(232, 238, 245, 0.16);
+    backdrop-filter: blur(10px);
+    -webkit-backdrop-filter: blur(10px);
+    opacity: 0.28;
+    transition: opacity 180ms var(--hypera-ease);
 }
 
 .hypera-fs-overlay:hover,
 .hypera-fs-overlay:focus-within,
 .hypera-fs-overlay-pinned {
-    opacity: 0.96;
+    opacity: 0.98;
 }
 
 .hypera-scrollback-pill {
     position: absolute;
-    right: 12px;
-    bottom: 12px;
+    right: 14px;
+    bottom: 14px;
     z-index: 30;
-    display: flex;
+    display: inline-flex;
     align-items: center;
-    gap: 6px;
-    padding: 4px 10px;
+    gap: 8px;
+    padding: 6px 13px;
     border-radius: 999px;
-    background-color: rgba(16, 21, 26, 0.88);
-    border: 1px solid rgba(42, 157, 143, 0.5);
-    color: #E2E8F0;
-    font-size: 0.78rem;
+    background-color: rgba(11, 14, 18, 0.92);
+    border: 1px solid var(--hypera-accent-border);
+    color: #E8EEF5;
+    font-family: var(--hypera-font-sans);
+    font-size: var(--hypera-text-sm);
+    font-variant-numeric: tabular-nums;
     cursor: pointer;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.45);
+    transition: border-color var(--hypera-dur-fast) var(--hypera-ease),
+        transform var(--hypera-dur-fast) var(--hypera-ease);
 }
 
-/* Stage primitives */
+.hypera-scrollback-pill:hover {
+    border-color: var(--hypera-accent);
+    transform: translateY(-1px);
+}
+
+.hypera-timeout-readout {
+    display: inline-flex;
+    align-items: center;
+    padding: 2px 8px;
+    border-radius: 5px;
+    font-size: var(--hypera-text-sm);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    background-color: rgba(245, 158, 11, 0.16);
+    border: 1px solid rgba(245, 158, 11, 0.42);
+    color: #F59E0B;
+    white-space: nowrap;
+}
+
+/* ==========================================================================
+   Stage Primitives — UNTOUCHED EMUERA RENDERING INVARIANTS
+   ========================================================================== */
+
 .hypera-op {
     position: absolute;
     white-space: pre;
@@ -284,77 +1667,19 @@ body {
     pointer-events: auto;
 }
 
-/* Shared page structure & typography */
-.hypera-page-shell {
-    max-width: 1200px;
-    margin: 0 auto;
-    width: 100%;
-}
+/* ==========================================================================
+   Unified Input Overlay: Focus Ring, Virtual Cursor & Mode Telemetry
+   ========================================================================== */
 
-.hypera-page-header {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: space-between;
-    gap: 12px;
-    margin-bottom: 20px;
-}
-
-.hypera-app-card {
-    height: 100%;
-    display: flex;
-    flex-direction: column;
-    transition: border-color 140ms ease, transform 140ms ease;
-}
-
-.hypera-app-card:hover {
-    border-color: var(--mud-palette-primary);
-}
-
-.hypera-summary-clamp {
-    display: -webkit-box;
-    -webkit-line-clamp: 2;
-    -webkit-box-orient: vertical;
-    overflow: hidden;
-    min-height: 2.6em;
-}
-
-.hypera-ellipsis {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-
-.hypera-section-card {
-    padding: 20px;
-    border-radius: 8px;
-}
-
-.hypera-mono {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace;
-}
-
-.hypera-hash {
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", monospace;
-    font-size: 0.78rem;
-    word-break: break-all;
-}
-
-.hypera-diag-list {
-    max-height: 340px;
-    overflow-y: auto;
-}
-
-/* Unified Input Overlay: Focus Ring (#14b8a6) & Software Virtual Cursor */
 .hypera-focus-ring {
     position: absolute;
     z-index: 9000;
     pointer-events: none;
     box-sizing: border-box;
-    border: 2px solid #14b8a6;
+    border: 2px solid #1CC5B3;
     border-radius: 3px;
-    background-color: rgba(20, 184, 166, 0.14);
-    box-shadow: 0 0 0 1px rgba(11, 15, 20, 0.85), 0 0 8px rgba(20, 184, 166, 0.45);
+    background-color: rgba(28, 197, 179, 0.14);
+    box-shadow: 0 0 0 1px rgba(11, 14, 18, 0.85), 0 0 8px rgba(28, 197, 179, 0.45);
     transition: left 45ms linear, top 45ms linear, width 45ms linear, height 45ms linear;
 }
 
@@ -371,47 +1696,49 @@ body {
 }
 
 .hypera-input-focused-ring {
-    border-color: #14b8a6 !important;
-    box-shadow: 0 0 0 2px rgba(20, 184, 166, 0.35);
+    border-color: var(--hypera-accent) !important;
+    box-shadow: 0 0 0 2px var(--hypera-accent-soft);
 }
 
 .hypera-inputbar-icon-btn {
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    width: 34px;
-    height: 34px;
+    width: 36px;
+    height: 36px;
     padding: 0;
     flex: 0 0 auto;
-    border-radius: 6px;
-    border: 1px solid var(--mud-palette-divider);
-    background-color: rgba(148, 163, 184, 0.1);
-    color: var(--mud-palette-text-primary);
+    border-radius: 7px;
+    border: 1px solid var(--hypera-border-strong);
+    background-color: var(--hypera-inset);
+    color: var(--hypera-text);
     cursor: pointer;
-    font-size: 0.95rem;
+    font-size: var(--hypera-text-body);
     line-height: 1;
-    transition: background-color 110ms ease, border-color 110ms ease;
+    transition: background-color var(--hypera-dur-fast) var(--hypera-ease),
+        border-color var(--hypera-dur-fast) var(--hypera-ease),
+        color var(--hypera-dur-fast) var(--hypera-ease);
 }
 
 .hypera-inputbar-icon-btn:hover:not(:disabled) {
-    border-color: #14b8a6;
-    background-color: rgba(20, 184, 166, 0.18);
+    border-color: var(--hypera-accent);
+    background-color: var(--hypera-accent-soft);
 }
 
 .hypera-inputbar-icon-btn-primary {
-    border-color: rgba(20, 184, 166, 0.65);
-    background-color: rgba(20, 184, 166, 0.22);
-    color: #5eead4;
+    border-color: var(--hypera-accent-border);
+    background-color: var(--hypera-accent-soft);
+    color: var(--hypera-accent);
 }
 
 .hypera-inputbar-icon-btn-active {
-    border-color: #14b8a6;
-    background-color: rgba(20, 184, 166, 0.34);
-    color: #ffffff;
+    border-color: var(--hypera-accent);
+    background-color: var(--hypera-accent);
+    color: var(--hypera-accent-ink);
 }
 
 .hypera-inputbar-icon-btn:disabled {
-    opacity: 0.45;
+    opacity: 0.42;
     cursor: default;
 }
 
@@ -420,36 +1747,47 @@ body {
     align-items: center;
     justify-content: center;
     flex: 0 0 auto;
-    height: 22px;
-    padding: 0 7px;
-    border-radius: 4px;
-    font-size: 0.68rem;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
+    height: 24px;
+    padding: 0 8px;
+    border-radius: 5px;
+    font-family: var(--hypera-font-mono);
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.03em;
     user-select: none;
-    border: 1px solid rgba(20, 184, 166, 0.55);
-    background-color: rgba(20, 184, 166, 0.16);
-    color: #2dd4bf;
+    border: 1px solid var(--hypera-accent-border);
+    background-color: var(--hypera-accent-soft);
+    color: var(--hypera-accent);
 }
 
 .hypera-input-mode-badge-input {
-    border-color: rgba(56, 189, 248, 0.55);
-    background-color: rgba(56, 189, 248, 0.15);
-    color: #7dd3fc;
+    border-color: rgba(56, 189, 248, 0.45);
+    background-color: rgba(56, 189, 248, 0.14);
+    color: #38BDF8;
 }
 
 .hypera-input-mode-badge-pad {
-    border-color: rgba(251, 191, 36, 0.55);
-    background-color: rgba(251, 191, 36, 0.15);
-    color: #fcd34d;
+    border-color: rgba(245, 158, 11, 0.45);
+    background-color: rgba(245, 158, 11, 0.14);
+    color: #F59E0B;
 }
 
-/* Lightweight Trilingual DOM On-Screen Keyboard (OSK) */
+html[data-theme="light"] .hypera-input-mode-badge-input {
+    color: #0369A1;
+}
+
+html[data-theme="light"] .hypera-input-mode-badge-pad {
+    color: #B45309;
+}
+
+/* ==========================================================================
+   Tactile Trilingual DOM On-Screen Keyboard (OSK) — Theme-Aware
+   ========================================================================== */
+
 .hypera-osk-overlay {
     position: absolute;
     left: 50%;
-    bottom: 8px;
+    bottom: 10px;
     transform: translateX(-50%);
     z-index: 60;
     width: min(760px, calc(100% - 16px));
@@ -457,15 +1795,15 @@ body {
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    gap: 5px;
-    padding: 8px;
-    border-radius: 10px;
-    background-color: rgba(15, 21, 28, 0.95);
-    border: 1px solid rgba(148, 163, 184, 0.32);
-    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.65);
-    backdrop-filter: blur(10px);
-    -webkit-backdrop-filter: blur(10px);
-    color: #e2e8f0;
+    gap: 6px;
+    padding: 10px;
+    border-radius: 12px;
+    background-color: var(--hypera-osk-bg);
+    border: 1px solid var(--hypera-border-strong);
+    box-shadow: var(--hypera-shadow-float);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    color: var(--hypera-osk-text);
     user-select: none;
     -webkit-user-select: none;
 }
@@ -474,7 +1812,7 @@ body {
     display: flex;
     align-items: center;
     gap: 4px;
-    min-height: 28px;
+    min-height: 30px;
 }
 
 .hypera-osk-tabs {
@@ -488,40 +1826,44 @@ body {
 
 .hypera-osk-tab,
 .hypera-osk-close {
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 5px;
-    border: 1px solid rgba(148, 163, 184, 0.25);
-    background-color: rgba(30, 41, 59, 0.85);
-    color: #cbd5e1;
-    font-size: 0.76rem;
+    height: 28px;
+    padding: 0 10px;
+    border-radius: 6px;
+    border: 1px solid var(--hypera-osk-key-border);
+    background-color: var(--hypera-osk-key);
+    color: var(--hypera-text-muted);
+    font-family: var(--hypera-font-sans);
+    font-size: var(--hypera-text-sm);
     font-weight: 600;
     cursor: pointer;
     line-height: 1;
+    transition: background-color var(--hypera-dur-fast) var(--hypera-ease),
+        border-color var(--hypera-dur-fast) var(--hypera-ease),
+        color var(--hypera-dur-fast) var(--hypera-ease);
 }
 
 .hypera-osk-tab-active,
 .hypera-osk-tab-toggle-on {
-    border-color: #14b8a6;
-    background-color: rgba(20, 184, 166, 0.28);
-    color: #ffffff;
+    border-color: var(--hypera-accent);
+    background-color: var(--hypera-accent-soft);
+    color: var(--hypera-accent);
 }
 
 .hypera-osk-close:hover {
-    border-color: rgba(248, 113, 113, 0.65);
-    background-color: rgba(239, 68, 68, 0.25);
-    color: #fecaca;
+    border-color: rgba(244, 63, 94, 0.55);
+    background-color: rgba(244, 63, 94, 0.16);
+    color: #F43F5E;
 }
 
 .hypera-osk-ime-bar {
     display: flex;
     align-items: center;
     gap: 8px;
-    min-height: 32px;
-    padding: 3px 6px;
-    border-radius: 6px;
-    background-color: rgba(11, 15, 20, 0.85);
-    border: 1px solid rgba(148, 163, 184, 0.2);
+    min-height: 34px;
+    padding: 4px 8px;
+    border-radius: 7px;
+    background-color: var(--hypera-inset);
+    border: 1px solid var(--hypera-border);
     overflow: hidden;
 }
 
@@ -533,12 +1875,12 @@ body {
     text-overflow: ellipsis;
     white-space: nowrap;
     padding-right: 8px;
-    border-right: 1px solid rgba(148, 163, 184, 0.22);
-    font-size: 0.85rem;
+    border-right: 1px solid var(--hypera-border);
+    font-size: var(--hypera-text-body);
 }
 
 .hypera-osk-comp-text {
-    color: #5eead4;
+    color: var(--hypera-accent);
     font-weight: 600;
     text-decoration: underline;
     text-underline-offset: 2px;
@@ -546,8 +1888,8 @@ body {
 
 .hypera-osk-comp-placeholder,
 .hypera-osk-no-cand {
-    color: #64748b;
-    font-size: 0.76rem;
+    color: var(--hypera-text-muted);
+    font-size: var(--hypera-text-sm);
 }
 
 .hypera-osk-candidates {
@@ -562,13 +1904,13 @@ body {
 .hypera-osk-cand,
 .hypera-osk-page-btn {
     flex: 0 0 auto;
-    height: 26px;
-    padding: 0 8px;
-    border-radius: 4px;
-    border: 1px solid rgba(148, 163, 184, 0.22);
-    background-color: rgba(30, 41, 59, 0.9);
-    color: #f1f5f9;
-    font-size: 0.84rem;
+    height: 28px;
+    padding: 0 9px;
+    border-radius: 5px;
+    border: 1px solid var(--hypera-osk-key-border);
+    background-color: var(--hypera-osk-key);
+    color: var(--hypera-osk-text);
+    font-size: var(--hypera-text-body);
     cursor: pointer;
     white-space: nowrap;
 }
@@ -581,8 +1923,9 @@ body {
 .hypera-osk-page-indicator {
     flex: 0 0 auto;
     margin-left: auto;
-    font-size: 0.72rem;
-    color: #94a3b8;
+    font-size: var(--hypera-text-sm);
+    font-variant-numeric: tabular-nums;
+    color: var(--hypera-text-muted);
     padding: 0 4px;
 }
 
@@ -600,106 +1943,120 @@ body {
 
 .hypera-osk-key {
     min-width: 0;
-    height: 34px;
+    height: 36px;
     padding: 0 4px;
-    border-radius: 5px;
-    border: 1px solid rgba(148, 163, 184, 0.22);
-    background-color: rgba(30, 41, 59, 0.92);
-    color: #f1f5f9;
-    font-size: 0.86rem;
+    border-radius: 6px;
+    border: 1px solid var(--hypera-osk-key-border);
+    background-color: var(--hypera-osk-key);
+    color: var(--hypera-osk-text);
+    font-family: var(--hypera-font-sans);
+    font-size: var(--hypera-text-body);
     font-weight: 500;
     cursor: pointer;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-    transition: background-color 60ms ease, border-color 60ms ease;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+    transition: background-color 70ms ease, border-color 70ms ease, transform 70ms ease;
 }
 
 .hypera-osk-key:hover {
-    background-color: rgba(51, 65, 85, 0.95);
-    border-color: rgba(20, 184, 166, 0.6);
+    background-color: var(--hypera-osk-key-hover);
+    border-color: var(--hypera-accent-border);
+}
+
+.hypera-osk-key:active {
+    transform: translateY(1px);
 }
 
 .hypera-osk-key-action {
-    background-color: rgba(51, 65, 85, 0.9);
-    font-size: 0.78rem;
+    background-color: var(--hypera-osk-key-action);
+    font-size: var(--hypera-text-sm);
     font-weight: 600;
 }
 
 .hypera-osk-key-primary {
-    background-color: rgba(20, 184, 166, 0.35);
-    border-color: rgba(20, 184, 166, 0.75);
-    color: #ffffff;
-    font-size: 0.78rem;
+    background-color: var(--hypera-accent);
+    border-color: var(--hypera-accent);
+    color: var(--hypera-accent-ink);
+    font-size: var(--hypera-text-sm);
     font-weight: 700;
 }
 
 .hypera-osk-key-danger {
-    background-color: rgba(239, 68, 68, 0.25);
-    border-color: rgba(248, 113, 113, 0.55);
-    color: #fecaca;
-    font-size: 0.78rem;
+    background-color: rgba(244, 63, 94, 0.16);
+    border-color: rgba(244, 63, 94, 0.45);
+    color: #F43F5E;
+    font-size: var(--hypera-text-sm);
     font-weight: 600;
 }
 
 .hypera-osk-key-toggle {
-    background-color: rgba(14, 116, 144, 0.55);
-    border-color: #22d3ee;
-    color: #ffffff;
-    font-size: 0.78rem;
+    background-color: rgba(56, 189, 248, 0.22);
+    border-color: #38BDF8;
+    color: var(--hypera-osk-text);
+    font-size: var(--hypera-text-sm);
     font-weight: 700;
 }
 
 .hypera-osk-focused {
-    outline: 2px solid #14b8a6 !important;
+    outline: 2px solid var(--hypera-accent) !important;
     outline-offset: -1px;
-    background-color: rgba(20, 184, 166, 0.34) !important;
-    border-color: #5eead4 !important;
-    color: #ffffff !important;
-    box-shadow: 0 0 8px rgba(20, 184, 166, 0.55);
+    background-color: var(--hypera-accent-soft) !important;
+    border-color: var(--hypera-accent) !important;
+    color: var(--hypera-osk-text) !important;
 }
+
+/* ==========================================================================
+   Input Bindings Table
+   ========================================================================== */
 
 .hypera-binding-table {
     width: 100%;
     border-collapse: collapse;
-    font-size: 0.84rem;
+    font-size: var(--hypera-text-sm);
+    font-variant-numeric: tabular-nums;
 }
 
 .hypera-binding-table th,
 .hypera-binding-table td {
-    padding: 6px 8px;
-    border-bottom: 1px solid var(--mud-palette-divider);
+    padding: 8px 10px;
+    border-bottom: 1px solid var(--hypera-border);
     vertical-align: middle;
     text-align: left;
 }
 
 .hypera-binding-table th {
     font-weight: 600;
-    font-size: 0.76rem;
-    color: var(--mud-palette-text-secondary);
+    font-size: var(--hypera-text-sm);
+    color: var(--hypera-text-muted);
+    background-color: var(--hypera-inset);
 }
 
 .hypera-binding-chips {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 4px;
+    gap: 5px;
 }
 
 .hypera-binding-capture-pill {
     display: inline-flex;
     align-items: center;
     gap: 6px;
-    padding: 2px 8px;
+    padding: 3px 10px;
     border-radius: 999px;
-    border: 1px solid #14b8a6;
-    background-color: rgba(20, 184, 166, 0.2);
-    color: #2dd4bf;
-    font-size: 0.76rem;
+    border: 1px solid var(--hypera-accent);
+    background-color: var(--hypera-accent-soft);
+    color: var(--hypera-accent);
+    font-size: var(--hypera-text-sm);
     font-weight: 600;
 }
 
-/* Geometry-preserving Screen Post-Processing Filter Presets (aligned with Core SkSL presets) */
+/* ==========================================================================
+   Geometry-Preserving Screen Post-Processing Filter Presets (Core SkSL aligned)
+   ========================================================================== */
+
 .hypera-stage-box.hypera-filter-lcd .hypera-stage {
     image-rendering: pixelated;
     filter: contrast(1.06) saturate(0.92);
@@ -774,4 +2131,143 @@ body {
     background-image:
         repeating-linear-gradient(to bottom, rgba(0, 0, 0, 0) 0px, rgba(0, 0, 0, 0) 1px, rgba(16, 8, 0, 0.2) 2px, rgba(16, 8, 0, 0.2) 3px),
         radial-gradient(ellipse at center, rgba(0, 0, 0, 0) 55%, rgba(0, 0, 0, 0.32) 100%);
+}
+
+/* ==========================================================================
+   Responsive Breakpoints & Reduced Motion
+   ========================================================================== */
+
+@media (max-width: 959px) {
+    .hypera-nav-menu-btn {
+        display: inline-flex;
+    }
+
+    .hypera-nav-divider,
+    .hypera-nav-links {
+        display: none;
+    }
+
+    .hypera-page-shell {
+        padding: 20px 16px 40px;
+    }
+
+    .hypera-game-row {
+        flex-wrap: wrap;
+        gap: 10px;
+        padding: 14px;
+    }
+
+    .hypera-game-row-meta {
+        width: 100%;
+        justify-content: flex-start;
+    }
+
+    .hypera-game-row-actions {
+        width: 100%;
+        justify-content: flex-end;
+    }
+}
+
+@media (max-width: 639px) {
+    .mud-appbar.hypera-appbar .mud-toolbar {
+        padding-left: 8px !important;
+        padding-right: 8px !important;
+    }
+
+    .hypera-nav-inner {
+        gap: 6px;
+    }
+
+    .hypera-nav-utilities {
+        gap: 2px;
+    }
+
+    .hypera-lang-label {
+        display: none;
+    }
+
+    .hypera-lang-trigger {
+        padding: 0 6px !important;
+    }
+
+    .hypera-user-trigger-text {
+        max-width: 72px;
+    }
+
+    .hypera-page-header {
+        align-items: stretch;
+        padding-bottom: 16px;
+        margin-bottom: 18px;
+    }
+
+    .hypera-catalog-controls {
+        width: 100%;
+    }
+
+    .hypera-search-wrap {
+        max-width: none;
+        flex: 1 1 100%;
+    }
+
+    .hypera-launch-console {
+        padding: 12px 14px;
+    }
+
+    .hypera-launch-select {
+        flex: 1 1 100%;
+        max-width: none;
+    }
+
+    .hypera-surface-panel,
+    .hypera-section-card {
+        padding: 16px;
+    }
+
+    .hypera-auth-sheet {
+        padding: 24px 20px;
+    }
+
+    .hypera-play-topbar {
+        flex-wrap: wrap;
+        padding: 4px 8px;
+        gap: 4px 6px;
+    }
+
+    .hypera-play-topbar-left {
+        width: 100%;
+        flex: 1 1 100%;
+    }
+
+    .hypera-play-topbar-controls {
+        width: 100%;
+        flex: 1 1 100%;
+        margin-left: 0;
+        flex-wrap: wrap;
+        justify-content: flex-start;
+        gap: 2px;
+    }
+
+    .hypera-play-topbar-controls .hypera-play-sep {
+        display: none;
+    }
+
+    .hypera-play-title {
+        max-width: none;
+        flex: 1 1 auto;
+    }
+
+    .hypera-play-inputbar {
+        padding: 4px 8px;
+        gap: 6px;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
+    }
 }

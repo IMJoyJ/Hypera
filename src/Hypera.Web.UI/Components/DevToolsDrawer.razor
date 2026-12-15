@@ -6,9 +6,9 @@
 @inject IRuntimeSessionManager SessionManager
 @inject ISnackbar Snackbar
 
-<div class="pa-3 d-flex flex-column gap-2" style="height: 100%; overflow: hidden;">
-    <div class="d-flex align-center justify-space-between">
-        <MudText Typo="Typo.subtitle1" Style="font-weight: 700;">@Ui.T("devtools.title")</MudText>
+<div class="pa-4 d-flex flex-column gap-2" style="height: 100%; overflow: hidden;">
+    <div class="hypera-drawer-header">
+        <h2 class="hypera-section-heading">@Ui.T("devtools.title")</h2>
         <div class="d-flex align-center gap-1">
             <MudButton Variant="Variant.Outlined"
                        Size="Size.Small"
@@ -37,7 +37,7 @@
         </MudAlert>
     }
 
-    <MudTabs Elevation="0" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pt-2" Class="flex-grow-1" Style="min-height: 0; overflow: auto;">
+    <MudTabs Elevation="0" Class="hypera-tabs flex-grow-1" ApplyEffectsToContainer="true" PanelClass="pt-3" Style="min-height: 0; overflow: auto;">
         @* Tab 1: Live Variable Inspector & Editor *@
         <MudTabPanel Text="@Ui.T("devtools.tabVariables")">
             <div class="d-flex flex-column gap-2">

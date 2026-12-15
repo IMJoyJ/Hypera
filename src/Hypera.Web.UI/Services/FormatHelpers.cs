@@ -131,4 +131,54 @@ public static class FormatHelpers
             _ => errorCode,
         };
     }
+
+    private static readonly (string AccentHex, string TintCss)[] s_monogramSwatches =
+    [
+        ("#1CC5B3", "rgba(28, 197, 179, 0.14)"),
+        ("#38BDF8", "rgba(56, 189, 248, 0.14)"),
+        ("#10B981", "rgba(16, 185, 129, 0.14)"),
+        ("#60A5FA", "rgba(96, 165, 250, 0.14)"),
+        ("#F59E0B", "rgba(245, 158, 11, 0.14)"),
+        ("#FB7185", "rgba(251, 113, 133, 0.14)"),
+    ];
+
+    public static string GetTitleMonogram(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return "H";
+        }
+
+        string trimmed = title.Trim();
+        var enumerator = StringInfo.GetTextElementEnumerator(trimmed);
+        return enumerator.MoveNext()
+            ? enumerator.GetTextElement().ToUpperInvariant()
+            : "H";
+    }
+
+    public static (string AccentHex, string TintCss) GetTitleAccent(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return s_monogramSwatches[0];
+        }
+
+        uint hash = 2166136261u;
+        foreach (char c in title.Trim())
+        {
+            hash ^= char.ToUpperInvariant(c);
+            hash *= 16777619u;
+        }
+
+        return s_monogramSwatches[(int)(hash % (uint)s_monogramSwatches.Length)];
+    }
+
+    public static string GetSubmissionStatusCssClass(SubmissionStatus status) => status switch
+    {
+        SubmissionStatus.Compiling => "hypera-status-inline hypera-status-compiling",
+        SubmissionStatus.CompileFailed or SubmissionStatus.Rejected => "hypera-status-inline hypera-status-failed",
+        SubmissionStatus.PendingReview => "hypera-status-inline hypera-status-pending",
+        SubmissionStatus.Published => "hypera-status-inline hypera-status-ready",
+        _ => "hypera-status-inline",
+    };
 }

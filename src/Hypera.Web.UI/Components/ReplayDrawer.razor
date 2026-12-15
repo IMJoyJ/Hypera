@@ -12,32 +12,33 @@
 @inject IJSRuntime Js
 @inject ISnackbar Snackbar
 
-<div class="pa-3 d-flex flex-column gap-3" style="height: 100%; overflow-y: auto;">
-    <div class="d-flex align-center justify-space-between">
-        <MudText Typo="Typo.h6">@Ui.T("replay.title")</MudText>
-        <MudChip T="string" Size="Size.Small" Color="@StatusChipColor" Variant="Variant.Filled">
-            @StatusChipLabel
-        </MudChip>
+<div class="pa-4 d-flex flex-column" style="height: 100%; overflow-y: auto;">
+    <div class="hypera-drawer-header">
+        <h2 class="hypera-section-heading">@Ui.T("replay.title")</h2>
+        <span class="@StatusIndicatorClass">
+            <span class="hypera-status-dot"></span>
+            <span>@StatusChipLabel</span>
+        </span>
     </div>
 
-    <MudText Typo="Typo.caption" Color="Color.Secondary">
+    <p class="hypera-meta-text mb-3">
         @Ui.T("replay.description")
-    </MudText>
+    </p>
 
     @if (!string.IsNullOrWhiteSpace(_error))
     {
-        <MudAlert Severity="Severity.Error" Dense="true" ShowCloseIcon="true" CloseIconClicked="@(() => _error = null)">
+        <MudAlert Severity="Severity.Error" Dense="true" ShowCloseIcon="true" CloseIconClicked="@(() => _error = null)" Class="mb-3">
             @_error
         </MudAlert>
     }
 
     @* Recording Section *@
-    <MudPaper Outlined="true" Class="pa-3 d-flex flex-column gap-2">
-        <MudText Typo="Typo.subtitle2">@Ui.T("replay.recordSection")</MudText>
+    <div class="hypera-drawer-section d-flex flex-column gap-2">
+        <h3 class="hypera-subheading">@Ui.T("replay.recordSection")</h3>
 
         @if (_status.Mode == ReplayMode.Recording)
         {
-            <MudText Typo="Typo.body2" Color="Color.Error">
+            <MudText Typo="Typo.body2" Color="Color.Error" Class="hypera-tabular">
                 @Ui.T("replay.recordingStats",
                     _status.CurrentInputIndex.ToString(CultureInfo.InvariantCulture),
                     _status.EventCount.ToString(CultureInfo.InvariantCulture),
@@ -82,15 +83,15 @@
                 </MudButton>
             </div>
         }
-    </MudPaper>
+    </div>
 
     @* Playback Section *@
-    <MudPaper Outlined="true" Class="pa-3 d-flex flex-column gap-2">
-        <MudText Typo="Typo.subtitle2">@Ui.T("replay.playbackSection")</MudText>
+    <div class="hypera-drawer-section d-flex flex-column gap-2">
+        <h3 class="hypera-subheading">@Ui.T("replay.playbackSection")</h3>
 
         <div class="d-flex align-center gap-2">
             <MudFileUpload T="IBrowserFile"
-                           Accept=".hrep"
+                           Accept=".hrp"
                            FilesChanged="@OnUploadReplayFileAsync"
                            MaximumFileCount="1">
                 <ActivatorContent>
@@ -107,12 +108,12 @@
 
         @if (_status.Mode is ReplayMode.Playing or ReplayMode.Paused)
         {
-            <MudText Typo="Typo.body2">
+            <span class="hypera-meta-text">
                 @Ui.T("replay.playbackProgress",
                     _status.CurrentInputIndex.ToString(CultureInfo.InvariantCulture),
                     _status.TotalInputCount.ToString(CultureInfo.InvariantCulture),
                     _status.KeyframeCount.ToString(CultureInfo.InvariantCulture))
-            </MudText>
+            </span>
 
             <MudSlider T="int"
                        Value="@_seekSliderValue"
@@ -164,14 +165,14 @@
                 </MudButton>
             </div>
         }
-    </MudPaper>
+    </div>
 
     @* Minimal Repro Export Section *@
-    <MudPaper Outlined="true" Class="pa-3 d-flex flex-column gap-2">
-        <MudText Typo="Typo.subtitle2">@Ui.T("replay.reproSection")</MudText>
-        <MudText Typo="Typo.caption" Color="Color.Secondary">
+    <div class="hypera-drawer-section d-flex flex-column gap-2">
+        <h3 class="hypera-subheading">@Ui.T("replay.reproSection")</h3>
+        <span class="hypera-meta-text">
             @Ui.T("replay.reproHint")
-        </MudText>
+        </span>
         <div>
             <MudButton Variant="Variant.Outlined"
                        Color="Color.Secondary"
@@ -182,7 +183,7 @@
                 @Ui.T("replay.exportRepro")
             </MudButton>
         </div>
-    </MudPaper>
+    </div>
 </div>
 
 @code {
@@ -201,11 +202,11 @@
     private CancellationTokenSource? _playLoopCts;
     private Guid _loadedSessionId;
 
-    private Color StatusChipColor => _status.Mode switch
+    private string StatusIndicatorClass => _status.Mode switch
     {
-        ReplayMode.Recording => Color.Error,
-        ReplayMode.Playing or ReplayMode.Paused => Color.Info,
-        _ => Color.Default,
+        ReplayMode.Recording => "hypera-status-inline hypera-status-recording",
+        ReplayMode.Playing or ReplayMode.Paused => "hypera-status-inline hypera-status-compiling",
+        _ => "hypera-status-inline",
     };
 
     private string StatusChipLabel => _status.Mode switch
@@ -487,7 +488,7 @@
     private async Task DownloadHrepAsync(RuntimeReplayExport export, string suffix)
     {
         string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        string fileName = $"{export.GameKey}_{suffix}_{stamp}.hrep";
+        string fileName = $"{export.GameKey}_{suffix}_{stamp}.hrp";
         using var ms = new MemoryStream(export.HrepBytes, writable: false);
         using var streamRef = new DotNetStreamReference(ms, leaveOpen: false);
         await Js.InvokeVoidAsync("hyperaPlayer.downloadFromStream", fileName, "application/octet-stream", streamRef);

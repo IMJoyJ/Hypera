@@ -98,28 +98,31 @@
     }
 
     function computeScale(wrapperEl, stageEl, logicalWidth, logicalHeight, paddingPx) {
-        if (!wrapperEl || !stageEl || logicalWidth <= 0 || logicalHeight <= 0) {
-            return 1;
+        if (!wrapperEl || !stageEl || !wrapperEl.isConnected || !stageEl.isConnected || logicalWidth <= 0 || logicalHeight <= 0) {
+            return false;
         }
         const pad = typeof paddingPx === "number" && paddingPx >= 0 ? paddingPx : 4;
         const rect = wrapperEl.getBoundingClientRect();
+        if (rect.width < 20 || rect.height < 20) {
+            return false;
+        }
         const availW = Math.max(1, rect.width - pad * 2);
         const availH = Math.max(1, rect.height - pad * 2);
         const scale = Math.min(availW / logicalWidth, availH / logicalHeight);
         const clamped = Math.max(0.05, scale);
 
-        stageEl.style.width = `${logicalWidth}px`;
-        stageEl.style.height = `${logicalHeight}px`;
-        stageEl.style.transform = `scale(${clamped})`;
-        stageEl.style.transformOrigin = "top left";
         stageEl.dataset.scale = String(clamped);
 
         const container = stageEl.parentElement;
         if (container && container.classList.contains("hypera-stage-box")) {
+            container.style.setProperty("--hypera-stage-scale", String(clamped));
             container.style.width = `${Math.floor(logicalWidth * clamped)}px`;
             container.style.height = `${Math.floor(logicalHeight * clamped)}px`;
+        } else {
+            stageEl.style.transform = `scale(${clamped})`;
+            stageEl.style.transformOrigin = "top left";
         }
-        return clamped;
+        return true;
     }
 
     window.hyperaPlayer = {
@@ -163,9 +166,16 @@
             }
             this.detachStageScaler(wrapperEl);
             let rafId = 0;
+            let pendingRetries = 0;
             const runNow = () => {
                 rafId = 0;
-                computeScale(wrapperEl, stageEl, logicalWidth, logicalHeight, paddingPx);
+                const applied = computeScale(wrapperEl, stageEl, logicalWidth, logicalHeight, paddingPx);
+                if (!applied && wrapperEl.isConnected && stageEl.isConnected && pendingRetries < 30) {
+                    pendingRetries++;
+                    rafId = requestAnimationFrame(runNow);
+                } else if (applied) {
+                    pendingRetries = 0;
+                }
             };
             const schedule = () => {
                 if (!rafId) {
@@ -174,6 +184,8 @@
             };
 
             runNow();
+            // Always perform one post-paint pass after initial layout settles (e.g. MainLayout class sync)
+            schedule();
 
             let ro = null;
             if (typeof ResizeObserver !== "undefined") {
@@ -253,12 +265,23 @@
                 dotNetRef.invokeMethodAsync("OnDocumentFullscreenChanged", active).catch(() => {});
             };
 
+            const onDrawerEscape = (ev) => {
+                if (ev.key === "Escape" &&
+                    !document.querySelector(".mud-dialog-container .mud-dialog") &&
+                    document.querySelector(".hypera-side-drawer")) {
+                    ev.preventDefault();
+                    dotNetRef.invokeMethodAsync("OnEscapeShortcutAsync").catch(() => {});
+                }
+            };
+
             document.addEventListener("fullscreenchange", onFullscreenChange);
             document.addEventListener("webkitfullscreenchange", onFullscreenChange);
+            window.addEventListener("keydown", onDrawerEscape);
 
             fullscreenCleanup = () => {
                 document.removeEventListener("fullscreenchange", onFullscreenChange);
                 document.removeEventListener("webkitfullscreenchange", onFullscreenChange);
+                window.removeEventListener("keydown", onDrawerEscape);
             };
         },
 
@@ -464,6 +487,19 @@
                 window.localStorage.setItem(key, value);
             } catch (_) {
                 // Ignore storage quota / privacy restrictions
+            }
+        },
+
+        setThemeAttribute(isDark) {
+            try {
+                const mode = isDark ? "dark" : "light";
+                document.documentElement.dataset.theme = mode;
+                const meta = document.querySelector('meta[name="theme-color"]');
+                if (meta) {
+                    meta.setAttribute("content", isDark ? "#0B0E12" : "#F3F5F7");
+                }
+            } catch (_) {
+                // Ignore DOM access errors
             }
         }
     };

@@ -4,17 +4,19 @@
 @inject IAppCatalogService CatalogService
 @inject NavigationManager Navigation
 
-<div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-4">
-    <div class="d-flex align-center gap-2">
-        <MudButton Variant="Variant.Text"
-                   Size="Size.Small"
-                   StartIcon="@Icons.Material.Filled.ArrowBack"
-                   Href="@($"/apps/{AppId}")">
-            @Ui.T("player.backToApp")
-        </MudButton>
+<div class="hypera-back-row">
+    <a href="@($"/apps/{AppId}")" class="hypera-back-link">
+        <MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" />
+        <span>@Ui.T("player.backToApp")</span>
+    </a>
+</div>
+
+<header class="hypera-page-header">
+    <div class="hypera-page-title-group">
+        <h1 class="hypera-page-title">@(_app?.Title ?? Ui.T("saves.title"))</h1>
         @if (_app is not null)
         {
-            <MudText Typo="Typo.h5" Style="font-weight: 600;">@_app.Title</MudText>
+            <span class="hypera-page-meta">@Ui.T("saves.title")</span>
         }
     </div>
 
@@ -25,7 +27,7 @@
                Href="@($"/play/{AppId}")">
         @Ui.T("app.play")
     </MudButton>
-</div>
+</header>
 
 @if (!Ui.IsInitialized)
 {
@@ -37,9 +39,9 @@ else if (!Ui.IsAuthenticated)
 }
 else
 {
-    <MudPaper Outlined="true" Class="pa-4">
+    <div class="hypera-surface-panel">
         <SaveManagerPanel AppId="@AppId" UserId="@Ui.CurrentUser!.Id" />
-    </MudPaper>
+    </div>
 }
 
 @code {

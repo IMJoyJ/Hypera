@@ -9,7 +9,11 @@
 @inject ISnackbar Snackbar
 @inject IJSRuntime Js
 
-<MudText Typo="Typo.h5" Class="mb-4" Style="font-weight: 600;">@Ui.T("admin.title")</MudText>
+<header class="hypera-page-header">
+    <div class="hypera-page-title-group">
+        <h1 class="hypera-page-title">@Ui.T("admin.title")</h1>
+    </div>
+</header>
 
 @if (!Ui.IsInitialized)
 {
@@ -21,9 +25,9 @@ else if (!Ui.ShowAdminNav)
 }
 else
 {
-    <MudTabs Elevation="0" Outlined="true" Rounded="true" ApplyEffectsToContainer="true" PanelClass="pa-4">
+    <MudTabs Elevation="0" Class="hypera-tabs" ApplyEffectsToContainer="true" PanelClass="pt-5">
         @* 1. Review Queue Tab *@
-        <MudTabPanel Text="@Ui.T("admin.tabReview")" BadgeData="@(_pendingItems.Count > 0 ? _pendingItems.Count : null)" BadgeColor="Color.Warning">
+        <MudTabPanel Text="@(_pendingItems.Count > 0 ? $"{Ui.T("admin.tabReview")} ({_pendingItems.Count})" : Ui.T("admin.tabReview"))">
             <div class="d-flex justify-end mb-3">
                 <MudButton Variant="Variant.Text" Size="Size.Small" StartIcon="@Icons.Material.Filled.Refresh" OnClick="@LoadPendingReviewsAsync">
                     @Ui.T("app.refresh")
@@ -47,26 +51,26 @@ else
                         bool hasHighRisk = item.Binaries.Any(static b => b.EffectiveStatus == BinaryReputationStatus.HighRisk);
                         bool hasUnknown = item.Binaries.Any(static b => b.EffectiveStatus == BinaryReputationStatus.Unknown);
 
-                        <MudPaper Outlined="true" Class="pa-4">
+                        <div class="hypera-surface-panel">
                             <div class="d-flex flex-wrap align-center justify-space-between gap-2 mb-3">
-                                <div class="d-flex flex-wrap align-center gap-2">
-                                    <MudText Typo="Typo.subtitle1" Style="font-weight: 600;">
+                                <div class="d-flex flex-wrap align-baseline gap-3">
+                                    <h2 class="hypera-section-heading">
                                         @(sub.Version?.App?.Title ?? sub.VersionId.ToString())
-                                    </MudText>
+                                    </h2>
                                     @if (!string.IsNullOrWhiteSpace(sub.Version?.VersionLabel))
                                     {
-                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@sub.Version!.VersionLabel</MudChip>
+                                        <span class="hypera-meta-text">@sub.Version!.VersionLabel</span>
                                     }
-                                    <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">@sub.LanguageCode</MudChip>
+                                    <span class="hypera-meta-text">@sub.LanguageCode</span>
                                     @if (sub.UploadedByUser is not null)
                                     {
-                                        <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                        <span class="hypera-meta-text">
                                             @Ui.T("admin.uploader"): @sub.UploadedByUser.Username
-                                        </MudText>
+                                        </span>
                                     }
-                                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                                    <span class="hypera-meta-text">
                                         @FormatHelpers.FormatUtc(sub.CreatedAtUtc)
-                                    </MudText>
+                                    </span>
                                 </div>
 
                                 <MudIconButton Icon="@Icons.Material.Filled.Download"
@@ -98,7 +102,8 @@ else
                             else
                             {
                                 <MudText Typo="Typo.subtitle2" Class="mb-1">@Ui.T("admin.binaries")</MudText>
-                                <MudSimpleTable Dense="true" Outlined="true" Class="mb-3">
+                                <div class="hypera-table-scroll mb-3">
+                                <MudSimpleTable Dense="true" Outlined="true">
                                     <thead>
                                         <tr>
                                             <th>@Ui.T("admin.binaryPath")</th>
@@ -126,6 +131,7 @@ else
                                         }
                                     </tbody>
                                 </MudSimpleTable>
+                                </div>
                             }
 
                             <div class="d-flex flex-wrap align-center justify-end gap-2 mt-2">
@@ -146,7 +152,7 @@ else
                                     @Ui.T("review.approve")
                                 </MudButton>
                             </div>
-                        </MudPaper>
+                        </div>
                     }
                 </MudStack>
             }
@@ -159,6 +165,7 @@ else
                     <MudSelect T="BinaryReputationStatus?"
                                Value="_reputationFilter"
                                ValueChanged="@OnReputationFilterChangedAsync"
+                               Label="@Ui.T("admin.binaryStatus")"
                                Variant="Variant.Outlined"
                                Margin="Margin.Dense"
                                Style="min-width: 160px;">
@@ -177,6 +184,7 @@ else
                 </MudButton>
             </div>
 
+            <div class="hypera-table-scroll">
             <MudSimpleTable Dense="true" Hover="true" Outlined="true">
                 <thead>
                     <tr>
@@ -222,12 +230,13 @@ else
                     }
                 </tbody>
             </MudSimpleTable>
+            </div>
         </MudTabPanel>
 
         @* 3. Users & System Settings Tab *@
         <MudTabPanel Text="@Ui.T("admin.tabUsersSettings")">
             <MudStack Spacing="4">
-                <MudPaper Outlined="true" Class="pa-4">
+                <div class="hypera-surface-panel">
                     <MudGrid Spacing="3">
                         <MudItem xs="12">
                             <MudSwitch @bind-Value="_allowOpenRegistration"
@@ -276,8 +285,9 @@ else
                             </MudButton>
                         </MudItem>
                     </MudGrid>
-                </MudPaper>
+                </div>
 
+                <div class="hypera-table-scroll">
                 <MudSimpleTable Dense="true" Hover="true" Outlined="true">
                     <thead>
                         <tr>
@@ -332,11 +342,13 @@ else
                         }
                     </tbody>
                 </MudSimpleTable>
+                </div>
             </MudStack>
         </MudTabPanel>
 
         @* 4. Apps Moderation Tab *@
         <MudTabPanel Text="@Ui.T("admin.tabApps")">
+            <div class="hypera-table-scroll">
             <MudSimpleTable Dense="true" Hover="true" Outlined="true">
                 <thead>
                     <tr>
@@ -395,6 +407,7 @@ else
                     }
                 </tbody>
             </MudSimpleTable>
+            </div>
         </MudTabPanel>
     </MudTabs>
 }

@@ -6,14 +6,14 @@
         </Found>
         <NotFound>
             <LayoutView Layout="typeof(MainLayout)">
-                <MudContainer MaxWidth="MaxWidth.Small" Class="mt-8">
-                    <MudPaper Class="pa-6" Elevation="1">
-                        <MudText Typo="Typo.h5">404</MudText>
-                        <MudButton Variant="Variant.Text" Color="Color.Primary" Href="/" Class="mt-3">
+                <div class="hypera-auth-wrap">
+                    <section class="hypera-auth-sheet" style="text-align: center;">
+                        <h1 class="hypera-auth-title">404</h1>
+                        <MudButton Variant="Variant.Filled" Color="Color.Primary" Href="/">
                             Hypera
                         </MudButton>
-                    </MudPaper>
-                </MudContainer>
+                    </section>
+                </div>
             </LayoutView>
         </NotFound>
     </Router>

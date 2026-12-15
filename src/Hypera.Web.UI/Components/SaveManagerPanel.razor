@@ -6,12 +6,12 @@
 @inject IJSRuntime Js
 
 <MudStack Spacing="3">
-    <div class="d-flex flex-wrap align-center justify-space-between gap-2">
-        <div class="d-flex align-center gap-2">
-            <MudText Typo="Typo.h6" Style="font-weight: 600;">@Ui.T("saves.title")</MudText>
-            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Secondary">
+    <div class="hypera-drawer-header">
+        <div class="d-flex align-baseline gap-3">
+            <h2 class="hypera-section-heading">@Ui.T("saves.title")</h2>
+            <span class="hypera-meta-text">
                 @Ui.T("saves.totalSize", FormatHelpers.FormatBytes(_files.Sum(static f => f.ByteSize)))
-            </MudChip>
+            </span>
         </div>
 
         <MudIconButton Icon="@Icons.Material.Filled.Refresh"
@@ -78,13 +78,14 @@
 
     @if (!_loading && _files.Count == 0)
     {
-        <MudPaper Outlined="true" Class="pa-6 text-center">
-            <MudText Typo="Typo.body2" Color="Color.Secondary">@Ui.T("saves.emptyList")</MudText>
-        </MudPaper>
+        <div class="hypera-empty-bay" style="padding: 32px 16px;">
+            <p class="hypera-prose">@Ui.T("saves.emptyList")</p>
+        </div>
     }
     else if (_files.Count > 0)
     {
-        <MudSimpleTable Dense="true" Hover="true" Outlined="true">
+        <div class="hypera-table-scroll">
+            <MudSimpleTable Dense="true" Hover="true" Outlined="true">
             <thead>
                 <tr>
                     <th>@Ui.T("saves.fileName")</th>
@@ -120,6 +121,7 @@
                 }
             </tbody>
         </MudSimpleTable>
+        </div>
     }
 </MudStack>
 

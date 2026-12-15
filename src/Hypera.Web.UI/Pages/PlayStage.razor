@@ -21,264 +21,281 @@
     @if (!Ui.IsFullscreen)
     {
         <div class="hypera-play-topbar">
-            <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
-                           Size="Size.Small"
-                           title="@Ui.T("player.backToApp")"
-                           Href="@($"/apps/{AppId}")" />
+            <div class="hypera-play-topbar-left">
+                <MudIconButton Icon="@Icons.Material.Filled.ArrowBack"
+                               Size="Size.Small"
+                               title="@Ui.T("player.backToApp")"
+                               aria-label="@Ui.T("player.backToApp")"
+                               Href="@($"/apps/{AppId}")" />
 
-            <span class="hypera-play-title" title="@(_app?.Title ?? "Hypera")">
-                @(_app?.Title ?? "Hypera")
-            </span>
+                <span class="hypera-play-title" title="@(_app?.Title ?? "Hypera")">
+                    @(_app?.Title ?? "Hypera")
+                </span>
 
-            @if (_playableVersions.Count > 0)
-            {
-                bool hasMultipleBuilds = _playableVersions.Count > 1 || ActiveVersionLanguages.Count() > 1;
-                if (hasMultipleBuilds)
+                @if (_playableVersions.Count > 0)
                 {
-                    <MudMenu Dense="true"
-                             AnchorOrigin="Origin.BottomLeft"
-                             TransformOrigin="Origin.TopLeft">
-                        <ActivatorContent>
-                            <MudButton Variant="Variant.Outlined"
-                                       Size="Size.Small"
-                                       EndIcon="@Icons.Material.Filled.ArrowDropDown"
-                                       Class="text-none px-2"
-                                       Style="height: 28px; min-width: 0; font-size: 0.78rem;">
-                                @ActiveBuildLabel
-                            </MudButton>
-                        </ActivatorContent>
-                        <ChildContent>
-                            @foreach (GameVersion ver in _playableVersions)
-                            {
-                                foreach (string lang in GetPlayableLanguagesFor(ver))
+                    bool hasMultipleBuilds = _playableVersions.Count > 1 || ActiveVersionLanguages.Count() > 1;
+                    if (hasMultipleBuilds)
+                    {
+                        <MudMenu Dense="true"
+                                 AnchorOrigin="Origin.BottomLeft"
+                                 TransformOrigin="Origin.TopLeft">
+                            <ActivatorContent>
+                                <MudButton Variant="Variant.Outlined"
+                                           Size="Size.Small"
+                                           EndIcon="@Icons.Material.Filled.ArrowDropDown"
+                                           Class="text-none px-2"
+                                           Style="height: 28px; min-width: 0; font-size: 0.78rem;">
+                                    @ActiveBuildLabel
+                                </MudButton>
+                            </ActivatorContent>
+                            <ChildContent>
+                                @foreach (GameVersion ver in _playableVersions)
                                 {
-                                    bool isCurrent = ver.Id == _activeVersionId
-                                        && string.Equals(lang, _activeLanguageCode, StringComparison.OrdinalIgnoreCase);
-                                    <MudMenuItem OnClick="@(() => SwitchBuildAsync(ver.Id, lang))">
-                                        <div class="d-flex align-center justify-space-between gap-3" style="min-width: 150px;">
-                                            <MudText Typo="Typo.body2" Style="@(isCurrent ? "font-weight: 600;" : "")">
-                                                @ver.VersionLabel · @lang
-                                            </MudText>
-                                            @if (isCurrent)
+                                    foreach (string lang in GetPlayableLanguagesFor(ver))
+                                    {
+                                        bool isCurrent = ver.Id == _activeVersionId
+                                            && string.Equals(lang, _activeLanguageCode, StringComparison.OrdinalIgnoreCase);
+                                        <MudMenuItem OnClick="@(() => SwitchBuildAsync(ver.Id, lang))">
+                                            <div class="d-flex align-center justify-space-between gap-3" style="min-width: 150px;">
+                                                <MudText Typo="Typo.body2" Style="@(isCurrent ? "font-weight: 600;" : "")">
+                                                    @ver.VersionLabel · @lang
+                                                </MudText>
+                                                @if (isCurrent)
+                                                {
+                                                    <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" />
+                                                }
+                                            </div>
+                                        </MudMenuItem>
+                                    }
+                                }
+                            </ChildContent>
+                        </MudMenu>
+                    }
+                    else if (!string.IsNullOrWhiteSpace(ActiveBuildLabel))
+                    {
+                        <span class="hypera-play-build-label">@ActiveBuildLabel</span>
+                    }
+                }
+            </div>
+
+            <div class="hypera-play-topbar-controls">
+                @if (HasActiveSaveStateSession)
+                {
+                    <div class="hypera-slot-deck">
+                        <MudTooltip Text="@PrevSlotTooltip">
+                            <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft"
+                                           Size="Size.Small"
+                                           aria-label="@PrevSlotTooltip"
+                                           Disabled="@_busy"
+                                           Style="padding: 4px;"
+                                           OnClick="@PreviousSaveSlotAsync" />
+                        </MudTooltip>
+
+                        <MudMenu Dense="true"
+                                 AnchorOrigin="Origin.BottomCenter"
+                                 TransformOrigin="Origin.TopCenter"
+                                 Open="@_saveSlotMenuOpen"
+                                 OpenChanged="@OnSaveSlotMenuOpenChangedAsync">
+                            <ActivatorContent>
+                                <MudTooltip Text="@SlotSelectorTooltip">
+                                    <MudButton Variant="Variant.Text"
+                                               Size="Size.Small"
+                                               EndIcon="@Icons.Material.Filled.ArrowDropDown"
+                                               Disabled="@_busy"
+                                               Class="px-1 hypera-tabular"
+                                               Style="height: 28px; min-width: 0; font-size: var(--hypera-text-sm); white-space: nowrap;">
+                                        @SlotButtonLabel
+                                    </MudButton>
+                                </MudTooltip>
+                            </ActivatorContent>
+                            <ChildContent>
+                                @foreach (PlayStageSaveStateSlot slot in _saveStateSlots)
+                                {
+                                    bool isSelected = slot.SlotIndex == _activeSaveSlot;
+                                    <MudMenuItem OnClick="@(() => SelectSaveSlotAsync(slot.SlotIndex))">
+                                        <div class="d-flex align-center justify-space-between gap-3" style="min-width: 240px;">
+                                            <div class="d-flex flex-column" style="min-width: 0;">
+                                                <MudText Typo="Typo.body2" Class="hypera-tabular" Style="@(isSelected ? "font-weight: 600;" : "")">
+                                                    @FormatSlotHeader(slot)
+                                                </MudText>
+                                                <MudText Typo="Typo.caption" Class="hypera-tabular" Color="@(slot.IsCorrupt ? Color.Error : Color.Secondary)">
+                                                    @FormatSlotSubtitle(slot)
+                                                </MudText>
+                                            </div>
+                                            @if (isSelected)
                                             {
                                                 <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" />
                                             }
                                         </div>
                                     </MudMenuItem>
                                 }
-                            }
-                        </ChildContent>
-                    </MudMenu>
-                }
-                else if (!string.IsNullOrWhiteSpace(ActiveBuildLabel))
-                {
-                    <MudChip T="string"
-                             Size="Size.Small"
-                             Variant="Variant.Outlined"
-                             Color="Color.Secondary"
-                             Class="ma-0"
-                             Style="height: 24px; font-size: 0.74rem;">
-                        @ActiveBuildLabel
-                    </MudChip>
-                }
-            }
+                            </ChildContent>
+                        </MudMenu>
 
-            <MudSpacer />
-
-            @if (HasActiveSaveStateSession)
-            {
-                <div class="d-flex align-center"
-                     style="gap: 1px; padding: 0 3px; border-radius: 6px; border: 1px solid var(--mud-palette-divider); background-color: rgba(148, 163, 184, 0.08);">
-                    <MudTooltip Text="@PrevSlotTooltip">
-                        <MudIconButton Icon="@Icons.Material.Filled.ChevronLeft"
-                                       Size="Size.Small"
-                                       Disabled="@_busy"
-                                       Style="padding: 4px;"
-                                       OnClick="@PreviousSaveSlotAsync" />
-                    </MudTooltip>
-
-                    <MudMenu Dense="true"
-                             AnchorOrigin="Origin.BottomCenter"
-                             TransformOrigin="Origin.TopCenter"
-                             Open="@_saveSlotMenuOpen"
-                             OpenChanged="@OnSaveSlotMenuOpenChangedAsync">
-                        <ActivatorContent>
-                            <MudTooltip Text="@SlotSelectorTooltip">
-                                <MudButton Variant="Variant.Text"
+                        <MudTooltip Text="@NextSlotTooltip">
+                            <MudIconButton Icon="@Icons.Material.Filled.ChevronRight"
                                            Size="Size.Small"
-                                           EndIcon="@Icons.Material.Filled.ArrowDropDown"
+                                           aria-label="@NextSlotTooltip"
                                            Disabled="@_busy"
-                                           Class="text-none px-1"
-                                           Style="height: 28px; min-width: 0; font-size: 0.78rem; white-space: nowrap;">
-                                    @SlotButtonLabel
-                                </MudButton>
-                            </MudTooltip>
-                        </ActivatorContent>
-                        <ChildContent>
-                            @foreach (PlayStageSaveStateSlot slot in _saveStateSlots)
-                            {
-                                bool isSelected = slot.SlotIndex == _activeSaveSlot;
-                                <MudMenuItem OnClick="@(() => SelectSaveSlotAsync(slot.SlotIndex))">
-                                    <div class="d-flex align-center justify-space-between gap-3" style="min-width: 240px;">
-                                        <div class="d-flex flex-column" style="min-width: 0;">
-                                            <MudText Typo="Typo.body2" Style="@(isSelected ? "font-weight: 600;" : "")">
-                                                @FormatSlotHeader(slot)
-                                            </MudText>
-                                            <MudText Typo="Typo.caption" Color="@(slot.IsCorrupt ? Color.Error : Color.Secondary)">
-                                                @FormatSlotSubtitle(slot)
-                                            </MudText>
-                                        </div>
-                                        @if (isSelected)
-                                        {
-                                            <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" />
-                                        }
-                                    </div>
-                                </MudMenuItem>
-                            }
-                        </ChildContent>
-                    </MudMenu>
+                                           Style="padding: 4px;"
+                                           OnClick="@NextSaveSlotAsync" />
+                        </MudTooltip>
 
-                    <MudTooltip Text="@NextSlotTooltip">
-                        <MudIconButton Icon="@Icons.Material.Filled.ChevronRight"
-                                       Size="Size.Small"
-                                       Disabled="@_busy"
-                                       Style="padding: 4px;"
-                                       OnClick="@NextSaveSlotAsync" />
-                    </MudTooltip>
+                        <span class="hypera-play-sep" aria-hidden="true"></span>
 
-                    <MudTooltip Text="@SaveStateTooltip">
-                        <MudIconButton Icon="@Icons.Material.Filled.BookmarkAdd"
-                                       Size="Size.Small"
-                                       Color="Color.Primary"
-                                       Disabled="@_busy"
-                                       Style="padding: 4px;"
-                                       OnClick="@SaveCurrentStateSlotAsync" />
-                    </MudTooltip>
+                        <MudTooltip Text="@SaveStateTooltip">
+                            <MudIconButton Icon="@Icons.Material.Filled.BookmarkAdd"
+                                           Size="Size.Small"
+                                           Color="Color.Primary"
+                                           aria-label="@SaveStateTooltip"
+                                           Disabled="@_busy"
+                                           Style="padding: 4px;"
+                                           OnClick="@SaveCurrentStateSlotAsync" />
+                        </MudTooltip>
 
-                    <MudTooltip Text="@LoadStateTooltip">
-                        <MudIconButton Icon="@Icons.Material.Filled.Restore"
-                                       Size="Size.Small"
-                                       Color="@(CanLoadCurrentSaveSlot ? Color.Secondary : Color.Default)"
-                                       Disabled="@(!CanLoadCurrentSaveSlot)"
-                                       Style="padding: 4px;"
-                                       OnClick="@LoadCurrentStateSlotAsync" />
-                    </MudTooltip>
-                </div>
-            }
-
-            @if (_renderState is { Summary.MaxUndoSteps: > 0 })
-            {
-                <MudTooltip Text="@Ui.T("player.undoTooltip", _renderState.Summary.UndoCount.ToString(CultureInfo.InvariantCulture), _renderState.Summary.MaxUndoSteps.ToString(CultureInfo.InvariantCulture))">
-                    <MudIconButton Icon="@Icons.Material.Filled.Undo"
-                                   Size="Size.Small"
-                                   Color="@(_renderState.Summary.CanUndo ? Color.Primary : Color.Default)"
-                                   Disabled="@(_busy || !_renderState.Summary.CanUndo)"
-                                   OnClick="@UndoSessionAsync" />
-                </MudTooltip>
-            }
-
-            <MudMenu Dense="true"
-                     AnchorOrigin="Origin.BottomRight"
-                     TransformOrigin="Origin.TopRight">
-                <ActivatorContent>
-                    <MudTooltip Text="@Ui.T("settings.audio")">
-                        <MudIconButton Icon="@VolumeIcon"
-                                       Size="Size.Small"
-                                       Color="@(_muted ? Color.Secondary : Color.Default)" />
-                    </MudTooltip>
-                </ActivatorContent>
-                <ChildContent>
-                    <div class="px-3 py-2 d-flex align-center gap-2" style="width: 210px;" @onclick:stopPropagation="true">
-                        <MudIconButton Icon="@(_muted ? Icons.Material.Filled.VolumeOff : Icons.Material.Filled.VolumeUp)"
-                                       Size="Size.Small"
-                                       Color="@(_muted ? Color.Secondary : Color.Primary)"
-                                       title="@(_muted ? Ui.T("player.unmute") : Ui.T("player.mute"))"
-                                       OnClick="@ToggleMuteAsync" />
-                        <MudSlider T="int"
-                                   Value="_masterVolume"
-                                   ValueChanged="@OnVolumeChangedAsync"
-                                   Min="0"
-                                   Max="100"
-                                   Size="Size.Small"
-                                   Class="flex-grow-1" />
-                        <MudText Typo="Typo.caption" Style="min-width: 28px; text-align: right;">@_masterVolume%</MudText>
+                        <MudTooltip Text="@LoadStateTooltip">
+                            <MudIconButton Icon="@Icons.Material.Filled.Restore"
+                                           Size="Size.Small"
+                                           Color="@(CanLoadCurrentSaveSlot ? Color.Secondary : Color.Default)"
+                                           aria-label="@LoadStateTooltip"
+                                           Disabled="@(!CanLoadCurrentSaveSlot)"
+                                           Style="padding: 4px;"
+                                           OnClick="@LoadCurrentStateSlotAsync" />
+                        </MudTooltip>
                     </div>
-                </ChildContent>
-            </MudMenu>
 
-            <MudMenu Dense="true"
-                     AnchorOrigin="Origin.BottomRight"
-                     TransformOrigin="Origin.TopRight">
-                <ActivatorContent>
-                    <MudTooltip Text="@Ui.T("player.filterTooltip")">
-                        <MudIconButton Icon="@Icons.Material.Filled.Tune"
+                    <span class="hypera-play-sep" aria-hidden="true"></span>
+                }
+
+                @if (_renderState is { Summary.MaxUndoSteps: > 0 })
+                {
+                    <MudTooltip Text="@Ui.T("player.undoTooltip", _renderState.Summary.UndoCount.ToString(CultureInfo.InvariantCulture), _renderState.Summary.MaxUndoSteps.ToString(CultureInfo.InvariantCulture))">
+                        <MudIconButton Icon="@Icons.Material.Filled.Undo"
                                        Size="Size.Small"
-                                       Color="@(_screenFilterPreset != ScreenFilterPreset.None ? Color.Primary : Color.Default)" />
+                                       aria-label="@Ui.T("player.undo")"
+                                       Color="@(_renderState.Summary.CanUndo ? Color.Primary : Color.Default)"
+                                       Disabled="@(_busy || !_renderState.Summary.CanUndo)"
+                                       OnClick="@UndoSessionAsync" />
                     </MudTooltip>
-                </ActivatorContent>
-                <ChildContent>
-                    @foreach (ScreenFilterPreset preset in s_webFilterPresets)
-                    {
-                        bool selected = _screenFilterPreset == preset;
-                        <MudMenuItem OnClick="@(() => SetScreenFilterPresetAsync(preset))">
-                            <div class="d-flex align-center justify-space-between gap-3" style="min-width: 170px;">
-                                <MudText Typo="Typo.body2" Style="@(selected ? "font-weight: 600;" : "")">
-                                    @GetFilterLabel(preset)
-                                </MudText>
-                                @if (selected)
-                                {
-                                    <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" />
-                                }
-                            </div>
-                        </MudMenuItem>
-                    }
-                </ChildContent>
-            </MudMenu>
+                }
 
-            @if (_activeSessionId != Guid.Empty)
-            {
-                <MudTooltip Text="@Ui.T("replay.toolbarTooltip")">
-                    <MudIconButton Icon="@Icons.Material.Filled.VideoFile"
+                <MudMenu Dense="true"
+                         AnchorOrigin="Origin.BottomRight"
+                         TransformOrigin="Origin.TopRight">
+                    <ActivatorContent>
+                        <MudTooltip Text="@Ui.T("settings.audio")">
+                            <MudIconButton Icon="@VolumeIcon"
+                                           Size="Size.Small"
+                                           aria-label="@Ui.T("settings.audio")"
+                                           Color="@(_muted ? Color.Secondary : Color.Default)" />
+                        </MudTooltip>
+                    </ActivatorContent>
+                    <ChildContent>
+                        <div class="px-3 py-2 d-flex align-center gap-2" style="width: 210px;" @onclick:stopPropagation="true">
+                            <MudIconButton Icon="@(_muted ? Icons.Material.Filled.VolumeOff : Icons.Material.Filled.VolumeUp)"
+                                           Size="Size.Small"
+                                           Color="@(_muted ? Color.Secondary : Color.Primary)"
+                                           title="@(_muted ? Ui.T("player.unmute") : Ui.T("player.mute"))"
+                                           OnClick="@ToggleMuteAsync" />
+                            <MudSlider T="int"
+                                       Value="_masterVolume"
+                                       ValueChanged="@OnVolumeChangedAsync"
+                                       Min="0"
+                                       Max="100"
+                                       Size="Size.Small"
+                                       Class="flex-grow-1" />
+                            <MudText Typo="Typo.caption" Style="min-width: 28px; text-align: right;">@_masterVolume%</MudText>
+                        </div>
+                    </ChildContent>
+                </MudMenu>
+
+                <MudMenu Dense="true"
+                         AnchorOrigin="Origin.BottomRight"
+                         TransformOrigin="Origin.TopRight">
+                    <ActivatorContent>
+                        <MudTooltip Text="@Ui.T("player.filterTooltip")">
+                            <MudIconButton Icon="@Icons.Material.Filled.Tune"
+                                           Size="Size.Small"
+                                           aria-label="@Ui.T("player.filterTooltip")"
+                                           Color="@(_screenFilterPreset != ScreenFilterPreset.None ? Color.Primary : Color.Default)" />
+                        </MudTooltip>
+                    </ActivatorContent>
+                    <ChildContent>
+                        @foreach (ScreenFilterPreset preset in s_webFilterPresets)
+                        {
+                            bool selected = _screenFilterPreset == preset;
+                            <MudMenuItem OnClick="@(() => SetScreenFilterPresetAsync(preset))">
+                                <div class="d-flex align-center justify-space-between gap-3" style="min-width: 170px;">
+                                    <MudText Typo="Typo.body2" Style="@(selected ? "font-weight: 600;" : "")">
+                                        @GetFilterLabel(preset)
+                                    </MudText>
+                                    @if (selected)
+                                    {
+                                        <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" />
+                                    }
+                                </div>
+                            </MudMenuItem>
+                        }
+                    </ChildContent>
+                </MudMenu>
+
+                <span class="hypera-play-sep" aria-hidden="true"></span>
+
+                @if (_activeSessionId != Guid.Empty)
+                {
+                    <MudTooltip Text="@Ui.T("replay.toolbarTooltip")">
+                        <MudIconButton Icon="@Icons.Material.Filled.VideoFile"
+                                       Size="Size.Small"
+                                       aria-label="@Ui.T("replay.toolbarTooltip")"
+                                       Color="@(_replayMode == Hypera.Runtime.Replay.ReplayMode.Recording ? Color.Error : _replayMode is Hypera.Runtime.Replay.ReplayMode.Playing or Hypera.Runtime.Replay.ReplayMode.Paused ? Color.Info : _replayDrawerOpen ? Color.Primary : Color.Default)"
+                                       OnClick="@ToggleReplayDrawer" />
+                    </MudTooltip>
+                }
+
+                @if (CanUseDevTools && _activeSessionId != Guid.Empty)
+                {
+                    <MudTooltip Text="@Ui.T("devtools.toolbarTooltip")">
+                        <MudIconButton Icon="@Icons.Material.Filled.Terminal"
+                                       Size="Size.Small"
+                                       aria-label="@Ui.T("devtools.toolbarTooltip")"
+                                       Color="@(_devToolsDrawerOpen ? Color.Primary : Color.Default)"
+                                       OnClick="@ToggleDevToolsDrawer" />
+                    </MudTooltip>
+                }
+
+                <MudTooltip Text="@Ui.T("settings.input.toolbarTooltip")">
+                    <MudIconButton Icon="@Icons.Material.Filled.Settings"
                                    Size="Size.Small"
-                                   Color="@(_replayMode == Hypera.Runtime.Replay.ReplayMode.Recording ? Color.Error : _replayMode is Hypera.Runtime.Replay.ReplayMode.Playing or Hypera.Runtime.Replay.ReplayMode.Paused ? Color.Info : _replayDrawerOpen ? Color.Primary : Color.Default)"
-                                   OnClick="@(() => _replayDrawerOpen = !_replayDrawerOpen)" />
+                                   aria-label="@Ui.T("settings.input.toolbarTooltip")"
+                                   OnClick="@OpenInputSettingsDialogAsync" />
                 </MudTooltip>
-            }
 
-            @if (CanUseDevTools && _activeSessionId != Guid.Empty)
-            {
-                <MudTooltip Text="@Ui.T("devtools.toolbarTooltip")">
-                    <MudIconButton Icon="@Icons.Material.Filled.Terminal"
+                <MudTooltip Text="@Ui.T("saves.title")">
+                    <MudIconButton Icon="@Icons.Material.Filled.Save"
                                    Size="Size.Small"
-                                   Color="@(_devToolsDrawerOpen ? Color.Primary : Color.Default)"
-                                   OnClick="@(() => _devToolsDrawerOpen = !_devToolsDrawerOpen)" />
+                                   aria-label="@Ui.T("saves.title")"
+                                   Color="@(_savesDrawerOpen ? Color.Primary : Color.Default)"
+                                   OnClick="@ToggleSavesDrawer" />
                 </MudTooltip>
-            }
 
-            <MudTooltip Text="@Ui.T("settings.input.toolbarTooltip")">
-                <MudIconButton Icon="@Icons.Material.Filled.Settings"
-                               Size="Size.Small"
-                               OnClick="@OpenInputSettingsDialogAsync" />
-            </MudTooltip>
+                <span class="hypera-play-sep" aria-hidden="true"></span>
 
-            <MudTooltip Text="@Ui.T("saves.title")">
-                <MudIconButton Icon="@Icons.Material.Filled.Save"
-                               Size="Size.Small"
-                               OnClick="@(() => _savesDrawerOpen = !_savesDrawerOpen)" />
-            </MudTooltip>
+                <MudTooltip Text="@Ui.T("app.restart")">
+                    <MudIconButton Icon="@Icons.Material.Filled.Replay"
+                                   Size="Size.Small"
+                                   aria-label="@Ui.T("app.restart")"
+                                   Disabled="@_busy"
+                                   OnClick="@RestartSessionAsync" />
+                </MudTooltip>
 
-            <MudTooltip Text="@Ui.T("app.restart")">
-                <MudIconButton Icon="@Icons.Material.Filled.Replay"
-                               Size="Size.Small"
-                               Disabled="@_busy"
-                               OnClick="@RestartSessionAsync" />
-            </MudTooltip>
-
-            <MudTooltip Text="@Ui.T("player.fullscreenTooltip")">
-                <MudIconButton Icon="@Icons.Material.Filled.Fullscreen"
-                               Size="Size.Small"
-                               OnClick="@ToggleFullscreenAsync" />
-            </MudTooltip>
+                <MudTooltip Text="@Ui.T("player.fullscreenTooltip")">
+                    <MudIconButton Icon="@Icons.Material.Filled.Fullscreen"
+                                   Size="Size.Small"
+                                   aria-label="@Ui.T("player.fullscreenTooltip")"
+                                   OnClick="@ToggleFullscreenAsync" />
+                </MudTooltip>
+            </div>
         </div>
     }
 
@@ -393,7 +410,8 @@
                                Color="Color.Inherit"
                                Style="color: #E2E8F0;"
                                title="@Ui.T("saves.title")"
-                               OnClick="@(() => _savesDrawerOpen = !_savesDrawerOpen)" />
+                               aria-label="@Ui.T("saves.title")"
+                               OnClick="@ToggleSavesDrawer" />
 
                 <MudIconButton Icon="@Icons.Material.Filled.FullscreenExit"
                                Size="Size.Small"
@@ -566,15 +584,18 @@
                 }
                 else
                 {
-                    <input type="text"
-                           class="hypera-play-input"
-                           @ref="_inputElRef"
-                           value="@_inputText"
-                           @onclick="@OnInputBoxMouseClickAsync"
-                           @oninput="@(e => _inputText = e.Value?.ToString() ?? string.Empty)"
-                           placeholder="@Ui.T("player.inputPlaceholder")"
-                           disabled="@_busy"
-                           autocomplete="off" />
+                    <div class="hypera-play-input-wrap">
+                        <span class="hypera-play-prompt-cue" aria-hidden="true">›</span>
+                        <input type="text"
+                               class="hypera-play-input"
+                               @ref="_inputElRef"
+                               value="@_inputText"
+                               @onclick="@OnInputBoxMouseClickAsync"
+                               @oninput="@(e => _inputText = e.Value?.ToString() ?? string.Empty)"
+                               placeholder="@Ui.T("player.inputPlaceholder")"
+                               disabled="@_busy"
+                               autocomplete="off" />
+                    </div>
 
                     <button type="button"
                             tabindex="-1"
@@ -608,17 +629,19 @@
                 }
                 else
                 {
-                    <input type="text"
-                           class="hypera-play-input"
-                           style="max-width: 220px;"
-                           @ref="_inputElRef"
-                           value="@_oneCharText"
-                           @onclick="@OnInputBoxMouseClickAsync"
-                           @oninput="@(e => OnOneCharChangedAsync(e.Value?.ToString() ?? string.Empty))"
-                           placeholder="@Ui.T("player.inputPlaceholder")"
-                           disabled="@_busy"
-                           maxlength="1"
-                           autocomplete="off" />
+                    <div class="hypera-play-input-wrap" style="max-width: 240px;">
+                        <span class="hypera-play-prompt-cue" aria-hidden="true">›</span>
+                        <input type="text"
+                               class="hypera-play-input"
+                               @ref="_inputElRef"
+                               value="@_oneCharText"
+                               @onclick="@OnInputBoxMouseClickAsync"
+                               @oninput="@(e => OnOneCharChangedAsync(e.Value?.ToString() ?? string.Empty))"
+                               placeholder="@Ui.T("player.inputPlaceholder")"
+                               disabled="@_busy"
+                               maxlength="1"
+                               autocomplete="off" />
+                    </div>
 
                     <button type="button"
                             tabindex="-1"
@@ -679,53 +702,52 @@
 
             @if (_showTimeoutBadge && _remainingSeconds.HasValue)
             {
-                <MudChip T="string" Size="Size.Small" Color="Color.Warning" Variant="Variant.Filled" Class="ma-0">
+                <span class="hypera-timeout-readout">
                     @Ui.T("player.timeoutRemaining", _remainingSeconds.Value.ToString("0.0", CultureInfo.InvariantCulture))
-                </MudChip>
+                </span>
             }
         </div>
     }
 </div>
 
-@* Slide-over Save Manager Drawer *@
-@if (Ui.IsAuthenticated)
+@* Native Slide-Over Drawers (Zero MudDrawer layout coupling, responsive <= 100vw, zero stage shift) *@
+@if (HasOpenDrawer)
 {
-    <MudDrawer @bind-Open="_savesDrawerOpen"
-               Anchor="Anchor.End"
-               Variant="DrawerVariant.Temporary"
-               Width="440px"
-               Elevation="4">
-        <div class="pa-4">
-            <SaveManagerPanel AppId="@AppId" UserId="@Ui.CurrentUser!.Id" />
+    <div class="hypera-side-drawer-backdrop" @onclick="@CloseAllDrawers"></div>
+    <aside class="@(_devToolsDrawerOpen ? "hypera-side-drawer hypera-side-drawer-wide" : "hypera-side-drawer")"
+           role="dialog"
+           aria-modal="true"
+           aria-label="@ActiveDrawerAriaLabel">
+        <button type="button"
+                class="hypera-nav-icon-btn hypera-side-drawer-close"
+                aria-label="@Ui.T("app.close")"
+                title="@Ui.T("app.close")"
+                @onclick="@CloseAllDrawers">
+            <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" />
+        </button>
+
+        <div class="hypera-side-drawer-body">
+            @if (_savesDrawerOpen)
+            {
+                <div class="pa-4">
+                    <SaveManagerPanel AppId="@AppId" UserId="@Ui.CurrentUser!.Id" />
+                </div>
+            }
+            else if (_replayDrawerOpen && _activeSessionId != Guid.Empty)
+            {
+                <ReplayDrawer SessionId="@_activeSessionId"
+                              UserId="@Ui.CurrentUser!.Id"
+                              OnReplayMutated="@OnDevToolsEngineMutatedAsync"
+                              OnModeChanged="@OnReplayModeChanged" />
+            }
+            else if (_devToolsDrawerOpen && CanUseDevTools && _activeSessionId != Guid.Empty)
+            {
+                <DevToolsDrawer SessionId="@_activeSessionId"
+                                UserId="@Ui.CurrentUser!.Id"
+                                CanUndo="@(_renderState?.Summary.CanUndo == true)"
+                                OnEngineMutated="@OnDevToolsEngineMutatedAsync"
+                                OnUndoRequested="@UndoSessionAsync" />
+            }
         </div>
-    </MudDrawer>
-
-    @if (_activeSessionId != Guid.Empty)
-    {
-        <MudDrawer @bind-Open="_replayDrawerOpen"
-                   Anchor="Anchor.End"
-                   Variant="DrawerVariant.Temporary"
-                   Width="440px"
-                   Elevation="4">
-            <ReplayDrawer SessionId="@_activeSessionId"
-                          UserId="@Ui.CurrentUser!.Id"
-                          OnReplayMutated="@OnDevToolsEngineMutatedAsync"
-                          OnModeChanged="@OnReplayModeChanged" />
-        </MudDrawer>
-    }
-
-    @if (CanUseDevTools && _activeSessionId != Guid.Empty)
-    {
-        <MudDrawer @bind-Open="_devToolsDrawerOpen"
-                   Anchor="Anchor.End"
-                   Variant="DrawerVariant.Temporary"
-                   Width="480px"
-                   Elevation="4">
-            <DevToolsDrawer SessionId="@_activeSessionId"
-                            UserId="@Ui.CurrentUser!.Id"
-                            CanUndo="@(_renderState?.Summary.CanUndo == true)"
-                            OnEngineMutated="@OnDevToolsEngineMutatedAsync"
-                            OnUndoRequested="@UndoSessionAsync" />
-        </MudDrawer>
-    }
+    </aside>
 }

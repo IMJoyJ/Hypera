@@ -4,9 +4,18 @@
 @inject IAuthService AuthService
 @inject NavigationManager Navigation
 
-<MudContainer MaxWidth="MaxWidth.ExtraSmall" Class="mt-8">
-    <MudPaper Class="pa-6" Elevation="2">
-        <MudText Typo="Typo.h5" Class="mb-4">@Ui.T("auth.register")</MudText>
+<div class="hypera-auth-wrap">
+    <section class="hypera-auth-sheet">
+        <div class="hypera-auth-brand">
+            <img src="_content/Hypera.Web.UI/icons/brand-mark.png"
+                 alt="Hypera"
+                 class="hypera-brand-icon"
+                 width="28"
+                 height="28" />
+            <span class="hypera-brand-wordmark">Hypera</span>
+        </div>
+
+        <h1 class="hypera-auth-title">@Ui.T("auth.register")</h1>
 
         @if (_loading)
         {
@@ -78,13 +87,13 @@
             </MudButton>
         </form>
 
-        <div class="d-flex justify-end mt-3">
-            <MudButton Variant="Variant.Text" Size="Size.Small" Href="/login" Class="text-none">
+        <div class="d-flex justify-end mt-4">
+            <MudLink Href="/login" Style="font-size: var(--hypera-text-sm);">
                 @Ui.T("auth.switchToLogin")
-            </MudButton>
+            </MudLink>
         </div>
-    </MudPaper>
-</MudContainer>
+    </section>
+</div>
 
 @code {
     [SupplyParameterFromQuery(Name = "error")]

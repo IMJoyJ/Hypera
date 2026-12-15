@@ -26,15 +26,14 @@
         <MudStack Spacing="@(Compact ? 3 : 4)">
             @* Live Gamepad status header + Validation Error Banner *@
             <div class="d-flex flex-wrap align-center justify-space-between gap-2">
-                <MudChip T="string"
-                         Size="Size.Small"
-                         Variant="Variant.Outlined"
-                         Color="@(_connectedGamepads > 0 ? Color.Success : Color.Default)"
-                         Icon="@Icons.Material.Filled.SportsEsports">
-                    @(_connectedGamepads > 0
-                        ? Ui.T("settings.input.gamepad.connectedStatus", _connectedGamepads.ToString(CultureInfo.InvariantCulture))
-                        : Ui.T("settings.input.gamepad.noneConnected"))
-                </MudChip>
+                <span class="@(_connectedGamepads > 0 ? "hypera-status-inline hypera-status-ready" : "hypera-status-inline")">
+                    <span class="hypera-status-dot"></span>
+                    <span>
+                        @(_connectedGamepads > 0
+                            ? Ui.T("settings.input.gamepad.connectedStatus", _connectedGamepads.ToString(CultureInfo.InvariantCulture))
+                            : Ui.T("settings.input.gamepad.noneConnected"))
+                    </span>
+                </span>
 
                 @if (_captureTarget is not null)
                 {
@@ -43,7 +42,7 @@
                         <MudButton Size="Size.Small"
                                    Variant="Variant.Text"
                                    Color="Color.Inherit"
-                                   Style="min-width: 0; padding: 0 4px; font-size: 0.72rem;"
+                                   Style="min-width: 0; padding: 0 4px; font-size: var(--hypera-text-sm);"
                                    OnClick="@CancelCaptureAsync">
                             @Ui.T("settings.input.binding.cancelCapture")
                         </MudButton>
@@ -296,14 +295,9 @@
                                                     <span style="font-weight: 500;">@Ui.T($"settings.input.action.{act}")</span>
                                                     @if (isKbModified || isGpModified)
                                                     {
-                                                        <MudChip T="string"
-                                                                 Size="Size.Small"
-                                                                 Variant="Variant.Text"
-                                                                 Color="Color.Info"
-                                                                 Class="ma-0 pa-0"
-                                                                 Style="height: 18px; font-size: 0.66rem;">
-                                                            @Ui.T("settings.input.binding.modified")
-                                                        </MudChip>
+                                                        <span class="hypera-meta-text" style="color: var(--hypera-accent); font-weight: 600;">
+                                                            · @Ui.T("settings.input.binding.modified")
+                                                        </span>
                                                     }
                                                 </div>
                                                 @foreach (BindingValidationIssue issue in actionIssues)

@@ -13,14 +13,13 @@
                 <MudAlert Severity="Severity.Error" Dense="true">@_error</MudAlert>
             }
 
-            <div class="d-flex flex-wrap align-center gap-2">
+            <div class="d-flex flex-wrap align-center gap-2 hypera-meta-text">
                 @if (!string.IsNullOrWhiteSpace(Submission.Version?.VersionLabel))
                 {
-                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined">@Submission.Version!.VersionLabel</MudChip>
+                    <span class="hypera-subheading">@Submission.Version!.VersionLabel</span>
+                    <span class="hypera-meta-sep" aria-hidden="true">·</span>
                 }
-                <MudChip T="string" Size="Size.Small" Color="Color.Primary" Variant="Variant.Outlined">
-                    @Submission.LanguageCode
-                </MudChip>
+                <span>@Submission.LanguageCode</span>
             </div>
 
             <CompilerOptionsEditor @bind-Value="_compilerOptions"

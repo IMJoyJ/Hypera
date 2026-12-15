@@ -4,10 +4,6 @@
 @inject NavigationManager Navigation
 @inject IJSRuntime Js
 
-<HeadContent>
-    <link href="_content/Hypera.Web.UI/hyperaUi.css" rel="stylesheet" />
-</HeadContent>
-
 <MudThemeProvider Theme="@HyperaTheme.Theme" IsDarkMode="@Ui.IsDarkMode" />
 <MudPopoverProvider />
 <MudDialogProvider MaxWidth="MaxWidth.Medium" FullWidth="true" CloseOnEscapeKey="true" />
@@ -16,151 +12,213 @@
 <MudLayout Class="@(Ui.IsPlayStageActive ? "hypera-layout-play" : "")">
     @if (!Ui.IsFullscreen)
     {
-        <MudAppBar Elevation="1" Dense="true">
-            <MudIconButton Icon="@Icons.Material.Filled.Menu"
-                           Color="Color.Inherit"
-                           Edge="Edge.Start"
-                           OnClick="@ToggleDrawer" />
+        <MudAppBar Elevation="0" Class="hypera-appbar">
+            <div class="@(Ui.IsPlayStageActive ? "hypera-nav-inner hypera-nav-inner-play" : "hypera-nav-inner")">
+                <button type="button"
+                        class="hypera-nav-icon-btn hypera-nav-menu-btn"
+                        aria-label="@Ui.T("app.menu")"
+                        aria-expanded="@_drawerOpen"
+                        @onclick="@ToggleDrawer">
+                    <MudIcon Icon="@Icons.Material.Filled.Menu" Size="Size.Small" />
+                </button>
 
-            <MudLink Href="/" Underline="Underline.None" Color="Color.Inherit" Class="d-flex align-center gap-2 ml-1">
+                <a href="/" class="hypera-brand-link">
+                    <img src="_content/Hypera.Web.UI/icons/brand-mark.png"
+                         alt="Hypera"
+                         class="hypera-brand-icon"
+                         width="26"
+                         height="26" />
+                    <span class="hypera-brand-wordmark">Hypera</span>
+                </a>
+
+                <span class="hypera-nav-divider" aria-hidden="true"></span>
+
+                <nav class="hypera-nav-links" aria-label="@Ui.T("app.menu")">
+                    <NavLink href="/" Match="NavLinkMatch.All" class="hypera-nav-link">
+                        @(Ui.IsLocalSingleUser ? Ui.T("nav.library") : Ui.T("nav.catalog"))
+                    </NavLink>
+                    <NavLink href="/settings" class="hypera-nav-link">
+                        @Ui.T("nav.settings")
+                    </NavLink>
+                    @if (Ui.ShowAdminNav)
+                    {
+                        <NavLink href="/admin" class="hypera-nav-link">
+                            @Ui.T("nav.admin")
+                        </NavLink>
+                    }
+                </nav>
+
+                <MudSpacer />
+
+                <div class="hypera-nav-utilities">
+                    <MudMenu Dense="true"
+                             AnchorOrigin="Origin.BottomRight"
+                             TransformOrigin="Origin.TopRight"
+                             AriaLabel="@Ui.T("nav.language")">
+                        <ActivatorContent>
+                            <MudButton Variant="Variant.Text"
+                                       Size="Size.Small"
+                                       StartIcon="@Icons.Material.Filled.Translate"
+                                       Class="hypera-lang-trigger"
+                                       title="@Ui.T("nav.language")">
+                                <span class="hypera-lang-label">@CurrentLocaleShortLabel</span>
+                            </MudButton>
+                        </ActivatorContent>
+                        <ChildContent>
+                            @foreach (LocaleInfo locale in Ui.AvailableLocales)
+                            {
+                                bool active = string.Equals(locale.Code, Ui.UiLanguage, StringComparison.OrdinalIgnoreCase);
+                                <MudMenuItem OnClick="@(() => OnSelectLanguageAsync(locale.Code))">
+                                    <div class="d-flex align-center justify-space-between gap-4" style="min-width: 150px;">
+                                        <span style="font-size: var(--hypera-text-sm); font-weight: @(active ? "600" : "400");">
+                                            @locale.NativeName
+                                        </span>
+                                        @if (active)
+                                        {
+                                            <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" />
+                                        }
+                                    </div>
+                                </MudMenuItem>
+                            }
+                        </ChildContent>
+                    </MudMenu>
+
+                    <button type="button"
+                            class="hypera-nav-icon-btn"
+                            aria-label="@(Ui.IsDarkMode ? Ui.T("nav.themeLight") : Ui.T("nav.themeDark"))"
+                            title="@(Ui.IsDarkMode ? Ui.T("nav.themeLight") : Ui.T("nav.themeDark"))"
+                            @onclick="@OnToggleThemeAsync">
+                        <MudIcon Icon="@(Ui.IsDarkMode ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)"
+                                 Size="Size.Small" />
+                    </button>
+
+                    @if (Ui.IsMultiUserServer)
+                    {
+                        @if (Ui.IsAuthenticated)
+                        {
+                            <MudMenu Dense="true"
+                                     AnchorOrigin="Origin.BottomRight"
+                                     TransformOrigin="Origin.TopRight">
+                                <ActivatorContent>
+                                    <MudButton Color="Color.Inherit"
+                                               Variant="Variant.Text"
+                                               Size="Size.Small"
+                                               StartIcon="@Icons.Material.Filled.PersonOutline"
+                                               Class="px-2"
+                                               Style="min-width: 0;">
+                                        <span class="hypera-user-trigger-text">@Ui.CurrentUser!.Username</span>
+                                    </MudButton>
+                                </ActivatorContent>
+                                <ChildContent>
+                                    <MudMenuItem Icon="@Icons.Material.Filled.Settings" Href="/settings">
+                                        @Ui.T("nav.settings")
+                                    </MudMenuItem>
+                                    @if (Ui.ShowAdminNav)
+                                    {
+                                        <MudMenuItem Icon="@Icons.Material.Filled.AdminPanelSettings" Href="/admin">
+                                            @Ui.T("nav.admin")
+                                        </MudMenuItem>
+                                    }
+                                    <MudDivider />
+                                    <MudMenuItem Icon="@Icons.Material.Filled.Logout" OnClick="@OnLogout">
+                                        @Ui.T("auth.logout")
+                                    </MudMenuItem>
+                                </ChildContent>
+                            </MudMenu>
+                        }
+                        else
+                        {
+                            <MudButton Color="Color.Inherit"
+                                       Variant="Variant.Text"
+                                       Size="Size.Small"
+                                       Href="/login"
+                                       Class="px-2"
+                                       Style="min-width: 0;">
+                                @Ui.T("auth.login")
+                            </MudButton>
+                            <MudButton Color="Color.Primary"
+                                       Variant="Variant.Filled"
+                                       Size="Size.Small"
+                                       Href="/register"
+                                       Class="px-3"
+                                       Style="min-width: 0;">
+                                @Ui.T("auth.register")
+                            </MudButton>
+                        }
+                    }
+                </div>
+            </div>
+        </MudAppBar>
+    }
+
+    <MudMainContent Class="@MainContentClass">
+        <div class="@(Ui.IsPlayStageActive ? "hypera-play-host" : "hypera-page-shell")">
+            @Body
+        </div>
+    </MudMainContent>
+</MudLayout>
+
+@if (!Ui.IsFullscreen && _drawerOpen)
+{
+    <div class="hypera-mobile-drawer-backdrop" @onclick="@CloseDrawer"></div>
+    <aside class="hypera-mobile-drawer" role="dialog" aria-modal="true" aria-label="@Ui.T("app.menu")">
+        <div class="hypera-mobile-drawer-head">
+            <div class="d-flex align-center gap-2">
                 <img src="_content/Hypera.Web.UI/icons/brand-mark.png"
                      alt="Hypera"
                      class="hypera-brand-icon"
                      width="24"
                      height="24" />
-                <MudText Typo="Typo.h6" Style="font-weight: 600; letter-spacing: 0.02em;">Hypera</MudText>
-            </MudLink>
+                <span class="hypera-brand-wordmark">Hypera</span>
+            </div>
+            <button type="button"
+                    class="hypera-nav-icon-btn"
+                    aria-label="@Ui.T("app.close")"
+                    @onclick="@CloseDrawer">
+                <MudIcon Icon="@Icons.Material.Filled.Close" Size="Size.Small" />
+            </button>
+        </div>
 
-            <MudSpacer />
-
-            <MudMenu Icon="@Icons.Material.Filled.Translate"
-                     Color="Color.Inherit"
-                     Dense="true"
-                     AnchorOrigin="Origin.BottomRight"
-                     TransformOrigin="Origin.TopRight"
-                     AriaLabel="@Ui.T("nav.language")">
-                @foreach (LocaleInfo locale in Ui.AvailableLocales)
-                {
-                    bool active = string.Equals(locale.Code, Ui.UiLanguage, StringComparison.OrdinalIgnoreCase);
-                    <MudMenuItem OnClick="@(() => OnSelectLanguageAsync(locale.Code))">
-                        <div class="d-flex align-center justify-space-between gap-4" style="min-width: 140px;">
-                            <MudText Typo="Typo.body2" Style="@(active ? "font-weight: 600;" : "")">
-                                @locale.NativeName
-                            </MudText>
-                            @if (active)
-                            {
-                                <MudIcon Icon="@Icons.Material.Filled.Check" Size="Size.Small" Color="Color.Primary" />
-                            }
-                        </div>
-                    </MudMenuItem>
-                }
-            </MudMenu>
-
-            <MudIconButton Icon="@(Ui.IsDarkMode ? Icons.Material.Filled.LightMode : Icons.Material.Filled.DarkMode)"
-                           Color="Color.Inherit"
-                           OnClick="@OnToggleThemeAsync"
-                           title="@(Ui.IsDarkMode ? Ui.T("nav.themeLight") : Ui.T("nav.themeDark"))" />
-
-            @if (Ui.IsMultiUserServer)
+        <nav class="hypera-mobile-drawer-nav" aria-label="@Ui.T("app.menu")">
+            <NavLink href="/" Match="NavLinkMatch.All" class="hypera-mobile-drawer-link" @onclick="@CloseDrawer">
+                <MudIcon Icon="@Icons.Material.Filled.Apps" Size="Size.Small" />
+                <span>@(Ui.IsLocalSingleUser ? Ui.T("nav.library") : Ui.T("nav.catalog"))</span>
+            </NavLink>
+            <NavLink href="/settings" class="hypera-mobile-drawer-link" @onclick="@CloseDrawer">
+                <MudIcon Icon="@Icons.Material.Filled.Settings" Size="Size.Small" />
+                <span>@Ui.T("nav.settings")</span>
+            </NavLink>
+            @if (Ui.ShowAdminNav)
             {
-                @if (Ui.IsAuthenticated)
-                {
-                    <MudMenu Dense="true"
-                             AnchorOrigin="Origin.BottomRight"
-                             TransformOrigin="Origin.TopRight">
-                        <ActivatorContent>
-                            <MudButton Color="Color.Inherit"
-                                       Variant="Variant.Text"
-                                       Size="Size.Small"
-                                       StartIcon="@Icons.Material.Filled.Person"
-                                       Class="text-none ml-1">
-                                @Ui.CurrentUser!.Username
-                            </MudButton>
-                        </ActivatorContent>
-                        <ChildContent>
-                            <MudMenuItem Icon="@Icons.Material.Filled.Settings" Href="/settings">
-                                @Ui.T("nav.settings")
-                            </MudMenuItem>
-                            @if (Ui.ShowAdminNav)
-                            {
-                                <MudMenuItem Icon="@Icons.Material.Filled.AdminPanelSettings" Href="/admin">
-                                    @Ui.T("nav.admin")
-                                </MudMenuItem>
-                            }
-                            <MudDivider />
-                            <MudMenuItem Icon="@Icons.Material.Filled.Logout" OnClick="@OnLogout">
-                                @Ui.T("auth.logout")
-                            </MudMenuItem>
-                        </ChildContent>
-                    </MudMenu>
-                }
-                else
-                {
-                    <MudButton Color="Color.Inherit"
-                               Variant="Variant.Text"
-                               Size="Size.Small"
-                               Href="/login"
-                               Class="text-none ml-1">
-                        @Ui.T("auth.login")
-                    </MudButton>
-                    <MudButton Color="Color.Primary"
-                               Variant="Variant.Filled"
-                               Size="Size.Small"
-                               Href="/register"
-                               Class="text-none ml-1">
-                        @Ui.T("auth.register")
-                    </MudButton>
-                }
+                <NavLink href="/admin" class="hypera-mobile-drawer-link" @onclick="@CloseDrawer">
+                    <MudIcon Icon="@Icons.Material.Filled.AdminPanelSettings" Size="Size.Small" />
+                    <span>@Ui.T("nav.admin")</span>
+                </NavLink>
             }
-        </MudAppBar>
-
-        <MudDrawer @bind-Open="_drawerOpen"
-                   Elevation="1"
-                   Variant="@(Ui.IsPlayStageActive ? DrawerVariant.Temporary : DrawerVariant.Responsive)"
-                   ClipMode="DrawerClipMode.Always">
-            <MudNavMenu Class="pt-2">
-                <MudNavLink Href="/" Match="NavLinkMatch.All" Icon="@Icons.Material.Filled.Apps">
-                    @(Ui.IsLocalSingleUser ? Ui.T("nav.library") : Ui.T("nav.catalog"))
-                </MudNavLink>
-                <MudNavLink Href="/settings" Icon="@Icons.Material.Filled.Settings">
-                    @Ui.T("nav.settings")
-                </MudNavLink>
-                @if (Ui.ShowAdminNav)
-                {
-                    <MudNavLink Href="/admin" Icon="@Icons.Material.Filled.AdminPanelSettings">
-                        @Ui.T("nav.admin")
-                    </MudNavLink>
-                }
-            </MudNavMenu>
-        </MudDrawer>
-    }
-
-    <MudMainContent Class="@MainContentClass">
-        @if (Ui.IsPlayStageActive)
-        {
-            @Body
-        }
-        else
-        {
-            <MudContainer MaxWidth="MaxWidth.ExtraLarge" Class="py-5 px-4">
-                <div class="hypera-page-shell">
-                    @Body
-                </div>
-            </MudContainer>
-        }
-    </MudMainContent>
-</MudLayout>
+        </nav>
+    </aside>
+}
 
 @code {
-    private bool _drawerOpen = true;
-    private bool _wasPlayStageActive;
+    private bool _drawerOpen;
+    private bool _lastSyncedDarkMode = true;
 
     private string MainContentClass =>
         Ui.IsFullscreen
             ? "hypera-main-fullscreen"
             : Ui.IsPlayStageActive
                 ? "hypera-main-play"
-                : string.Empty;
+                : "hypera-main-standard";
+
+    private string CurrentLocaleShortLabel
+    {
+        get
+        {
+            LocaleInfo? current = Ui.AvailableLocales.FirstOrDefault(l =>
+                string.Equals(l.Code, Ui.UiLanguage, StringComparison.OrdinalIgnoreCase));
+            return current?.NativeName ?? Ui.UiLanguage;
+        }
+    }
 
     protected override async Task OnInitializedAsync()
     {
@@ -170,30 +228,59 @@
 
     protected override async Task OnAfterRenderAsync(bool firstRender)
     {
-        if (!firstRender)
+        if (firstRender)
         {
+            try
+            {
+                string? storedTheme = await Js.InvokeAsync<string?>("hyperaPlayer.getLocalStorage", "hypera.theme");
+                if (string.Equals(storedTheme, "light", StringComparison.OrdinalIgnoreCase))
+                {
+                    Ui.SetDarkMode(false);
+                }
+                else if (string.Equals(storedTheme, "dark", StringComparison.OrdinalIgnoreCase))
+                {
+                    Ui.SetDarkMode(true);
+                }
+
+                _lastSyncedDarkMode = Ui.IsDarkMode;
+                await Js.InvokeVoidAsync("hyperaPlayer.setThemeAttribute", Ui.IsDarkMode);
+            }
+            catch
+            {
+                // Ignore when JS interop is unavailable (e.g. prerender)
+            }
+
             return;
         }
 
-        try
+        if (_lastSyncedDarkMode != Ui.IsDarkMode)
         {
-            string? storedTheme = await Js.InvokeAsync<string?>("hyperaPlayer.getLocalStorage", "hypera.theme");
-            if (string.Equals(storedTheme, "light", StringComparison.OrdinalIgnoreCase))
+            _lastSyncedDarkMode = Ui.IsDarkMode;
+            try
             {
-                Ui.SetDarkMode(false);
+                await Js.InvokeVoidAsync("hyperaPlayer.setThemeAttribute", Ui.IsDarkMode);
             }
-            else if (string.Equals(storedTheme, "dark", StringComparison.OrdinalIgnoreCase))
+            catch
             {
-                Ui.SetDarkMode(true);
+                // Ignore JS interop failures
             }
-        }
-        catch
-        {
-            // Ignore when JS interop is unavailable (e.g. prerender)
         }
     }
 
-    private void ToggleDrawer() => _drawerOpen = !_drawerOpen;
+    private void ToggleDrawer()
+    {
+        _drawerOpen = !_drawerOpen;
+        StateHasChanged();
+    }
+
+    private void CloseDrawer()
+    {
+        if (_drawerOpen)
+        {
+            _drawerOpen = false;
+            StateHasChanged();
+        }
+    }
 
     private async Task OnSelectLanguageAsync(string localeCode)
     {
@@ -203,9 +290,12 @@
     private async Task OnToggleThemeAsync()
     {
         Ui.ToggleDarkMode();
+        _lastSyncedDarkMode = Ui.IsDarkMode;
+        StateHasChanged();
         try
         {
             await Js.InvokeVoidAsync("hyperaPlayer.setLocalStorage", "hypera.theme", Ui.IsDarkMode ? "dark" : "light");
+            await Js.InvokeVoidAsync("hyperaPlayer.setThemeAttribute", Ui.IsDarkMode);
         }
         catch
         {
@@ -220,10 +310,9 @@
 
     private void OnUiChanged()
     {
-        if (Ui.IsPlayStageActive != _wasPlayStageActive)
+        if (Ui.IsPlayStageActive && _drawerOpen)
         {
-            _wasPlayStageActive = Ui.IsPlayStageActive;
-            _drawerOpen = !Ui.IsPlayStageActive;
+            _drawerOpen = false;
         }
 
         _ = InvokeAsync(StateHasChanged);

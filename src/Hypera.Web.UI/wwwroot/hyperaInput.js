@@ -766,7 +766,7 @@
             return false;
         }
         if (typeof target.closest === "function") {
-            if (target.closest(".mud-dialog, .mud-drawer-open, .mud-popover-open, .hypera-input-settings-root")) {
+            if (target.closest(".mud-dialog, .mud-drawer-open, .mud-popover-open, .hypera-side-drawer, .hypera-mobile-drawer, .hypera-input-settings-root")) {
                 return true;
             }
             const editable = target.closest("input, textarea, select, [contenteditable='true']");
@@ -778,7 +778,7 @@
     }
 
     function isAnyModalDialogOpen() {
-        return !!document.querySelector(".mud-dialog-container .mud-dialog");
+        return !!document.querySelector(".mud-dialog-container .mud-dialog, .hypera-side-drawer, .hypera-mobile-drawer");
     }
 
     function isImeComposing(ev) {

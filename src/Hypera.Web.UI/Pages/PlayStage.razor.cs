@@ -93,6 +93,57 @@ public partial class PlayStage
 
     private bool CanUseDevTools => Ui.IsLocalSingleUser || Ui.IsAdmin;
 
+    private bool HasOpenDrawer =>
+        Ui.IsAuthenticated && (
+            _savesDrawerOpen ||
+            (_replayDrawerOpen && _activeSessionId != Guid.Empty) ||
+            (_devToolsDrawerOpen && CanUseDevTools && _activeSessionId != Guid.Empty));
+
+    private string ActiveDrawerAriaLabel =>
+        _savesDrawerOpen
+            ? Ui.T("saves.title")
+            : _replayDrawerOpen
+                ? Ui.T("replay.title")
+                : Ui.T("devtools.title");
+
+    private void ToggleSavesDrawer()
+    {
+        bool next = !_savesDrawerOpen;
+        _savesDrawerOpen = next;
+        _replayDrawerOpen = false;
+        _devToolsDrawerOpen = false;
+        StateHasChanged();
+    }
+
+    private void ToggleReplayDrawer()
+    {
+        bool next = !_replayDrawerOpen;
+        _replayDrawerOpen = next;
+        _savesDrawerOpen = false;
+        _devToolsDrawerOpen = false;
+        StateHasChanged();
+    }
+
+    private void ToggleDevToolsDrawer()
+    {
+        bool next = !_devToolsDrawerOpen;
+        _devToolsDrawerOpen = next;
+        _savesDrawerOpen = false;
+        _replayDrawerOpen = false;
+        StateHasChanged();
+    }
+
+    private void CloseAllDrawers()
+    {
+        if (_savesDrawerOpen || _replayDrawerOpen || _devToolsDrawerOpen)
+        {
+            _savesDrawerOpen = false;
+            _replayDrawerOpen = false;
+            _devToolsDrawerOpen = false;
+            StateHasChanged();
+        }
+    }
+
     private string StageBoxClass => _screenFilterPreset switch
     {
         ScreenFilterPreset.LcdGrid => "hypera-stage-box hypera-filter-lcd",
@@ -145,7 +196,7 @@ public partial class PlayStage
         {
             RuntimeReplayExport export = await SessionManager.ExportSessionMinimalReproAsync(_activeSessionId, Ui.CurrentUser.Id);
             string stamp = DateTime.UtcNow.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture);
-            string fileName = $"{export.GameKey}_minimal-repro_{stamp}.hrep";
+            string fileName = $"{export.GameKey}_minimal-repro_{stamp}.hrp";
             using var ms = new MemoryStream(export.HrepBytes, writable: false);
             using var streamRef = new DotNetStreamReference(ms, leaveOpen: false);
             await Js.InvokeVoidAsync("hyperaPlayer.downloadFromStream", fileName, "application/octet-stream", streamRef);
@@ -283,17 +334,24 @@ public partial class PlayStage
         await EnsureSaveStatesInitializedAfterRenderAsync();
         await SyncUnifiedInputAfterRenderAsync();
 
-        if (_renderState is not null)
+        if (!_loading && _renderState is not null && !_disposed)
         {
             LogicalViewport vp = _renderState.Scene.Viewport;
             bool isFs = Ui.IsFullscreen;
             if (vp.LogicalWidth != _lastScaledW || vp.LogicalHeight != _lastScaledH || isFs != _lastScaledFullscreen)
             {
-                _lastScaledW = vp.LogicalWidth;
-                _lastScaledH = vp.LogicalHeight;
-                _lastScaledFullscreen = isFs;
                 int padPx = isFs ? 0 : 4;
-                await TryJsVoidAsync("hyperaPlayer.attachStageScaler", _wrapperRef, _stageRef, vp.LogicalWidth, vp.LogicalHeight, padPx);
+                try
+                {
+                    await Js.InvokeVoidAsync("hyperaPlayer.attachStageScaler", _wrapperRef, _stageRef, vp.LogicalWidth, vp.LogicalHeight, padPx);
+                    _lastScaledW = vp.LogicalWidth;
+                    _lastScaledH = vp.LogicalHeight;
+                    _lastScaledFullscreen = isFs;
+                }
+                catch
+                {
+                    // Retry on next interactive render if JS interop is not ready yet
+                }
             }
         }
 
@@ -336,6 +394,12 @@ public partial class PlayStage
     [JSInvokable]
     public async Task OnEscapeShortcutAsync()
     {
+        if (HasOpenDrawer)
+        {
+            CloseAllDrawers();
+            return;
+        }
+
         if (Ui.IsFullscreen)
         {
             await SetFullscreenAsync(false);

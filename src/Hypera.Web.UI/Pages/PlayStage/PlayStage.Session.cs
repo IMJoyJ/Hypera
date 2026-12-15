@@ -20,6 +20,8 @@ public partial class PlayStage
 
         _loading = true;
         _error = null;
+        _lastScaledW = 0;
+        _lastScaledH = 0;
         try
         {
             Guid userId = Ui.CurrentUser!.Id;
@@ -353,6 +355,8 @@ public partial class PlayStage
             {
                 _renderState = null;
                 _renderItems = [];
+                _lastScaledW = 0;
+                _lastScaledH = 0;
                 return;
             }
 
