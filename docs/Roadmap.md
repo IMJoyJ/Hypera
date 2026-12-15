@@ -57,12 +57,12 @@ flowchart LR
 在引入网络与外部 IO 之前，先确立“所有非确定性外部输入必须经由统一接口进入引擎”的架构纪律：
 
 - **非确定性边界抽象**：已落地 `ITimeProvider`（含 `SystemTimeProvider` / `FixedTimeProvider`）与 `INondeterministicBoundary`，统一收口 `GETTIME`、`GETTIMES`、`GETMILLISECOND`、`GETSECOND`、`OUTPUTLOG`、`DataTable` `DT_ROW_ADD` 行 ID、初始与无参 `RANDOMIZE` 种子以及 `MOUSESKIP`/`MESSKIP`/`skipWithDefault`/`GETKEY*`/`MOUSEX`/`MOUSEY`/`ISACTIVE`/`GETMEMORYUSAGE`/`SPRITEGETCOLOR` 等全部脚本可见外部读取。
-- **确定性事件流（`.hrep` Deterministic Tape）**：
+- **确定性事件流（`.hrp` Deterministic Tape）**：
   - `ReplayCodec`（NativeAOT STJ 源生成 + Zstd + CRC-32 + 解压炸弹防护）记录模块/包指纹、编译参数、引擎协议版本、初始随机种子、状态摘要与顺序事件流（预留 Phase C 异步/网络 `0x80..0x82` 事件桩）。
   - **RNG 确定性支持**：默认 `SFMT-19937`（`UseNewRandom = false`）零逐次开销且天然支持任意 Keyframe Seek；`UseNewRandom = true`（`System.Random`）默认自动捕获采样值以同时保证跨运行时与 Keyframe Seek 确定性（亦可显式关闭仅靠种子从头重演）。
 - **关键帧 Seek、实时接管与最小复现包**：
   - 周期性内嵌轻量 `.hss` 关键帧，支持前进/后退时间线拖动（`SeekToInputIndex`）与随时中断接管继续游玩（`DetachAndResumeLive`）。
-  - `MinimalReproExporter` 支持从录制中或崩溃自动回退点一键导出脱敏最小复现 `.hrep` 包，已接入 CLI（`hypera run --record-replay` / `hypera replay info|verify|play|trim`）、Standalone（录制/回放自适应控制条与崩溃弹窗一键导出）与 Web Server / MAUI（`ReplayDrawer`、故障告警一键导出与多租户隔离）。
+  - `MinimalReproExporter` 支持从录制中或崩溃自动回退点一键导出脱敏最小复现 `.hrp` 包，已接入 CLI（`hypera run --record-replay` / `hypera replay info|verify|play|trim`）、Standalone（录制/回放自适应控制条与崩溃弹窗一键导出）与 Web Server / MAUI（`ReplayDrawer`、故障告警一键导出与多租户隔离）。
 
 ---
 

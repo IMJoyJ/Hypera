@@ -15,8 +15,8 @@ public sealed class CliReplayTests
 
         string workDir = Path.Combine(Path.GetTempPath(), $"hypera_cli_replay_{Guid.NewGuid():N}");
         string gameDir = Path.Combine(workDir, "Game");
-        string hrepPath = Path.Combine(workDir, "session.hrep");
-        string trimmedPath = Path.Combine(workDir, "minimal.hrep");
+        string hrepPath = Path.Combine(workDir, "session.hrp");
+        string trimmedPath = Path.Combine(workDir, "minimal.hrp");
         string framesDir = Path.Combine(workDir, "frames");
 
         try
@@ -45,7 +45,7 @@ public sealed class CliReplayTests
                 """,
                 Encoding.UTF8);
 
-            // 1. Record deterministic .hrep via hypera run --seed --record-replay
+            // 1. Record deterministic .hrp via hypera run --seed --record-replay
             string runOut = SuiteTestProcessHelper.RunProcess(
                 "dotnet",
                 [
@@ -78,6 +78,7 @@ public sealed class CliReplayTests
                 [hyperaDll, "replay", "info", hrepPath],
                 workDir);
             Assert.Contains("CliReplaySample", infoOut, StringComparison.Ordinal);
+            Assert.Contains(".hrp v", infoOut, StringComparison.Ordinal);
             Assert.Contains("424242", infoOut, StringComparison.Ordinal);
 
             // 3. hypera replay verify

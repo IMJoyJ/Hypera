@@ -41,7 +41,7 @@ internal static class CliReplayCommand
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera replay info <file.hrep>");
+            Console.Error.WriteLine("Usage: hypera replay info <file.hrp>");
             return 2;
         }
 
@@ -57,7 +57,7 @@ internal static class CliReplayCommand
             using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
             ReplayHeader h = ReplayCodec.PeekHeader(fs);
             Console.WriteLine($"Replay File:          {Path.GetFileName(path)} ({new FileInfo(path).Length:N0} bytes)");
-            Console.WriteLine($"Format Version:       .hrep v{h.FormatVersion} (Engine {h.EngineProtocolVersion})");
+            Console.WriteLine($"Format Version:       .hrp v{h.FormatVersion} (Engine {h.EngineProtocolVersion})");
             Console.WriteLine($"Game:                 {h.GameTitle} (Code={h.GameCode}, Key={h.GameKey})");
             Console.WriteLine($"Module Fingerprint:   {h.ModuleFingerprint}");
             if (!string.IsNullOrWhiteSpace(h.PackageFingerprint))
@@ -106,7 +106,7 @@ internal static class CliReplayCommand
     {
         if (args.Length < 2)
         {
-            Console.Error.WriteLine("Usage: hypera replay verify <game-target> <file.hrep> [--allow-large-package] [--decode-parallelism <N>] [--no-verify-digests]");
+            Console.Error.WriteLine("Usage: hypera replay verify <game-target> <file.hrp> [--allow-large-package] [--decode-parallelism <N>] [--no-verify-digests]");
             return 2;
         }
 
@@ -206,7 +206,7 @@ internal static class CliReplayCommand
     {
         if (args.Length < 2)
         {
-            Console.Error.WriteLine("Usage: hypera replay play <game-target> <file.hrep> [--seek <inputIndex>] [--headless-frames <dir>] [--allow-large-package] [--decode-parallelism <N>]");
+            Console.Error.WriteLine("Usage: hypera replay play <game-target> <file.hrp> [--seek <inputIndex>] [--headless-frames <dir>] [--allow-large-package] [--decode-parallelism <N>]");
             return 2;
         }
 
@@ -365,7 +365,7 @@ internal static class CliReplayCommand
     {
         if (args.Length < 1)
         {
-            Console.Error.WriteLine("Usage: hypera replay trim <in.hrep> -o <repro.hrep> [--tail-inputs <N>]");
+            Console.Error.WriteLine("Usage: hypera replay trim <in.hrp> -o <repro.hrp> [--tail-inputs <N>]");
             return 2;
         }
 
@@ -395,7 +395,7 @@ internal static class CliReplayCommand
             }
         }
 
-        outputPath ??= Path.ChangeExtension(inputPath, ".repro.hrep");
+        outputPath ??= Path.ChangeExtension(inputPath, ".repro.hrp");
 
         try
         {
@@ -467,9 +467,9 @@ internal static class CliReplayCommand
     private static void PrintReplayUsage()
     {
         Console.WriteLine("Usage:");
-        Console.WriteLine("  hypera replay info <file.hrep>                                     Inspect .hrep metadata header");
-        Console.WriteLine("  hypera replay verify <game-target> <file.hrep> [--no-verify-digests]  Headless deterministic verification");
-        Console.WriteLine("  hypera replay play <game-target> <file.hrep> [--seek <N>] [--headless-frames <dir>]  Replay and print/render output");
-        Console.WriteLine("  hypera replay trim <in.hrep> -o <repro.hrep> [--tail-inputs <N>]   Trim to a compact minimal repro .hrep");
+        Console.WriteLine("  hypera replay info <file.hrp>                                     Inspect .hrp metadata header");
+        Console.WriteLine("  hypera replay verify <game-target> <file.hrp> [--no-verify-digests]  Headless deterministic verification");
+        Console.WriteLine("  hypera replay play <game-target> <file.hrp> [--seek <N>] [--headless-frames <dir>]  Replay and print/render output");
+        Console.WriteLine("  hypera replay trim <in.hrp> -o <repro.hrp> [--tail-inputs <N>]   Trim to a compact minimal repro .hrp");
     }
 }

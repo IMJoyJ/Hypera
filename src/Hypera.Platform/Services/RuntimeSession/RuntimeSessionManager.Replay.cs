@@ -200,7 +200,7 @@ public sealed partial class RuntimeSessionManager
         {
             return new SessionReplayPlaybackResult(
                 false,
-                parseErr ?? "Invalid .hrep replay file.",
+                parseErr ?? "Invalid .hrp replay file.",
                 new ReplayLiveSnapshot(ReplayMode.Idle, 0, 0, 0, 0, false, false));
         }
 

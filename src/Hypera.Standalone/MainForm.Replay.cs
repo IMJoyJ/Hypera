@@ -281,7 +281,7 @@ public sealed partial class MainForm
         {
             Title = StandaloneInputLocalization.Get("standalone.replay.dialog.saveTitle"),
             Filter = StandaloneInputLocalization.Get("standalone.replay.dialog.filter"),
-            DefaultExt = "hrep",
+            DefaultExt = "hrp",
             FileName = BuildDefaultReplayFileName("replay"),
         };
 
@@ -651,7 +651,7 @@ public sealed partial class MainForm
         {
             Title = StandaloneInputLocalization.Get("standalone.replay.dialog.saveReproTitle"),
             Filter = StandaloneInputLocalization.Get("standalone.replay.dialog.filter"),
-            DefaultExt = "hrep",
+            DefaultExt = "hrp",
             FileName = BuildDefaultReplayFileName("minimal-repro"),
         };
 
@@ -787,7 +787,7 @@ public sealed partial class MainForm
     {
         string gameKey = _session?.Engine.ComputeGameKey() ?? "hypera";
         string stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss", CultureInfo.InvariantCulture);
-        return $"{gameKey}_{prefix}_{stamp}.hrep";
+        return $"{gameKey}_{prefix}_{stamp}.hrp";
     }
 
     private void DisposeReplayUi()

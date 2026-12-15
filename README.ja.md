@@ -92,7 +92,7 @@
 | [`extern/Hypera.Core/src/Hypera.LegacyPluginShim`](extern/Hypera.Core/src/Hypera.LegacyPluginShim) | `net10.0` (`Emuera.dll`) | `MinorShift.Emuera.Runtime.Utils.PluginSystem` 互換の `CALLSHARP` プラグインシム（`ISharpPluginHost` 実装） |
 | [`src/Hypera.Input`](src/Hypera.Input) | `net10.0` (`Hypera.Input.dll`, `IsAotCompatible`) | 全ホスト共通の入力＆ OSK ライブラリ：W3C キー／ゲームパッド定義、STJ ソース生成による差分設定、時間駆動リピータと `SceneFocus` 状態機械、Win32 XInput プロバイダ、Skia オーバーレイ／OSK 描画、Zstd `.hime` 日中辞書 |
 | [`src/Hypera.Cli`](src/Hypera.Cli) | `net10.0` (`hypera`) | CLI ツール：24-bit TrueColor ANSI 対話実行（`--input-mode` / `--seed` / `--record-replay` 対応）、`replay`（`info`/`verify`/`play`/`trim`）決定論リプレイ検証、ヘッドレス PNG 出力、`.heb` コンパイル、`.hep` パック、単一実行ファイル `HYPRBNDL` 生成 |
-| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立デスクトップ実行クライアント：ダブルクリック自動検出、外部 Overlay 上書き、10 スロット `.hss` ステートセーブ、SkSL 画面フィルタ、変数エディタ／Side Console、`.hrep` 決定論録画・再生と最小再現パック出力、XInput ゲームパッドと `config.json` 永続化 |
+| [`src/Hypera.Standalone`](src/Hypera.Standalone) | `net10.0-windows10.0.19041.0` (`Hypera.Standalone.exe`) | Windows 独立デスクトップ実行クライアント：ダブルクリック自動検出、外部 Overlay 上書き、10 スロット `.hss` ステートセーブ、SkSL 画面フィルタ、変数エディタ／Side Console、`.hrp` 決定論録画・再生と最小再現パック出力、XInput ゲームパッドと `config.json` 永続化 |
 | [`src/Hypera.Packager`](src/Hypera.Packager) | `net10.0-windows10.0.19041.0` (`Hypera.Packager.exe`) | Windows WPF `.hep` GUI パッケージャ：ドラッグ＆ドロップ / `%1` 自動ビルド、コンパイルオプション上書き、多言語診断出力、ヘッドレス `--cli-pack` モード |
 | [`src/Hypera.Libretro`](src/Hypera.Libretro) | `net10.0` (`hypera_libretro`, NativeAOT) | 実験的 `libretro` コア（標準 C ABI 25 エクスポート）：`Hypera.Input` ベースの RetroPad 空間フォーカス＋仮想マウス、ポインタ／タッチ、UTF-32 キーボード、8 タブ 3 言語 Skia OSK＋任意 Win32 IME ダイアログ、MP3/OGG 音声デコード、`.hss` ステートセーブ |
 | [`src/Hypera.Mcp`](src/Hypera.Mcp) | `net10.0` (`hypera-mcp`) | ヘッドレス対話プレイおよび自動 QA 向け stdio MCP サーバー（セッション・スクリーンショット・変数検査・`.hss` スナップショット・ログ出力の 14 ツールを提供） |
@@ -109,7 +109,7 @@
 | [`tests/Hypera.Mcp.Tests`](tests/Hypera.Mcp.Tests) | `net10.0` (xUnit) | `Hypera.Mcp` セッション管理、CoW 隔離ストレージ、14 MCP ツールおよび `.hss` スナップショット往復テスト |
 | [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 描画、ゲームパッド操作／仮想マウス、B 長押しスキップ、3 言語 OSK／IME ダイアログ、音声および `.hss` シリアライズ回帰テスト |
 
-内部バイナリ形式（`.heb` / `.hep` v1-v2 / `.hss` / `.hrep` レイアウト、命令エンコーディング、Z-order 描画パイプライン）の詳細は [`docs/architecture.md`](docs/architecture.md) を、今後のロードマップおよびネイティブプラグイン／標準ライブラリ設計は [`docs/Roadmap.md`](docs/Roadmap.md) を参照してください。
+内部バイナリ形式（`.heb` / `.hep` v1-v2 / `.hss` / `.hrp` レイアウト、命令エンコーディング、Z-order 描画パイプライン）の詳細は [`docs/architecture.md`](docs/architecture.md) を、今後のロードマップおよびネイティブプラグイン／標準ライブラリ設計は [`docs/Roadmap.md`](docs/Roadmap.md) を参照してください。
 
 ---
 

@@ -143,7 +143,7 @@ public static class Program
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrep>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>]");
+            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrp>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>]");
             return 2;
         }
 
@@ -1389,8 +1389,8 @@ public static class Program
         Console.WriteLine("Hypera Engine CLI (hypera)");
         Console.WriteLine();
         Console.WriteLine("Usage:");
-        Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrep>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>]  Run a game directory, .heb, .hep, or .zip");
-        Console.WriteLine("  hypera replay <info|verify|play|trim> ...              Inspect, verify, play, or trim deterministic .hrep replay tapes");
+        Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrp>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>]  Run a game directory, .heb, .hep, or .zip");
+        Console.WriteLine("  hypera replay <info|verify|play|trim> ...              Inspect, verify, play, or trim deterministic .hrp replay tapes");
         Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [compile-options]  Compile scripts to HEB v4 bytecode (.heb)");
         Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--no-compress] [--compiled-only] [compile-options] [--exclude <p>]  Pack into a .hep archive (Zstd)");
         Console.WriteLine("  hypera bundle <heb-or-hep> --host <exe> -o <Game.exe>  Create single-file HYPRBNDL executable");

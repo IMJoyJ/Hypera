@@ -53,7 +53,7 @@ internal static class ReplayEndpoints
             headers["X-Hypera-Replay-Events"] = export.Header.EventCount.ToString(CultureInfo.InvariantCulture);
             headers["X-Hypera-Replay-Summary-B64"] = Convert.ToBase64String(Encoding.UTF8.GetBytes(export.Header.Summary ?? string.Empty));
 
-            string safeFileName = $"{export.GameKey}_repro.hrep";
+            string safeFileName = $"{export.GameKey}_repro.hrp";
             return Results.File(export.HrepBytes, "application/octet-stream", safeFileName);
         }
         catch (UnauthorizedAccessException)

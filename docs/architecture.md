@@ -86,7 +86,7 @@ flowchart TD
 
 ---
 
-## 2. 二进制文件格式规范（`.heb`、`.hep`、`.hss`、`.hime` 与 `.hrep`）
+## 2. 二进制文件格式规范（`.heb`、`.hep`、`.hss`、`.hime` 与 `.hrp`）
 
 所有多字节整数统一采用 **小端序（Little-Endian）** 编码，字符串统一采用 UTF-8（前缀 `uint32` 或变长字节长度）。
 
@@ -182,7 +182,7 @@ flowchart TD
 - **零逐条分配内存布局与惰性加载**：`HimeDictionary` 仅保留单个连续 `byte[]` 载荷与平行偏移数组（`_keyOffsets`、`_keyLengths`、`_candOffsets`），支持亚微秒级精确二分查找与连续前缀扫描。`EmbeddedOskCandidateEngine` 通过 `Lazy<HimeDictionary?>`（`ExecutionAndPublication`）在**首次查询时**才解压，平时零词库内存占用；叠加内存 MRU 置顶表（默认容量 `256` 个读音、每读音最多 `12` 个候选）。
 - **内嵌资源与外部覆盖**：由 [`tools/build-ime-dicts.py`](../tools/build-ime-dicts.py) 离线生成并作为 `EmbeddedResource` 嵌入 `Hypera.Input.dll`：`zh_pinyin.hime`（~337 KiB，AOSP `PinyinIME` Apache-2.0）与 `ja_kana.hime`（~1.36 MiB，`SudachiDict` `small_lex.csv` Apache-2.0 [含 BSD-3-Clause UniDic 部分] + `Mozc` `single_kanji.tsv` BSD-3-Clause），归属声明见 [`THIRD-PARTY-NOTICES.txt`](../THIRD-PARTY-NOTICES.txt)。加载时优先检查宿主外部覆盖目录（Libretro `<system_dir>/hypera/ime/`、Standalone `<saveDir>/ime/` → `<appBaseDir>/ime/`、Server/MAUI `<dataRoot>/ime/`），缺失或损坏时安全回退。
 
-### 2.5 `.hrep` —— 确定性录制与回放事件流（Hypera Replay Tape）与非确定性边界
+### 2.5 `.hrp` —— 确定性录制与回放事件流（Hypera Replay Tape）与非确定性边界
 由 `Hypera.Runtime.Determinism`（`ITimeProvider` / `INondeterministicBoundary`）、`Hypera.Persistence.Replay.ReplayCodec` 与 `Hypera.Runtime.Replay`（`ReplayRecorder` / `ReplayPlayer` / `MinimalReproExporter`）实现，在 CLI、Standalone、Web Server 与 MAUI 间 100% 互通：
 - **非确定性边界收口（`INondeterministicBoundary`）**：
   - 将全部脚本可见的外部非确定性输入统一收口为可插拔实例边界：本地与 UTC 时间（`GETTIME`、`GETTIMES`、`GETMILLISECOND`、`GETSECOND`、`OUTPUTLOG`）、`DataTable` 唯一行 ID（`DT_ROW_ADD`）、初始与无参 `RANDOMIZE` 种子、宿主状态查询（`MOUSESKIP`、`MESSKIP`、`skipWithDefault`、`GETKEY`、`GETKEYTRIGGERED`、`MOUSEX`/`MOUSEY`、`ISACTIVE`、`GETMEMORYUSAGE`、`SPRITEGETCOLOR` 动画时间戳），以及 `UseNewRandom = true`（`System.Random`）下的按需采样拦截（默认 `SFMT-19937` 与未录制模式零分配直通）。
