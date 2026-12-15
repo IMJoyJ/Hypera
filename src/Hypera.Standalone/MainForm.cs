@@ -99,6 +99,7 @@ public sealed partial class MainForm : Form
     private bool _menuWasVisibleBeforeFullscreen;
     private string _windowPrefPath;
     private WindowStatePreference _windowPref;
+    private WindowTitlePreference _windowTitlePref;
     private UndoPreference _undoPref;
     private InputPreferences _inputPref;
     private Color _inputModeBadgeBorder = Color.FromArgb(20, 184, 166);
@@ -120,11 +121,12 @@ public sealed partial class MainForm : Form
         _undoPref = hostConfig.Undo ?? UndoPreference.Default;
         _displayFilterPref = hostConfig.DisplayFilter ?? DisplayFilterPreference.Default;
         _inputPref = InputPreferenceStore.Load(_windowPrefPath);
+        _windowTitlePref = InputPreferenceStore.LoadWindowTitle(_windowPrefPath);
         StandaloneInputLocalization.SetLanguage(InputPreferenceStore.LoadUiLanguage(_windowPrefPath));
         _desiredMaximized = _windowPref.IsMaximized;
         _hasPersistedNormalBounds = _windowPref.HasNormalSize;
 
-        Text = StandaloneInputLocalization.Get("standalone.app.title");
+        RefreshWindowTitle();
         _defaultWindowIcon = StandaloneAppIcon.TryLoadDefault();
         if (_defaultWindowIcon is not null)
         {
@@ -622,10 +624,7 @@ public sealed partial class MainForm : Form
             return;
         }
 
-        if (_session is null && !_isLoading && !_loadingOverlayPanel.Visible)
-        {
-            Text = StandaloneInputLocalization.Get("standalone.app.title");
-        }
+        RefreshWindowTitle();
 
         _fileMenu.Text = StandaloneInputLocalization.Get("standalone.menu.file");
         _openPackageMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.file.openPackage");

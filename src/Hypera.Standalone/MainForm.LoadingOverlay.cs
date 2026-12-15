@@ -64,7 +64,7 @@ public sealed partial class MainForm
             _loadingTitleLabel.Text = StandaloneInputLocalization.Format("standalone.loading.titleTarget", _currentLoadTargetDisplayName);
             if (_isLoading || _loadingOverlayPanel.Visible)
             {
-                Text = StandaloneInputLocalization.Format("standalone.loading.windowTitle", _currentLoadTargetDisplayName);
+                RefreshWindowTitle();
             }
         }
         else
@@ -446,6 +446,7 @@ public sealed partial class MainForm
             {
                 HideLoadingOverlay();
                 _isLoading = false;
+                RefreshWindowTitle();
                 SetInputBarInteractiveEnabled(false);
                 SetNonSessionStatus("standalone.status.canceled");
             }
@@ -456,6 +457,7 @@ public sealed partial class MainForm
             {
                 HideLoadingOverlay();
                 _isLoading = false;
+                RefreshWindowTitle();
                 SetInputBarInteractiveEnabled(false);
                 string report = StandaloneGameSession.FormatCompileDiagnostics(compileEx, localize: true);
                 SetNonSessionStatus("standalone.status.compileFailed");
@@ -471,6 +473,7 @@ public sealed partial class MainForm
             {
                 HideLoadingOverlay();
                 _isLoading = false;
+                RefreshWindowTitle();
                 SetInputBarInteractiveEnabled(false);
                 if (Volatile.Read(ref userCanceledSoftLimit))
                 {
@@ -497,6 +500,7 @@ public sealed partial class MainForm
             {
                 HideLoadingOverlay();
                 _isLoading = false;
+                RefreshWindowTitle();
                 SetInputBarInteractiveEnabled(false);
                 SetNonSessionStatus("standalone.status.loadFailed");
                 string message = StandaloneGameSession.FormatLegacyBytecodeError(dataEx, target.Path, localize: true);
@@ -512,6 +516,7 @@ public sealed partial class MainForm
             {
                 HideLoadingOverlay();
                 _isLoading = false;
+                RefreshWindowTitle();
                 SetInputBarInteractiveEnabled(false);
                 SetNonSessionStatus("standalone.status.loadFailed");
                 using var dlg = new DiagnosticsDialog(

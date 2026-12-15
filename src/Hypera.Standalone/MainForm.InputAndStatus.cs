@@ -66,17 +66,23 @@ public sealed partial class MainForm
         return string.IsNullOrEmpty(label) ? "--" : label;
     }
 
-    private (bool Succeeded, string? ErrorMessage) ApplyAndPersistInputSettings(InputPreferences updatedPrefs, UndoPreference updatedUndo)
+    private (bool Succeeded, string? ErrorMessage) ApplyAndPersistInputSettings(
+        InputPreferences updatedPrefs,
+        UndoPreference updatedUndo,
+        WindowTitlePreference updatedWindowTitle)
     {
         InputPreferences normalized = updatedPrefs.Clone().Normalize();
+        WindowTitlePreference normalizedTitle = updatedWindowTitle.Normalize();
         string selectedUiLanguage = StandaloneInputLocalization.SelectedLanguage;
-        if (!InputPreferenceStore.TrySave(_windowPrefPath, normalized, updatedUndo, selectedUiLanguage, out string? error))
+        if (!InputPreferenceStore.TrySave(_windowPrefPath, normalized, updatedUndo, selectedUiLanguage, normalizedTitle, out string? error))
         {
             return (false, error);
         }
 
         _inputPref = normalized;
         _undoPref = updatedUndo;
+        _windowTitlePref = normalizedTitle;
+        RefreshWindowTitle();
 
         if (_session is { } session)
         {
@@ -110,6 +116,7 @@ public sealed partial class MainForm
             using var dialog = new InputSettingsForm(
                 _inputPref,
                 _undoPref,
+                _windowTitlePref,
                 _skiaView,
                 ApplyAndPersistInputSettings);
             dialog.ShowDialog(this);
@@ -516,12 +523,8 @@ public sealed partial class MainForm
 
         EmueraEngine engine = _session.Engine;
 
-        // Keep WindowTitle synced with runtime WINDOW_TITLE mutations
-        string title = _session.GetEffectiveWindowTitle();
-        if (!string.Equals(Text, title, StringComparison.Ordinal))
-        {
-            Text = title;
-        }
+        // Keep WindowTitle synced with runtime WINDOW_TITLE mutations (respecting privacy override)
+        RefreshWindowTitle();
 
         // Sync SETTEXTBOX / CLEARTEXTBOX from engine into the WinForms TextBox and shared controller buffer
         if (!string.Equals(_inputTextBox.Text, engine.TextBoxText, StringComparison.Ordinal))

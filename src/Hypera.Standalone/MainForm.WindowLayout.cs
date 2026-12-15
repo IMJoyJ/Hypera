@@ -127,9 +127,40 @@ public sealed partial class MainForm
         EnsureClientInsideWorkingArea();
     }
 
+    private void RefreshWindowTitle()
+    {
+        if (_isClosing || IsDisposed || Disposing)
+        {
+            return;
+        }
+
+        string appFallback = StandaloneInputLocalization.Get("standalone.app.title");
+        string resolvedTitle;
+        if (_isLoading || _loadingOverlayPanel is { Visible: true })
+        {
+            string loadingTitle = !string.IsNullOrEmpty(_currentLoadTargetDisplayName)
+                ? StandaloneInputLocalization.Format("standalone.loading.windowTitle", _currentLoadTargetDisplayName)
+                : appFallback;
+            resolvedTitle = _windowTitlePref.ResolveLoadingTitle(loadingTitle, appFallback);
+        }
+        else if (_session is { } session)
+        {
+            resolvedTitle = _windowTitlePref.ResolveTitle(session.GetEffectiveWindowTitle(), appFallback);
+        }
+        else
+        {
+            resolvedTitle = _windowTitlePref.ResolveTitle(appFallback, appFallback);
+        }
+
+        if (!string.Equals(Text, resolvedTitle, StringComparison.Ordinal))
+        {
+            Text = resolvedTitle;
+        }
+    }
+
     private void ApplySessionWindowSettings(StandaloneGameSession session)
     {
-        Text = session.GetEffectiveWindowTitle();
+        RefreshWindowTitle();
 
         // Custom window icon (e.g. resources/icon.webp)
         Icon? nextIcon = session.TryLoadWindowIcon();
@@ -200,11 +231,21 @@ public sealed partial class MainForm
         session.Engine.MaxUndoSteps = _undoPref.NormalizedMaxSteps;
 
         _inputPref = InputPreferenceStore.Load(_windowPrefPath);
-        if (!string.Equals(previousPrefPath, _windowPrefPath, StringComparison.OrdinalIgnoreCase) &&
-            InputPreferenceStore.TryLoadUiLanguage(_windowPrefPath, out string? sessionUiLanguage))
+        if (!string.Equals(previousPrefPath, _windowPrefPath, StringComparison.OrdinalIgnoreCase))
         {
-            StandaloneInputLocalization.SetLanguage(sessionUiLanguage);
+            if (InputPreferenceStore.TryLoadUiLanguage(_windowPrefPath, out string? sessionUiLanguage))
+            {
+                StandaloneInputLocalization.SetLanguage(sessionUiLanguage);
+            }
+
+            if (InputPreferenceStore.TryLoadWindowTitle(_windowPrefPath, out WindowTitlePreference? sessionWindowTitle) &&
+                sessionWindowTitle is not null)
+            {
+                _windowTitlePref = sessionWindowTitle;
+            }
         }
+
+        RefreshWindowTitle();
         _skiaView.OskOverrideDirectories = InputPreferenceStore.ResolveOskOverrideDirectories(
             session.Target.SaveDirectory,
             AppContext.BaseDirectory);

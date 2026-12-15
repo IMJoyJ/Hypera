@@ -209,6 +209,12 @@ public sealed class StandaloneHostTests
             Assert.Contains("standalone.menu.debug.variableEditor", keys);
             Assert.Contains("standalone.debug.sideConsolePrompt", keys);
             Assert.Contains("standalone.varEditor.disclaimer", keys);
+            Assert.Contains("standalone.settings.windowTitle.section", keys);
+            Assert.Contains("standalone.settings.windowTitle.followGame", keys);
+            Assert.Contains("standalone.settings.windowTitle.custom", keys);
+            Assert.Contains("standalone.settings.windowTitle.placeholder", keys);
+            Assert.Contains(".hrp", doc.RootElement.GetProperty("standalone.replay.dialog.filter").GetString());
+            Assert.DoesNotContain(".hrep", File.ReadAllText(path), StringComparison.OrdinalIgnoreCase);
             keySets[code] = keys;
         }
 

@@ -129,7 +129,7 @@ public sealed class InputSettingsForm : Form
     private static readonly ConcurrentDictionary<string, bool> s_installedFontCache = new(StringComparer.OrdinalIgnoreCase);
 
     private readonly HyperaSkiaControl _skiaView;
-    private readonly Func<InputPreferences, UndoPreference, (bool Succeeded, string? ErrorMessage)> _onApply;
+    private readonly Func<InputPreferences, UndoPreference, WindowTitlePreference, (bool Succeeded, string? ErrorMessage)> _onApply;
     private readonly UndoPreference _baseUndoPref;
     private readonly Icon? _windowIcon;
     private string _uiFontFamilyName = string.Empty;
@@ -167,6 +167,7 @@ public sealed class InputSettingsForm : Form
     private bool _resourcesDisposed;
     private InputPreferences _workingPrefs;
     private int _workingUndoMaxSteps;
+    private WindowTitlePreference _workingWindowTitlePref;
     private string _appliedUiLanguage;
     private string _workingUiLanguage;
     private bool _pendingLanguageRebuild;
@@ -181,6 +182,9 @@ public sealed class InputSettingsForm : Form
 
     // General tab controls
     private ComboBox _languageCombo = null!;
+    private RadioButton _titleFollowGameRadio = null!;
+    private RadioButton _titleCustomRadio = null!;
+    private TextBox _customTitleTextBox = null!;
     private RadioButton _legacyModeRadio = null!;
     private RadioButton _modernModeRadio = null!;
     private CheckBox _oskWithMouseCheck = null!;
@@ -226,11 +230,13 @@ public sealed class InputSettingsForm : Form
     public InputSettingsForm(
         InputPreferences currentPreferences,
         UndoPreference currentUndoPreference,
+        WindowTitlePreference currentWindowTitlePreference,
         HyperaSkiaControl skiaView,
-        Func<InputPreferences, UndoPreference, (bool Succeeded, string? ErrorMessage)> onApply)
+        Func<InputPreferences, UndoPreference, WindowTitlePreference, (bool Succeeded, string? ErrorMessage)> onApply)
     {
         ArgumentNullException.ThrowIfNull(currentPreferences);
         ArgumentNullException.ThrowIfNull(currentUndoPreference);
+        ArgumentNullException.ThrowIfNull(currentWindowTitlePreference);
         ArgumentNullException.ThrowIfNull(skiaView);
         ArgumentNullException.ThrowIfNull(onApply);
 
@@ -241,6 +247,7 @@ public sealed class InputSettingsForm : Form
         _baseUndoPref = currentUndoPreference;
         _workingPrefs = currentPreferences.Clone().Normalize();
         _workingUndoMaxSteps = Math.Clamp(currentUndoPreference.NormalizedMaxSteps, 0, 100);
+        _workingWindowTitlePref = currentWindowTitlePreference.Normalize();
         _appliedUiLanguage = StandaloneInputLocalization.NormalizeLanguageCode(StandaloneInputLocalization.SelectedLanguage);
         _workingUiLanguage = _appliedUiLanguage;
 
@@ -1079,6 +1086,60 @@ public sealed class InputSettingsForm : Form
         AddAutoRow(languageBody, languageGrid);
         AddAutoRow(stack, languageCard);
 
+        // 0.5 Window Title (Privacy) card
+        Panel windowTitleCard = CreateSectionCard(L("standalone.settings.windowTitle.section"), out TableLayoutPanel windowTitleBody);
+        AddAutoRow(windowTitleBody, CreateHintLabel(L("standalone.settings.windowTitle.hint"), ownerTab, stack));
+
+        _titleFollowGameRadio = new RadioButton
+        {
+            Text = L("standalone.settings.windowTitle.followGame"),
+            AutoSize = true,
+            ForeColor = TextPrimary,
+            Font = _optionBoldFont,
+            UseMnemonic = false,
+        };
+        RegisterDpiMetric(dpi => _titleFollowGameRadio.Margin = ScalePadding(0, 8, 0, 2, dpi));
+        _titleFollowGameRadio.CheckedChanged += OnWindowTitleModeRadioChanged;
+        AddAutoRow(windowTitleBody, _titleFollowGameRadio);
+        AddAutoRow(windowTitleBody, CreateHintLabel(L("standalone.settings.windowTitle.followGameDesc"), ownerTab, stack, leftIndentLogical: 24));
+
+        _titleCustomRadio = new RadioButton
+        {
+            Text = L("standalone.settings.windowTitle.custom"),
+            AutoSize = true,
+            ForeColor = TextPrimary,
+            Font = _optionBoldFont,
+            UseMnemonic = false,
+        };
+        RegisterDpiMetric(dpi => _titleCustomRadio.Margin = ScalePadding(0, 10, 0, 4, dpi));
+        _titleCustomRadio.CheckedChanged += OnWindowTitleModeRadioChanged;
+        AddAutoRow(windowTitleBody, _titleCustomRadio);
+
+        _customTitleTextBox = new TextBox
+        {
+            BackColor = BgInput,
+            ForeColor = TextPrimary,
+            BorderStyle = BorderStyle.FixedSingle,
+            Font = _bodyFont,
+            MaxLength = WindowTitlePreference.MaxCustomTitleLength,
+            PlaceholderText = L("standalone.settings.windowTitle.placeholder"),
+        };
+        RegisterDpiMetric(dpi =>
+        {
+            _customTitleTextBox.Margin = ScalePadding(24, 2, 0, 4, dpi);
+            _customTitleTextBox.Width = ScaleLogicalPx(420, dpi);
+        });
+        _customTitleTextBox.TextChanged += (_, _) =>
+        {
+            if (!_syncingControls)
+            {
+                _workingWindowTitlePref = _workingWindowTitlePref with { CustomTitle = _customTitleTextBox.Text };
+            }
+        };
+        AddAutoRow(windowTitleBody, _customTitleTextBox);
+        AddAutoRow(windowTitleBody, CreateHintLabel(L("standalone.settings.windowTitle.customDesc"), ownerTab, stack, leftIndentLogical: 24));
+        AddAutoRow(stack, windowTitleCard);
+
         // 1. Keyboard Input Mode card
         Panel modeCard = CreateSectionCard(L("settings.input.mode.label"), out TableLayoutPanel modeBody);
         AddAutoRow(modeBody, CreateHintLabel(L("settings.input.mode.hint"), ownerTab, stack));
@@ -1872,6 +1933,10 @@ public sealed class InputSettingsForm : Form
         try
         {
             SelectLanguageComboValue(_languageCombo, _workingUiLanguage);
+            _titleFollowGameRadio.Checked = _workingWindowTitlePref.Mode != WindowTitleMode.Custom;
+            _titleCustomRadio.Checked = _workingWindowTitlePref.Mode == WindowTitleMode.Custom;
+            _customTitleTextBox.Text = _workingWindowTitlePref.CustomTitle;
+            UpdateCustomTitleTextBoxState();
             _legacyModeRadio.Checked = _workingPrefs.KeyboardMode == KeyboardInputMode.Legacy;
             _modernModeRadio.Checked = _workingPrefs.KeyboardMode == KeyboardInputMode.Modern;
             _oskWithMouseCheck.Checked = _workingPrefs.UseVirtualKeyboardWhenUsingMouse;
@@ -1909,6 +1974,31 @@ public sealed class InputSettingsForm : Form
     {
         string formatted = _deadzoneNumeric.Value.ToString("0.00", CultureInfo.InvariantCulture);
         _deadzoneHintLabel.Text = LF("settings.input.gamepad.analogDeadzoneHint", formatted);
+    }
+
+    private void OnWindowTitleModeRadioChanged(object? sender, EventArgs e)
+    {
+        if (_syncingControls)
+        {
+            return;
+        }
+
+        WindowTitleMode nextMode = _titleCustomRadio.Checked ? WindowTitleMode.Custom : WindowTitleMode.FollowGame;
+        _workingWindowTitlePref = _workingWindowTitlePref with { Mode = nextMode };
+        UpdateCustomTitleTextBoxState(focusIfCustom: ReferenceEquals(sender, _titleCustomRadio) && _titleCustomRadio.Checked);
+    }
+
+    private void UpdateCustomTitleTextBoxState(bool focusIfCustom = false)
+    {
+        bool customEnabled = _workingWindowTitlePref.Mode == WindowTitleMode.Custom;
+        _customTitleTextBox.Enabled = customEnabled;
+        _customTitleTextBox.BackColor = customEnabled ? BgInput : BgRoot;
+        _customTitleTextBox.ForeColor = customEnabled ? TextPrimary : TextMuted;
+        if (focusIfCustom && customEnabled && _customTitleTextBox.CanFocus)
+        {
+            _customTitleTextBox.Focus();
+            _customTitleTextBox.SelectAll();
+        }
     }
 
     private void OnKeyboardModeRadioChanged(object? sender, EventArgs e)
@@ -2444,6 +2534,7 @@ public sealed class InputSettingsForm : Form
 
         _workingPrefs.ResetToDefaults();
         _workingUndoMaxSteps = UndoPreference.Default.MaxSteps;
+        _workingWindowTitlePref = WindowTitlePreference.Default;
         LoadControlsFromWorkingState();
         RefreshBindingsGridAndValidation();
         SetFooterStatus(L("settings.input.msg.resetDone"), TextTeal);
@@ -2801,7 +2892,11 @@ public sealed class InputSettingsForm : Form
         }
 
         UndoPreference updatedUndo = _baseUndoPref with { MaxSteps = Math.Max(0, _workingUndoMaxSteps) };
-        (bool succeeded, string? error) = _onApply(_workingPrefs.Clone().Normalize(), updatedUndo);
+        WindowTitlePreference updatedWindowTitle = new WindowTitlePreference(
+            _titleCustomRadio.Checked ? WindowTitleMode.Custom : WindowTitleMode.FollowGame,
+            _customTitleTextBox.Text).Normalize();
+        _workingWindowTitlePref = updatedWindowTitle;
+        (bool succeeded, string? error) = _onApply(_workingPrefs.Clone().Normalize(), updatedUndo, updatedWindowTitle);
         if (!succeeded)
         {
             if (!string.Equals(
@@ -2828,6 +2923,19 @@ public sealed class InputSettingsForm : Form
         }
         else
         {
+            if (!closingAfterCommit && !string.Equals(_customTitleTextBox.Text, _workingWindowTitlePref.CustomTitle, StringComparison.Ordinal))
+            {
+                _syncingControls = true;
+                try
+                {
+                    _customTitleTextBox.Text = _workingWindowTitlePref.CustomTitle;
+                }
+                finally
+                {
+                    _syncingControls = false;
+                }
+            }
+
             SetFooterStatus(L("settings.input.msg.saved"), TextTeal);
         }
 

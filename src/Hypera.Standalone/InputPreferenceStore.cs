@@ -462,6 +462,7 @@ public static class InputPreferenceStore
     public const string UndoSectionKey = "undo";
     public const string WindowSectionKey = "window";
     public const string UiLanguageKey = "uiLanguage";
+    public const string WindowTitleSectionKey = WindowTitlePreference.JsonSectionKey;
 
     private static readonly UTF8Encoding s_utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
 
@@ -614,27 +615,54 @@ public static class InputPreferenceStore
             : StandaloneInputLocalization.AutoLanguageCode;
 
     /// <summary>
+    /// Attempts to read an explicit top-level <c>"windowTitle"</c> preference from <paramref name="configFilePath"/>.
+    /// </summary>
+    public static bool TryLoadWindowTitle(string? configFilePath, out WindowTitlePreference? windowTitle) =>
+        WindowTitlePreference.TryLoadFromFile(configFilePath, out windowTitle);
+
+    /// <summary>
+    /// Loads the persisted top-level <c>"windowTitle"</c> preference from <paramref name="configFilePath"/>,
+    /// defaulting to <see cref="WindowTitlePreference.Default"/> when missing or unreadable.
+    /// </summary>
+    public static WindowTitlePreference LoadWindowTitle(string? configFilePath) =>
+        WindowTitlePreference.LoadFromFile(configFilePath);
+
+    /// <summary>
     /// Atomically persists <paramref name="preferences"/> under <c>"input"</c> (and optionally updates
     /// <c>"undo"</c> when <paramref name="undoPreference"/> is non-null) in <paramref name="configFilePath"/>,
-    /// preserving <c>"window"</c>, <c>"undo"</c>, <c>"uiLanguage"</c>, and all unknown sibling sections losslessly.
+    /// preserving <c>"window"</c>, <c>"undo"</c>, <c>"uiLanguage"</c>, <c>"windowTitle"</c>, and all unknown sibling sections losslessly.
     /// </summary>
     public static bool TrySave(
         string? configFilePath,
         InputPreferences preferences,
         UndoPreference? undoPreference,
         out string? errorMessage) =>
-        TrySave(configFilePath, preferences, undoPreference, uiLanguage: null, out errorMessage);
+        TrySave(configFilePath, preferences, undoPreference, uiLanguage: null, windowTitlePreference: null, out errorMessage);
 
     /// <summary>
     /// Atomically persists <paramref name="preferences"/> under <c>"input"</c> (and optionally updates
     /// <c>"undo"</c> and top-level <c>"uiLanguage"</c> when non-null) in <paramref name="configFilePath"/>,
-    /// preserving <c>"window"</c>, <c>"undo"</c>, <c>"uiLanguage"</c>, and all unknown sibling sections losslessly.
+    /// preserving <c>"window"</c>, <c>"undo"</c>, <c>"uiLanguage"</c>, <c>"windowTitle"</c>, and all unknown sibling sections losslessly.
     /// </summary>
     public static bool TrySave(
         string? configFilePath,
         InputPreferences preferences,
         UndoPreference? undoPreference,
         string? uiLanguage,
+        out string? errorMessage) =>
+        TrySave(configFilePath, preferences, undoPreference, uiLanguage, windowTitlePreference: null, out errorMessage);
+
+    /// <summary>
+    /// Atomically persists <paramref name="preferences"/> under <c>"input"</c> (and optionally updates
+    /// <c>"undo"</c>, <c>"uiLanguage"</c>, and <c>"windowTitle"</c> when non-null) in <paramref name="configFilePath"/>,
+    /// preserving <c>"window"</c>, <c>"undo"</c>, <c>"uiLanguage"</c>, <c>"windowTitle"</c>, and all unknown sibling sections losslessly.
+    /// </summary>
+    public static bool TrySave(
+        string? configFilePath,
+        InputPreferences preferences,
+        UndoPreference? undoPreference,
+        string? uiLanguage,
+        WindowTitlePreference? windowTitlePreference,
         out string? errorMessage)
     {
         ArgumentNullException.ThrowIfNull(preferences);
@@ -680,6 +708,12 @@ public static class InputPreferenceStore
                 root[UiLanguageKey] = StandaloneInputLocalization.NormalizeLanguageCode(uiLanguage);
             }
 
+            if (windowTitlePreference is not null)
+            {
+                RemoveKeyIgnoreCase(root, WindowTitleSectionKey);
+                root[WindowTitleSectionKey] = WindowTitlePreference.ToJsonObject(windowTitlePreference);
+            }
+
             string outputJson = root.ToJsonString(s_writeIndentedOptions);
             WriteAtomicUtf8(fullPath, outputJson);
             return true;
@@ -695,8 +729,9 @@ public static class InputPreferenceStore
         string? configFilePath,
         InputPreferences preferences,
         UndoPreference? undoPreference = null,
-        string? uiLanguage = null) =>
-        TrySave(configFilePath, preferences, undoPreference, uiLanguage, out _);
+        string? uiLanguage = null,
+        WindowTitlePreference? windowTitlePreference = null) =>
+        TrySave(configFilePath, preferences, undoPreference, uiLanguage, windowTitlePreference, out _);
 
     private static JsonObject ReadOrCreateRootObject(string fullPath)
     {
