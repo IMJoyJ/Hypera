@@ -153,6 +153,8 @@ public sealed record SessionReplayStepResult(
 /// </summary>
 public interface IRuntimeSessionManager
 {
+    public const int MaxUploadedReplayBytes = 16 * 1024 * 1024;
+
     Task<RuntimeSessionSnapshot> StartSessionAsync(
         Guid userId,
         Guid appId,

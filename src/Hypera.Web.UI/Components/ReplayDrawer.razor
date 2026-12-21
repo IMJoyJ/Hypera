@@ -303,7 +303,7 @@
         StopAutoPlayLoop();
         try
         {
-            await using Stream stream = file.OpenReadStream(RuntimeSessionManager.MaxUploadedReplayBytes);
+            await using Stream stream = file.OpenReadStream(IRuntimeSessionManager.MaxUploadedReplayBytes);
             using var ms = new MemoryStream();
             await stream.CopyToAsync(ms);
 

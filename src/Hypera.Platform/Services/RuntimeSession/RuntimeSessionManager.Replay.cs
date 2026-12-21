@@ -10,7 +10,7 @@ namespace Hypera.Platform.Services;
 
 public sealed partial class RuntimeSessionManager
 {
-    public const int MaxUploadedReplayBytes = 16 * 1024 * 1024;
+    public const int MaxUploadedReplayBytes = IRuntimeSessionManager.MaxUploadedReplayBytes;
 
     private static readonly ReplayReadOptions s_platformReplayReadOptions = new()
     {
