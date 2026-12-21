@@ -93,6 +93,7 @@ jobs:
           dotnet test tests/Hypera.Platform.Tests/Hypera.Platform.Tests.csproj -c Release
           dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release
           dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
+          dotnet test tests/Hypera.Wasm.Tests/Hypera.Wasm.Tests.csproj -c Release
 
   verify-windows:
     name: Verify Windows test suite
@@ -118,6 +119,7 @@ jobs:
           dotnet test tests/Hypera.Packager.Tests/Hypera.Packager.Tests.csproj -c Release
           dotnet test tests/Hypera.Mcp.Tests/Hypera.Mcp.Tests.csproj -c Release
           dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release
+          dotnet test tests/Hypera.Wasm.Tests/Hypera.Wasm.Tests.csproj -c Release
 
   build-cli:
     name: Build CLI (${{ matrix.rid }})
@@ -147,7 +149,7 @@ jobs:
             rid: osx-arm64
             ext: tar.gz
             smoke: true
-          - os: macos-latest
+          - os: ubuntu-latest
             rid: osx-x64
             ext: tar.gz
             smoke: false
@@ -623,6 +625,56 @@ jobs:
           path: dist/*
           if-no-files-found: error
 
+  build-wasm:
+    name: Build WASM SDK & Offline PWA
+    needs: [prepare, verify-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install WebAssembly workload
+        run: dotnet workload install wasm-tools
+
+      - name: Publish Hypera.Wasm (Headless Worker SDK)
+        run: >-
+          dotnet publish src/Hypera.Wasm/Hypera.Wasm.csproj
+          -c Release
+          -p:Version=${{ needs.prepare.outputs.semver }}
+          -o publish/wasm-sdk
+
+      - name: Publish Hypera.Web.Wasm (Blazor WASM Offline PWA)
+        run: >-
+          dotnet publish src/Hypera.Web.Wasm/Hypera.Web.Wasm.csproj
+          -c Release
+          -p:Version=${{ needs.prepare.outputs.semver }}
+          -o publish/web-pwa
+
+      - name: Package static web bundles
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          cp LICENSE THIRD-PARTY-NOTICES.txt README.md README.ja.md publish/wasm-sdk/wwwroot/
+          cp LICENSE THIRD-PARTY-NOTICES.txt README.md README.ja.md publish/web-pwa/wwwroot/
+          (cd publish/wasm-sdk/wwwroot && zip -qr "../../../dist/hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip" .)
+          (cd publish/web-pwa/wwwroot && zip -qr "../../../dist/hypera-web-pwa-${{ needs.prepare.outputs.tag }}.zip" .)
+          ls -lh dist/
+
+      - name: Upload WASM artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: wasm-bundles
+          path: dist/*
+          if-no-files-found: error
+
   publish-release:
     name: Create GitHub Release
     needs:
@@ -634,6 +686,7 @@ jobs:
       - build-server
       - build-maui-windows
       - build-maui-android
+      - build-wasm
     runs-on: ubuntu-latest
     steps:
       - name: Download all release artifacts
@@ -665,6 +718,8 @@ jobs:
           - **CLI 编译器与工具链**: `hypera-cli-${{ needs.prepare.outputs.tag }}-{win-x64,win-arm64,linux-x64,linux-arm64,osx-arm64,osx-x64}.{zip,tar.gz}`
           - **多用户 Web 托管服务端**: `hypera-server-${{ needs.prepare.outputs.tag }}-{win-x64,linux-x64,linux-arm64,osx-arm64}.{zip,tar.gz}`
           - **MAUI 跨平台客户端**: `hypera-maui-${{ needs.prepare.outputs.tag }}-win-x64.zip`、`hypera-maui-${{ needs.prepare.outputs.tag }}-android.apk`
+          - **WebAssembly Headless Worker SDK**: `hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip`（`@hypera/wasm` ES Module SDK + `.d.ts` + Dedicated Worker 运行时，支持 OPFS/File 分页流式挂载 `.hep`）
+          - **WebAssembly 离线 PWA 客户端**: `hypera-web-pwa-${{ needs.prepare.outputs.tag }}.zip`（纯静态部署，复用统一 `Hypera.Web.UI`、浏览器内编译/运行与 IndexedDB 离线存档）
           - **校验和 / チェックサム**: `SHA256SUMS.txt`
 
           ### 许可证 / ライセンス

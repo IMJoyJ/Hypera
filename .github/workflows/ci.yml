@@ -80,6 +80,9 @@ jobs:
       - name: Test Hypera.Libretro.Tests
         run: dotnet test tests/Hypera.Libretro.Tests/Hypera.Libretro.Tests.csproj -c Release --verbosity normal
 
+      - name: Test Hypera.Wasm.Tests
+        run: dotnet test tests/Hypera.Wasm.Tests/Hypera.Wasm.Tests.csproj -c Release --verbosity normal
+
       - name: Smoke check CLI version
         shell: bash
         run: |
@@ -179,3 +182,26 @@ jobs:
           -f net10.0-android
           -c Release
           -p:AndroidSdkDirectory="${ANDROID_HOME:-$HOME/android-sdk}"
+
+  build-wasm:
+    name: Build WASM SDK & Offline PWA
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Setup .NET 10 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: "10.0.x"
+
+      - name: Install WebAssembly workload
+        run: dotnet workload install wasm-tools
+
+      - name: Build Hypera.Wasm (Headless Worker SDK)
+        run: dotnet build src/Hypera.Wasm/Hypera.Wasm.csproj -c Release
+
+      - name: Build Hypera.Web.Wasm (Blazor WASM Offline PWA)
+        run: dotnet build src/Hypera.Web.Wasm/Hypera.Web.Wasm.csproj -c Release

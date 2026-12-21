@@ -79,6 +79,8 @@
 | `hypera-server-<ver>-<rid>.zip` / `.tar.gz` | Windows (`x64`)、Linux (`x64`/`arm64`)、macOS (`arm64`) | `Hypera.Server` マルチユーザー Web ホストサーバー（既定待受 `0.0.0.0:5080`、SQLite 永続化） |
 | `hypera-maui-<ver>-win-x64.zip` | Windows x64 | `Hypera.Maui` ローカルデスクトップクライアント（Unpackaged 形式、ログイン不要のローカルライブラリ管理＆プレイ） |
 | `hypera-maui-<ver>-android.apk` | Android 7.0+ (API 24+) | `Hypera.Maui` Android ローカルクライアント APK |
+| `hypera-wasm-sdk-<ver>.zip` | モダンブラウザ（ES Module + Web Worker） | `Hypera.Wasm` ヘッドレス Worker ランタイム＆ `@hypera/wasm` JS/TS SDK（`.d.ts`、OPFS/File ページング `.hep` マウント、Skia PNG/RGBA 出力、WebAudio/IndexedDB ヘルパー同梱） |
+| `hypera-web-pwa-<ver>.zip` | モダンブラウザ（デスクトップ／モバイル PWA） | `Hypera.Web.Wasm` 静的配信オフライン PWA クライアント（共通 `Hypera.Web.UI` を 100% 再利用し、ブラウザ内 `.zip` コンパイル／`.hep` 即時起動と IndexedDB セーブ永続化に対応） |
 
 ---
 
@@ -98,8 +100,12 @@
 | [`src/Hypera.Mcp`](src/Hypera.Mcp) | `net10.0` (`hypera-mcp`) | ヘッドレス対話プレイおよび自動 QA 向け stdio MCP サーバー（セッション・スクリーンショット・変数検査・`.hss` スナップショット・ログ出力の 14 ツールを提供） |
 | [`src/Hypera.Views.WinForms`](src/Hypera.Views.WinForms) | `net10.0-windows10.0.19041.0` | 高 DPI 対応 WinForms ホストコントロール `HyperaSkiaControl`（`Hypera.Input`・Win32 XInput・IME 変換ガード・Skia フォーカス／OSK オーバーレイ統合） |
 | [`src/Hypera.Views.Wpf`](src/Hypera.Views.Wpf) | `net10.0-windows10.0.19041.0` | 高 DPI 対応 WPF ホストコントロール `HyperaSkiaElement`（`Hypera.Input`・Win32 XInput・マウスホバー判定・Skia フォーカス／OSK オーバーレイ統合） |
+| [`src/Hypera.Platform.Abstractions`](src/Hypera.Platform.Abstractions) | `net10.0` (`Hypera.Platform.Abstractions.dll`) | EF Core / SQLite 非依存のドメインモデル＆サービス契約層（`IAuthService`・`IAppCatalogService`・`IPackagePipelineService`・`IRuntimeSessionManager`・`WebAudioTracker` 等）。`Hypera.Web.UI`・サーバー・MAUI・WASM 共通基盤 |
 | [`src/Hypera.Platform`](src/Hypera.Platform) | `net10.0` (`Hypera.Platform.dll`) | アプリカタログ、バージョン系列とアルゴリズム β 自動バージョン選択、並列 `.zip`→`.hep` コンパイル審査パイプライン、バイナリハッシュ評価、隔離セーブ管理、ユーザー入力設定永続化、正規 `FocusableTargetDto` / `IOskCandidateEngine`、共有バイトコードセッション管理（EF Core SQLite） |
+| [`src/Hypera.Wasm.Core`](src/Hypera.Wasm.Core) | `net10.0` (`Hypera.Wasm.Core.dll`, `IsAotCompatible`) | ブラウザ非依存の WASM ランタイムコア＆プロトコル層：`PagedReadOnlyStream`（有界 LRU ページング `.hep` 読込）・`WasmRuntimeSession`・`WasmSessionRegistry`・STJ ソース生成 `WasmJsonContext`・バイナリエンベロープ |
+| [`src/Hypera.Wasm`](src/Hypera.Wasm) | `net10.0` / `browser-wasm` (WebAssembly SDK) | Dedicated Web Worker ヘッドレスランタイム（`[JSExport]`/`[JSImport]` ＋ SkiaSharp/HarfBuzzSharp SIMD リンク）および依存ゼロの `@hypera/wasm` ES Module SDK（`hypera-wasm.js` / `.d.ts` / `hypera-worker.js`） |
 | [`src/Hypera.Web.UI`](src/Hypera.Web.UI) | `net10.0` (Razor Class Library) | 共通 MudBlazor UI ライブラリ（Slate & Teal テーマ、即時言語切替、論理ビューポート固定 `PlayStage`、`hyperaInput.js` 統一入力、DOM 3 言語 OSK、入力設定画面／ダイアログ、WebAudio 1+10ch 同期、セーブデータ管理） |
+| [`src/Hypera.Web.Wasm`](src/Hypera.Web.Wasm) | `net10.0` / `browser-wasm` (Blazor WASM PWA) | 純クライアントサイドオフライン PWA：`Hypera.Web.UI` を 100% 再利用し、IndexedDB によるカタログ・セーブ・10 スロット `.hss` ステートセーブおよびブラウザ内 `.zip` ビルド／`.hep` 起動を提供 |
 | [`src/Hypera.Server`](src/Hypera.Server) | `net10.0` (ASP.NET Core Blazor Server) | マルチユーザー＆コミュニティ向けホストサーバー（既定 `http://0.0.0.0:5080`、Cookie 認証、審査キュー、ソース／セーブのストリーミングダウンロード） |
 | [`src/Hypera.Maui`](src/Hypera.Maui) | `net10.0-windows10.0.19041.0` / `net10.0-android` | `.NET MAUI Blazor Hybrid` クロスプラットフォーム単体クライアント（`Hypera.Web.UI` と `Hypera.Platform` を共有、ログイン不要のローカル管理者モード、Android プレイ中の `BUTTON_B` / 戻るキー保護） |
 | [`tests/Hypera.Input.Tests`](tests/Hypera.Input.Tests) | `net10.0` (xUnit) | `Hypera.Input` キー解析／競合検証、時間駆動リピータ、円形デッドゾーン、`SceneFocus` 状態機械、3 言語 OSK、`.hime` コーデックおよび C#/JS フォーカス選択一致テスト |
@@ -108,6 +114,7 @@
 | [`tests/Hypera.Packager.Tests`](tests/Hypera.Packager.Tests) | `net10.0-windows10.0.19041.0` (xUnit) | `Hypera.Packager` 引数解析、コンパイルオプション上書き、多言語診断フォーマットおよびヘッドレス `--cli-pack` 回帰テスト |
 | [`tests/Hypera.Mcp.Tests`](tests/Hypera.Mcp.Tests) | `net10.0` (xUnit) | `Hypera.Mcp` セッション管理、CoW 隔離ストレージ、14 MCP ツールおよび `.hss` スナップショット往復テスト |
 | [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 描画、ゲームパッド操作／仮想マウス、B 長押しスキップ、3 言語 OSK／IME ダイアログ、音声および `.hss` シリアライズ回帰テスト |
+| [`tests/Hypera.Wasm.Tests`](tests/Hypera.Wasm.Tests) | `net10.0` (xUnit) | `PagedReadOnlyStream` LRU／境界、`WasmRuntimeSession`／`WasmSessionRegistry`、Skia PNG/RGBA、差分セーブ同期、`.hss`/`.hrp`、インスペクタ／Side Console／OSK およびプロトコル検証テスト |
 
 内部バイナリ形式（`.heb` / `.hep` v1-v2 / `.hss` / `.hrp` レイアウト、命令エンコーディング、Z-order 描画パイプライン）の詳細は [`docs/architecture.md`](docs/architecture.md) を、今後のロードマップおよびネイティブプラグイン／標準ライブラリ設計は [`docs/Roadmap.md`](docs/Roadmap.md) を参照してください。
 
