@@ -231,9 +231,10 @@ public sealed partial class MainForm
         session.Engine.MaxUndoSteps = _undoPref.NormalizedMaxSteps;
 
         _inputPref = InputPreferenceStore.Load(_windowPrefPath);
+        bool hasExplicitUiLanguage = InputPreferenceStore.TryLoadUiLanguage(_windowPrefPath, out string? sessionUiLanguage);
         if (!string.Equals(previousPrefPath, _windowPrefPath, StringComparison.OrdinalIgnoreCase))
         {
-            if (InputPreferenceStore.TryLoadUiLanguage(_windowPrefPath, out string? sessionUiLanguage))
+            if (hasExplicitUiLanguage)
             {
                 StandaloneInputLocalization.SetLanguage(sessionUiLanguage);
             }
@@ -242,6 +243,15 @@ public sealed partial class MainForm
                 sessionWindowTitle is not null)
             {
                 _windowTitlePref = sessionWindowTitle;
+            }
+        }
+
+        if (!hasExplicitUiLanguage)
+        {
+            string? configLang = GameConfigLanguageMapper.MapToUiLanguage(session.GetConfigString(ConfigCode.EmueraLang));
+            if (configLang is not null)
+            {
+                StandaloneInputLocalization.SetLanguage(configLang);
             }
         }
 

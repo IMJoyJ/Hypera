@@ -89,4 +89,23 @@ public sealed class StandaloneWindowTitleTests
             SuiteTestProcessHelper.ForceDeleteDirectory(tempDir);
         }
     }
+
+    [Theory]
+    [InlineData("ja", "ja")]
+    [InlineData("ja-JP", "ja")]
+    [InlineData("Japanese", "ja")]
+    [InlineData("en", "en")]
+    [InlineData("en-US", "en")]
+    [InlineData("ENGLISH", "en")]
+    [InlineData("zh", "zh-CN")]
+    [InlineData("zh-CN", "zh-CN")]
+    [InlineData("zh-Hans", "zh-CN")]
+    [InlineData("chinese", "zh-CN")]
+    [InlineData("", null)]
+    [InlineData("   ", null)]
+    [InlineData("fr-FR", null)]
+    public void MapGameConfigUiLanguage_NormalizesSupportedCodesAndIgnoresUnknown(string raw, string? expected)
+    {
+        Assert.Equal(expected, GameConfigLanguageMapper.MapToUiLanguage(raw));
+    }
 }

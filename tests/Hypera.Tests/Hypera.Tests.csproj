@@ -23,5 +23,6 @@
     <Compile Include="..\..\src\Hypera.Cli\ResourceLimitPromptHelper.cs" Link="Hosts\ResourceLimitPromptHelper.cs" />
     <Compile Include="..\..\src\Hypera.Standalone\StandaloneSaveStateController.cs" Link="Hosts\StandaloneSaveStateController.cs" />
     <Compile Include="..\..\src\Hypera.Standalone\WindowTitlePreference.cs" Link="Hosts\WindowTitlePreference.cs" />
+    <Compile Include="..\..\src\Hypera.Standalone\GameConfigLanguageMapper.cs" Link="Hosts\GameConfigLanguageMapper.cs" />
   </ItemGroup>
 </Project>

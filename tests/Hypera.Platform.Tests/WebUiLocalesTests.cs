@@ -45,7 +45,7 @@ public sealed class WebUiLocalesTests
             List<string> inputKeys = ReadResourceKeys(inputAsm, $"Hypera.Input.Locales.{code}.json");
             List<string> webKeys = ReadResourceKeys(webUiAsm, $"Hypera.Web.UI.Locales.{code}.json");
 
-            Assert.Equal(299, coreKeys.Count);
+            Assert.Equal(300, coreKeys.Count);
             Assert.Equal(145, inputKeys.Count);
             Assert.Equal(426, webKeys.Count);
             webKeysByLocale[code] = webKeys;
@@ -66,7 +66,7 @@ public sealed class WebUiLocalesTests
             var union = new HashSet<string>(coreKeys, StringComparer.Ordinal);
             union.UnionWith(inputKeys);
             union.UnionWith(webKeys);
-            Assert.Equal(870, union.Count);
+            Assert.Equal(871, union.Count);
 
             foreach (string key in union)
             {

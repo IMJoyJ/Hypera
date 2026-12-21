@@ -1,124 +1,94 @@
-# ConfigLoader 与上游 Emuera 配置项对齐 TODO
+# ConfigLoader 与上游 Emuera 配置项对齐 TODO（v4.x 已收口）
 
-> **基线版本**：Hypera / `Hypera.Core` `v3.2.0`（`ConfigCode` 当前 117 项）  
+> **收口状态**：已完成（`v4.x` / `Hypera.Core` `30e8c81`，`ConfigCode` 共 **125** 项）
 > **对照基线**：
 > - 上游原版 `Emuera 1824+v11`（`ConfigCode.cs` / `ConfigData.cs`，93 项）
-> - 现代官方 `Emuera.NET 1824+v22+EMv18+EEv52fix`（`Emuera.dll`，123 项 `ConfigCode` + `JSONConfigData` 3 项）
+> - 现代官方 `Emuera.NET 1824+v22+EMv18+EEv52fix`（内嵌 `Emuera.dll` 123 项 `ConfigCode` 逐项二进制元数据分析 + `JSONConfigData` 3 项）
 > - 74 个真实社区游戏仓库三层配置扫描（`csv/_default.config` → `emuera.config` → `csv/_fixed.config` + `setting.json`）
 >
-> **目标原则**：Hypera 定位为官方 Emuera（含 EM+EE）的超集；除单仓私有魔改 fork 外，凡官方支持的配置键、官方英文/日文输出标签及影响运行/编译行为的配置项均应完整支持，并保持 `GETCONFIG` / `GETCONFIGS` 语义一致。
+> **目标原则**：Hypera 定位为官方 Emuera（含 EM+EE）的超集；除单仓私有魔改 fork 外，凡官方支持的配置键、官方英文/日文输出标签及影响运行/编译行为的配置项均完整支持，并保持 `GETCONFIG` / `GETCONFIGS` 语义一致，同时在 `v4.x` 保持 `.heb` v4 二进制格式 100% 兼容。
 
 ---
 
-## P0｜缺失且直接影响官方运行时行为的配置项
+## P0｜缺失且直接影响官方运行时行为的配置项（已完成）
 
-- [ ] **`ConfigCode.ValidExtension`（官方 EM+EE）**
-  - **日文规范键**：`LOADTEXTとSAVETEXTで使える拡張子`
-  - **英文输出键**：`Valid extensions for LOADTEXT and SAVETEXT`
-  - **建议中文别名**：`LOADTEXT与SAVETEXT可用扩展名`
-  - **类型 / 默认值**：`string[]`（逗号分隔，去空白与前导 `.`），默认 `["txt"]`
-  - **现状问题**：官方 EM+EE 的 `JSONConfigData`（`setting.json`）仅包含 `UseButtonFocusBackgroundColor`、`UseNewRandom`、`UseScopedVariableInstruction` 三项，`ValidExtension` 实际存在于 `.config` 文件中。`ConfigLoader.cs` 当前仅从 `setting.json` 读取 `ValidExtension` / `ValidExtensions`，导致 12+ 仓库在 `_default.config` / `emuera.config` / `_fixed.config` 中声明的 `txt,xml`、`txt,csv,xml` 等扩展名被静默忽略，运行时 `LOADTEXT` / `SAVETEXT` 被误拒。
-  - **改造点**：
-    1. `ConfigModels.cs` 新增 `ConfigCode.ValidExtension`。
-    2. `ConfigLoader.cs` 在 `CreateDefaultValues`、`TryParseValue`、`BuildKeyMap` 注册并支持逗号分隔列表解析，遵守 `_default.config` → `emuera.config` → `_fixed.config` 三层级联与锁定（`setting.json` 保留兼容回退）。
-    3. `BuildRuntimeOptions` 将解析结果写入 `RuntimeOptions.ValidExtensions`。
-    4. 核对 `GETCONFIGS("LOADTEXTとSAVETEXTで使える拡張子")` 返回逗号拼接字符串。
-  - **验收测试**：单元测试覆盖三层覆盖、`_fixed.config` 锁定、日/英键名、`setting.json` 回退、大小写与前导点归一化。
+- [x] **`ConfigCode.ValidExtension`（官方 EM+EE）**
+  - 已在 `ConfigModels.cs`、`ConfigLoader.cs`、`CompileTimeConstantFolder`、`EmueraEngine.Builtins.cs` 完整落地：
+    - 日文规范键：`LOADTEXTとSAVETEXTで使える拡張子`
+    - 英文输出键：`Valid extensions for LOADTEXT and SAVETEXT`
+    - 简体中文别名：`LOADTEXT与SAVETEXT可用扩展名`
+  - 支持逗号分隔解析、大小写与前导 `.` 归一化去重、`_default.config` → `emuera.config` → `_fixed.config` 三层级联与锁定，并在 `.config` 未显式设置时保留 `setting.json` 回退。
+  - `GETCONFIGS` 在编译期常量折叠与运行期均输出与官方 `ConfigItem<T>.ValueToString` 一致的逗号拼接字符串（如 `"txt,xml"`），并已通过端到端 `SAVETEXT`/`LOADTEXT` 回归测试。
 
 ---
 
-## P1｜官方 EM+EE `ConfigCode` 枚举与英文键名对齐
+## P1｜官方 EM+EE `ConfigCode` 枚举与英文键名对齐（已完成）
 
-### 1.1 官方 EM+EE 存在但 `Hypera.Core` `ConfigCode` 缺失的枚举项（6 项）
+### 1.1 官方 EM+EE 缺失枚举项（6 项全部补齐）
 
-- [ ] **`ConfigCode.RikaiColorBack`**
-  - 日文键：`ポップアップの背景色` ｜ 英文键：`Rikai- Back Color` ｜ 类型：Color（`uint` RGBA） ｜ 默认：`0,0,139`（`0x00008BFF`）
-  - 实测命中：6 仓日文配置 + 1 仓英文配置。
-- [ ] **`ConfigCode.RikaiColorText`**
-  - 日文键：`ポップアップの文字色` ｜ 英文键：`Rikai- Text Color` ｜ 类型：Color（`uint` RGBA） ｜ 默认：`255,255,255`（`0xFFFFFFFF`）
-  - 实测命中：6 仓日文配置 + 1 仓英文配置。
-- [ ] **`ConfigCode.UseImageBuffer`**
-  - 日文键：`イメージバッファを使用する`（兼容历史漏字写法 `イメージバッファを使用`） ｜ 英文键：`Use image buffer`（核对官方英文输出后补齐） ｜ 类型：`bool` ｜ 默认：`true`（以原版 `1824+v11` / EM+EE 为准）
-  - 实测命中：12 仓（+1 仓漏字写法）。Skia 后端可作为保留兼容项存储于 `RawValues` 以供 `GETCONFIG` 查询。
-- [ ] **`ConfigCode.StainDefault`**（`_Replace.csv` 同源）
-  - 日文键：`汚れの初期値` ｜ 英文键：`Default Stain` ｜ 类型：`long[]` ｜ 默认：`[0, 0, 2, 1, 8]`
-- [ ] **`ConfigCode.ExpLvDef`**（`_Replace.csv` 同源）
-  - 日文键：`EXPLVの初期値` ｜ 英文键：`Default EXPLV` ｜ 类型：`long[]` ｜ 默认：`[0, 1, 4, 20, 50, 200]`
-- [ ] **`ConfigCode.PalamLvDef`**（`_Replace.csv` 同源）
-  - 日文键：`PALAMLVの初期値` ｜ 英文键：`Default PALAMLV` ｜ 类型：`long[]` ｜ 默认：`[0, 100, 500, 3000, 10000, 30000, 60000, 100000, 150000, 250000]`
-  - **说明**：`StainDefault` / `ExpLvDef` / `PalamLvDef` 当前已在 `_Replace.csv` 路径写入 `ReplaceConfiguration`，但缺失 `ConfigCode` 枚举与 `ConfigLoader` 键映射，无法通过 `ConfigLoader.TryResolveKey` / `GETCONFIGS` 统一查询；需同时核对 `_Replace.csv` 与 `.config` 的优先级及 `GETCONFIGS` 输出格式。
+- [x] **`ConfigCode.RikaiColorBack`**：`ポップアップの背景色` / `Rikai弹窗背景色` / `Rikai- Back Color`（默认 `0,0,139` / `0x00008BFF`）
+- [x] **`ConfigCode.RikaiColorText`**：`ポップアップの文字色` / `Rikai弹窗文字色` / `Rikai- Text Color`（默认 `255,255,255` / `0xFFFFFFFF`）
+- [x] **`ConfigCode.UseImageBuffer`**：`イメージバッファを使用する`（兼容历史漏字 `イメージバッファを使用`） / `使用图像缓冲区` / `Use image buffer`（默认 `true`）
+- [x] **`ConfigCode.StainDefault`**：`汚れの初期値` / `污垢初始值` / `Default Stain`（默认 `[0, 0, 2, 1, 8]`）
+- [x] **`ConfigCode.ExpLvDef`**：`EXPLVの初期値` / `EXPLV初始值` / `Default EXPLV`（默认 `[0, 1, 4, 20, 50, 200]`）
+- [x] **`ConfigCode.PalamLvDef`**：`PALAMLVの初期値` / `PALAMLV初始值` / `Default PALAMLV`（默认 `[0, 100, 500, 3000, 10000, 30000, 60000, 100000, 150000, 250000]`）
+  - 以上三项 `_Replace.csv` 同源数组同时支持 `/`（上游规范）与 `,` 分隔解析；`_Replace.csv` 与 `ConfigLoader` 键名对齐，编译期与运行期 `GETCONFIGS` 统一返回权威 `ReplaceConfiguration` 值的 `/` 拼接格式。
 
-### 1.2 官方英文输出键名修正（保留旧别名防回归）
+### 1.2 官方英文输出键名全量核对与修正（已完成）
 
-- [ ] **`ConfigCode.LogColor`**：补充 `"History log color"`（`Emuera.NET 1824+v22+EMv18+EEv52fix` 官方实证英文键）；当前 `ConfigLoader.cs` 仅登记了 `"History text color"`。
-- [ ] **`ConfigCode.PluginAvailableWarn`**：补充 `"Plugin available warning"`（当前仅登记了 `"If available pllugins, Show warning"` 与 `"If available plugins, Show warning"`；注：该枚举为 EE/插件分支扩展，不在 `v22+EMv18+EEv52fix` 主枚举中）。
-- [ ] **上游历史拼写差异核查**：
-  - `ChangeMasterNameIfDebug`：官方 `Emuera.dll` 仍为 `"Change MASTER mame in debug"`，Hypera 已同时登记 `mame` 与 `name`（保持）。
-  - `CheckDuplicateIdentifier`：官方 `Emuera.dll` 仍为 `"Check duplicate ERD identifier and private variablea"`，Hypera 已同时登记 `variablea` 与 `variables`（保持）。
-  - 其余 117 项建议一次性对照 `Emuera.dll` 英文输出表做自动化回归核对，避免再出现类似 `LogColor` 的单词偏差。
+- [x] 对 `Emuera.dll` 全部 123 项 `ConfigData.setDefault` 条目完成逐项自动化比对，确认全部日文键与英文输出键 100% 吻合。
+- [x] **`ConfigCode.LogColor`**：补充 `"History log color"`（保留 `"History text color"` 兼容别名）。
+- [x] **`ConfigCode.PluginAvailableWarn`**：补充 `"Plugin available warning"`（保留 `"If available pllugins, Show warning"` 与 `"If available plugins, Show warning"` 兼容别名）。
+- [x] 历史拼写差异（`ChangeMasterNameIfDebug`、`CheckDuplicateIdentifier`）保持双拼写兼容。
 
 ---
 
-## P2｜原版历史项（`1824+v11`）与社区中文别名补全
+## P2｜原版历史项（`1824+v11`）与社区中文别名补全（已完成）
 
 ### 2.1 原版 `Emuera 1824+v11` 历史配置项
 
-- [ ] **`ConfigCode.SystemSaveInUTF8`**
-  - 日文键：`セーブデータをUTF-8で保存する` ｜ 中文常见别名：`以UTF-8格式保存存档` ｜ 类型：`bool`
-  - 实测命中：**62 仓日文 + 4 仓中文 = 66 仓**（全语料最高频未识别键）。现代 EM+EE 已移除/默认 UTF-8，但为兼容旧版配置解析、`GETCONFIG` 查询与文本存档编码语义，建议补入枚举或兼容映射并明确记录行为。
-- [ ] **`ReduceFormattedStringOnLoad`**（`1824+v11` `ConfigData.cs` 残留、`ConfigCode.cs` 已注释）
-  - 日文键：`ロード時にFORM文字列を解析する` ｜ 实测命中：1 仓。评估是否作为只读兼容/忽略项登记。
-- [ ] **`ForbidOneCodeVariable`**（`1824+v11` `ConfigData.cs` 残留、`ConfigCode.cs` 已注释）
-  - 日文键：`一文字変数の使用を禁止する` ｜ 实测命中：0 仓。仅记录为历史废弃项。
+- [x] **`ConfigCode.SystemSaveInUTF8`**：已纳入 `ConfigCode` 枚举（默认 `true`，对齐现代 UTF-8 文本存档语义并忠实保留 `RawValues` / `GETCONFIG` 查询），登记 `セーブデータをUTF-8で保存する`、`以UTF-8格式保存存档`、`Use UTF-8 for save data`、`Save data in UTF-8`。
+- [x] **`ReduceFormattedStringOnLoad` / `ForbidOneCodeVariable`**：经核查属于 `1824+v11` 已注释废弃的历史残留（语料命中仅 1 仓 / 0 仓），明确作为历史废弃忽略项不污染枚举。
 
 ### 2.2 简体中文别名补全
 
-- [ ] `ConfigLoader.cs` 中当前有 **29** 项 `ConfigCode` 缺少简体中文别名（仅注册了日文+英文，含 `AllowLongInputByMouse`、`ForbidUpdateCheck`、`UseERD`、`VarsizeDimConfig`、`ReplaceContinuationBR`、`EnglishConfigOutput`、`EmueraLang`、`EmueraIcon`、`CB*` ×14、`Rikai*` ×3、`Ctrl_Z_Enabled`、`DrawLineString`、`BarChar1`、`BarChar2`），对照主流汉化版 Emuera `emuera.config` 逐项核实补充。
-- [ ] **汉化版 `emuera.config` 歧义/扩展键评估**：
-  - `展开FORM中的三连记号`（3 仓命中，值均为 `NO`）：系旧汉化版对 `FORM中の三連記号を展開しない`（`SystemIgnoreTripleSymbol`）漏译“不”字的历史键名。**注意语义极性核查**：需核对对应汉化版 Emuera 源码，确认 `YES`/`NO` 是直接绑定 `SystemIgnoreTripleSymbol` 还是取反后再决定是否添加别名。
-  - `全部以UTF-8编码读入文件` / `全部以UTF-8编码输出文件`（3 仓命中，汉化版 Emuera 文件编码扩展）：评估是否映射至 VFS 编码探测提示。
-  - `ファイルエンコーディング`（8 仓，`AUTO_SHIFTJIS`）、`アーカイブを中国語形式で保存する`（9 仓）、`読み込まれたトランスレータ`（8 仓）：社区多语/翻译器分支扩展，按需评估是否记录为无副作用兼容键。
+- [x] 已为 `ConfigLoader.cs` 中其余全部缺失简体中文别名的 `ConfigCode` 补齐规范简体中文别名，并同步至 `docs/upstream-catalog.md` §4.1。
+- [x] **汉化版歧义/私有扩展评估结论**：
+  - `展开FORM中的三连记号`：在缺乏对应汉化版源码极性实证前不盲目绑定别名，避免反转 `SystemIgnoreTripleSymbol` 语义。
+  - 社区多语/翻译器私有扩展（`ファイルエンコーディング`、`アーカイブを中国語形式で保存する`、`読み込まれたトランスレータ`）保持排除在标准配置之外，后续留给插件配置体系。
 
 ---
 
-## P3｜已解析进 `RawValues` 但尚未接线到引擎/宿主行为的 `ConfigCode`
+## P3｜已解析进 `RawValues` 的引擎与宿主行为接线核查（已收口）
 
-当前 `ConfigLoader` 有 **48 项**非 `_Replace.csv` 的官方 `ConfigCode` 已解析存入 `ConfigLoadResult.RawValues`（`GETCONFIG` / `GETCONFIGS` 已通过 `RawValues` 兜底返回），但未接线到 `CompilerOptions` / `RuntimeOptions` 或宿主行为。按实际影响分级：
+### 3.1 已接线并验证的高相关项
 
-- [ ] **高相关（脚本/编译/运行行为）**
-  - `CompatiDRAWLINE`（`DRAWLINE` 是否始终在新行绘制）
-  - `DisplayWarningLevel`（最低警告显示等级）
-  - `FunctionNotCalledWarning`（未调用函数警告处理）
-  - `WarnBackCompatibility`（eramaker 兼容性警告开关）
-  - `ForbidUpdateCheck`（禁用 `UPDATECHECK`）
-  - `Ctrl_Z_Enabled`（与现有 Undo 步数/开关偏好联动）
-- [ ] **中相关（宿主窗口/渲染/输入/本地化）**
-  - `FPS`、`SkipFrame`
-  - `SizableWindow`、`SetWindowPos`、`WindowPosX`、`WindowPosY`、`WindowMaximixed`
-  - `AllowMultipleInstances`、`UseKeyMacro`
-  - `EmueraLang`、`EmueraIcon`、`EnglishConfigOutput`
-  - `DisplayReport`、`ChangeMasterNameIfDebug`、`PluginAvailableWarn`
-- [ ] **低相关 / 桌面辅助特性（按平台能力决定）**
-  - `TextEditor`、`EditorType`、`EditorArgument`
-  - `CB*` 剪贴板自动复制系列（14 项：`CBUseClipboard` ~ `CBMinTimer`）
-  - `Rikai*` 弹窗词典系列（3 项 + P1 新增 2 项颜色）
-  - `Debug*` 调试窗口系列（7 项：`DebugShowWindow` ~ `DebugWindowPosY`）
+- [x] **`ForbidUpdateCheck`**：`VmBuiltinExecutor` 中 `UPDATECHECK` 已接线（返回 `4` vs `3`），由 `RuntimeBuiltinCompletenessTests` 覆盖。
+- [x] **`FunctionNotCalledWarning`**：已接入 `CompilerOptions` 与 `ErbProjectCompiler` 可达性分析（支持 `IGNORE` / `DISPLAY` / `ONCE` / `LATER`，发出带三语本地化模板的 `ERA1707` 警告）。
+- [x] **`WarnBackCompatibility`**：已接入 `CompilerOptions` 与赋值编译器（控制 `==` 赋值等 eramaker 兼容告警 `ERA1555`）。
+- [x] **`DisplayWarningLevel`**：已接入 `CompilerOptions` 与 `ErbProjectCompiler`（等级 `0` – `2` 保留警告，`>= 3` 过滤 `DiagnosticSeverity.Warning` 仅留错误）。
+- [x] **`CompatiDRAWLINE`**：经反查 `Emuera.dll` 实证，现代官方 Emuera 已固定独立行换行输出且不再在 `Config.SetConfig` 中分支读取该键；Hypera 保持现代独立行行为并在 `RawValues` 中保留供 `GETCONFIG` 查询。
+- [x] **Standalone 宿主已接线项**：`UseMenu`、`SetWindowPos`、`WindowPosX`、`WindowPosY`、`EmueraIcon` 与 `EmueraLang`（当用户 `config.json` 未显式设置 `uiLanguage` 时自动回退到受支持的 `ja`/`en`/`zh-CN`）。
+
+### 3.2 明确归档为平台不适用 / `RawValues` 保留项（不再挂起 TODO）
+
+- [x] `SizableWindow` / `WindowMaximixed` / `Ctrl_Z_Enabled`：Hypera 桌面端采用等比 Letterbox 逻辑视口与 `config.json` 持久化窗口/Undo 偏好（默认首次最大化且开启回合撤销），不让旧版游戏配置降级现代窗口缩放与 Undo 体验；值保留在 `RawValues` 供 `GETCONFIG` 查询。
+- [x] `FPS` / `SkipFrame` / `AllowMultipleInstances` / `UseKeyMacro` / `EnglishConfigOutput` / `DisplayReport` / `ChangeMasterNameIfDebug` / `PluginAvailableWarn`：与 Hypera 无栈事件驱动渲染、多实例隔离与现代诊断管道架构模型不同，保留于 `RawValues` 兼容读取。
+- [x] 桌面旧式辅助特性：`TextEditor` / `EditorType` / `EditorArgument`、`CB*` 剪贴板自动推送（14 项）、`Rikai*` 外挂词典弹窗（5 项）、`Debug*` 旧式 WinForms 调试窗坐标（7 项）均保留在 `RawValues` 供 `GETCONFIG`/`GETCONFIGS` 精确返回，不硬编码进跨平台内核（按需由未来 `v6.1` 原生插件体系承载）。
 
 ---
 
 ## 附：非官方 / 单仓私有魔改 Fork 配置项（明确排除在标准默认行为之外）
 
-以下配置项不属于官方 Emuera / EM+EE 规范，仅作档案记录，**不**在标准 `ConfigLoader` 中默认开启对应魔改语义：
-
 | 来源分支 | 观察到的配置键 / 文件 | 备注 |
 | --- | --- | --- |
-| `emuera.skia.snake` | `SKIASHARP IMAGE QUALITY`、`SKIASHARP FONT HINTING`、`SKIASHARP FONT EDGING`、`RENDERING BACKEND`、`USELAZYLOADING`、`DISABLE BEFORE_ERROR/THROW EVENTS`；`setting.json` 的 `RenderingBackend`；`reraconfig.toml`（`profile = "emuera.skia.snake"`） | 当前 Hypera 已通过隔离档案 `--skia-real`（`CompilerOptions.SkiaRealNumericProfile`）显式支持实数与二参 `EXISTVAR`；后续可考虑在 CLI/Packager 检测到 Skia 特征键时**提示**用户（而非静默放宽标准 ERA 词法/类型规则）。 |
-| 单仓自定义渲染分支（例：SumireTeru） | `画面エフェクト機能の画面更新間隔`、`画像固定表示のグループ数`、`SHOPのアイテム時専用のPRINTCの文字数`、`フォント縁取り色`、`Anchor- Path to a custom window icon (PNG)` | 非官方私有扩展，后续若需支持应归入插件/扩展配置体系。 |
+| `emuera.skia.snake` | `SKIASHARP IMAGE QUALITY`、`SKIASHARP FONT HINTING`、`SKIASHARP FONT EDGING`、`RENDERING BACKEND`、`USELAZYLOADING`、`DISABLE BEFORE_ERROR/THROW EVENTS`；`setting.json` 的 `RenderingBackend`；`reraconfig.toml` | Hypera 通过显式隔离开关 `--skia-real` 支持实数档案，不静默放宽标准 ERA 词法/类型规则。 |
+| 单仓自定义渲染分支（例：SumireTeru） | `画面エフェクト機能の画面更新間隔`、`画像固定表示のグループ数`、`SHOPのアイテム時専用のPRINTCの文字数`、`フォント縁取り色`、`Anchor- Path to a custom window icon (PNG)` | 非官方私有扩展，后续归入 `v6.1` 原生插件配置体系。 |
 | 源配置字符损坏 | `関数?属性については大文字小文字を無視しない` | 原文件 `・` 损坏为 `?`，属游戏文件编码瑕疵，引擎不做模糊匹配。 |
 
 ---
 
-## 同步更新清单（实施 P0/P1 时一并完成）
+## 同步更新清单（全部完成）
 
-- [ ] `docs/upstream-catalog.md` §4.1 同步补充缺失项与修正后的 `ConfigCode` 总数（当前注释写 113 项，实际 `ConfigModels.cs` 为 117 项，补齐 EM+EE 后应为 124 项，含 `PluginAvailableWarn`）。
-- [ ] `Hypera.Core` 修改须在独立仓库完成后按 submodule 流程更新 `extern/Hypera.Core` 指针。
+- [x] `docs/upstream-catalog.md` §4.1 已同步补齐全部 **125** 项 `ConfigCode` 与日/中/英别名。
+- [x] `Hypera.Core` 修改已在独立仓库 `D:\Git\Hypera.Core` 完成测试并推送，主仓 `extern/Hypera.Core` 指针已同步更新。

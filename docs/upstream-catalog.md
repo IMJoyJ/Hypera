@@ -875,7 +875,9 @@
 
 ## 4. 配置项、CSV 映射与存档线格式规范 (Wire Formats)
 
-### 4.1 全量配置项目录 (ConfigCode & Aliases)
+### 4.1 全量配置项目录 (ConfigCode & Aliases，共 125 项)
+
+> 完整覆盖现代官方 `Emuera.NET 1824+v22+EMv18+EEv52fix` 全部 **123** 项 `ConfigCode`（含 `ValidExtension`、`UseImageBuffer`、`RikaiColorBack`、`RikaiColorText`、`StainDefault`、`ExpLvDef`、`PalamLvDef`）+ EE 插件扩展 `PluginAvailableWarn` + 经典原版 `1824+v11` 高频兼容项 `SystemSaveInUTF8`。
 
 | 配置枚举 (ConfigCode) | 日语规范键名 (Canonical Key) | 简体中文别名 (Chinese Alias) | 英语显示名 (English Label) | 类型 | 默认值 |
 |---|---|---|---|---|---|
@@ -890,6 +892,7 @@
 | `UseKeyMacro` | キーボードマクロを使用する | **启用键盘宏** | Use keyboard macros | `bool` | `true` |
 | `SizableWindow` | ウィンドウの高さを可変にする | **允许调整窗口高度** | Changeable window height | `bool` | `true` |
 | `TextDrawingMode` | 描画インターフェース | **绘图界面** | Drawing interface | `TextDrawingMode` | `TextDrawingMode.TEXTRENDERER` |
+| `UseImageBuffer` | イメージバッファを使用する（兼容 `イメージバッファを使用`） | **使用图像缓冲区** | Use image buffer | `bool` | `true` |
 | `WindowX` | ウィンドウ幅 | **窗口宽度** | Window width | `int` | `760` |
 | `WindowY` | ウィンドウ高さ | **窗口高度** | Window height | `int` | `480` |
 | `WindowPosX` | ウィンドウ位置X | **窗口X坐标** | Window X position | `int` | `0` |
@@ -902,6 +905,10 @@
 | `FontName` | フォント名 | **字体名称** | Font name | `string` | `"ＭＳ ゴシック"` |
 | `FontSize` | フォントサイズ | **字体大小** | Font size | `int` | `18` |
 | `LineHeight` | 一行の高さ | **每行高度** | Line height | `int` | `19` |
+| `ForeColor` | 文字色 | **文字颜色** | Text color | `Color (uint RGBA)` | `192,192,192` (`0xC0C0C0FF`) |
+| `BackColor` | 背景色 | **背景颜色** | Background color | `Color (uint RGBA)` | `0,0,0` (`0x000000FF`) |
+| `FocusColor` | 選択中文字色 | **选中文字颜色** | Highlight color | `Color (uint RGBA)` | `255,255,0` (`0xFFFF00FF`) |
+| `LogColor` | 履歴文字色 | **历史文字颜色** | History log color（兼容 `History text color`） | `Color (uint RGBA)` | `128,128,128` (`0x808080FF`) |
 | `FPS` | フレーム毎秒 | **每秒帧数** | FPS | `int` | `5` |
 | `SkipFrame` | 最大スキップフレーム数 | **最大SKIP帧数** | Skip frames | `int` | `3` |
 | `ScrollHeight` | スクロール行数 | **滚动行数** | Lines per scroll | `int` | `1` |
@@ -912,7 +919,7 @@
 | `IgnoreUncalledFunction` | 呼び出されなかった関数を無視する | **忽略未被调用过的函数** | Ignore uncalled functions | `bool` | `true` |
 | `FunctionNotFoundWarning` | 関数が見つからない警告の扱い | **函数未找到时的警告处理** | Function is not found warning | `DisplayWarningFlag` | `DisplayWarningFlag.IGNORE` |
 | `FunctionNotCalledWarning` | 関数が呼び出されなかった警告の扱い | **函数未被调用时的警告处理** | Function not called warning | `DisplayWarningFlag` | `DisplayWarningFlag.IGNORE` |
-| `ChangeMasterNameIfDebug` | デバッグコマンドを使用した時にMASTERの名前を変更する | **使用调试指令时改变MASTER的名字** | Change MASTER mame in debug | `bool` | `true` |
+| `ChangeMasterNameIfDebug` | デバッグコマンドを使用した時にMASTERの名前を変更する | **使用调试指令时改变MASTER的名字** | Change MASTER mame in debug（兼容 `Change MASTER name in debug`） | `bool` | `true` |
 | `ButtonWrap` | ボタンの途中で行を折りかえさない | **不对按钮行折返换行** | Button wrapping | `bool` | `false` |
 | `SearchSubdirectory` | サブディレクトリを検索する | **检索子目录** | Search subfolders | `bool` | `false` |
 | `SortWithFilename` | 読み込み順をファイル名順にソートする | **按文件名顺序读取** | Sort filenames | `bool` | `false` |
@@ -934,44 +941,48 @@
 | `SystemAllowFullSpace` | 全角スペースをホワイトスペースに含める | **使用全角空格填充空白区域** | Whitespace includes full-width space | `bool` | `true` |
 | `CompatiLinefeedAs1739` | ver1739以前の非ボタン折り返しを再現する | **重现ver1739前的非按钮折返** | Reproduce wrapping behavior like in pre ver1739 | `bool` | `false` |
 | `useLanguage` | 内部で使用する東アジア言語 | **内部使用东亚语言** | Default ANSI encoding | `UseLanguage` | `UseLanguage.JAPANESE` |
-| `AllowLongInputByMouse` | ONEINPUT系命令でマウスによる2文字以上の入力を許可する | - | Allow long input by mouse for ONEINPUT | `bool` | `false` |
+| `AllowLongInputByMouse` | ONEINPUT系命令でマウスによる2文字以上の入力を許可する | **允许ONEINPUT系命令通过鼠标输入多字符** | Allow long input by mouse for ONEINPUT | `bool` | `false` |
 | `CompatiCallEvent` | イベント関数のCALLを許可する | **允许CALL调用事件函数** | Allow CALL on event functions | `bool` | `false` |
 | `CompatiSPChara` | SPキャラを使用する | **使用SP角色** | Allow SP characters | `bool` | `false` |
 | `SystemSaveInBinary` | セーブデータをバイナリ形式で保存する | **以二进制形式保存存档** | Use the binary format for saving data | `bool` | `false` |
+| `SystemSaveInUTF8` | セーブデータをUTF-8で保存する | **以UTF-8格式保存存档** | Use UTF-8 for save data（兼容 `Save data in UTF-8`） | `bool` | `true` |
 | `CompatiFuncArgOptional` | ユーザー関数の全ての引数の省略を許可する | **用户函数允许省略全部参数** | Allow arguments omission for user functions | `bool` | `false` |
 | `CompatiFuncArgAutoConvert` | ユーザー関数の引数に自動的にTOSTRを補完する | **用户参数自动补充TOSTR** | Auto TOSTR conversion for user function arguments | `bool` | `false` |
 | `SystemIgnoreTripleSymbol` | FORM中の三連記号を展開しない | **不展开FORM中的三连记号** | Do not process triple symbols inside FORM | `bool` | `false` |
 | `TimesNotRigorousCalculation` | TIMESの計算をeramakerにあわせる | **TIMES的计算符合eramaker规范** | Imitate behavior for TIMES | `bool` | `false` |
 | `SystemNoTarget` | キャラクタ変数の引数を補完しない | **禁用角色变量的参数自动补全** | Do not auto-complete arguments for character variables | `bool` | `false` |
 | `SystemIgnoreStringSet` | 文字列変数の代入に文字列式を強制する | **字符串变量赋值时强制使用字符串** | String variable assignment on valid with string expression | `bool` | `false` |
-| `ForbidUpdateCheck` | UPDATECHECKを許可しない | - | Disallow UPDATECHECK | `bool` | `false` |
-| `UseERD` | ERD機能を利用する | - | Use ERD | `bool` | `true` |
-| `VarsizeDimConfig` | VARSIZEの次元指定をERD機能に合わせる | - | Imitate ERD to VARSIZE dimension specification | `bool` | `false` |
-| `CheckDuplicateIdentifier` | ERDで定義した識別子とローカル変数の重複を確認する | - | Check duplicate ERD identifier and private variablea | `bool` | `false` |
-| `ReplaceContinuationBR` | 行連結の改行コードの置換文字列 | - | String of replacing new line code inside continuation | `string` | `"\" \""` |
-| `PluginAvailableWarn` | 外部プラグインが有効時に警告を表示する | - | If available pllugins, Show warning | `bool` | `true` |
-| `ZipSaveData` | セーブデータを圧縮して保存する | - | Compress save data | `bool` | `false` |
-| `EnglishConfigOutput` | CONFIGファイルの内容を英語で保存する | - | Output English items in the config file | `bool` | `false` |
-| `EmueraLang` | Emueraの表示言語 | - | Emuera interface language | `string` | `string.Empty` |
-| `EmueraIcon` | Emueraのアイコンのパス | - | Path to a custom window icon | `string` | `string.Empty` |
-| `CBUseClipboard` | 表示したテキストをクリップボードにコピーする | - | Clipboard- Copy text to Clipboard during Game | `bool` | `false` |
-| `CBIgnoreTags` | テキスト中の<>タグを無視する | - | Clipboard- ignore <> tags in text | `bool` | `false` |
-| `CBReplaceTags` | <>を次の文で置き換える | - | Clipboard- Replace <> with this | `string` | `"."` |
-| `CBNewLinesOnly` | 新しい行のみコピーする | - | Clipboard- Show new lines only | `bool` | `true` |
-| `CBClearBuffer` | 画面のリフレッシュ時にクリップボードとバッファを消去する | - | Clipboard- Clear Buffer when game clears screen | `bool` | `false` |
-| `CBTriggerLeftClick` | 左クリックをトリガーにする | - | Clipboard- LeftClick Trigger | `bool` | `true` |
-| `CBTriggerMiddleClick` | ホイールクリックをトリガーにする | - | Clipboard- MiddleClick Trigger | `bool` | `false` |
-| `CBTriggerDoubleLeftClick` | ダブルクリックをトリガーにする | - | Clipboard- Double Left Click Trigger | `bool` | `false` |
-| `CBTriggerAnyKeyWait` | WAITをトリガーにする | - | Clipboard- AnyKey Wait Trigger | `bool` | `false` |
-| `CBTriggerInputWait` | INPUTをトリガーにする | - | Clipboard- Wait for Input Trigger | `bool` | `true` |
-| `CBMaxCB` | クリップボードに貼り付ける行数 | - | Clipboard- Length of Clipboard | `int` | `25` |
-| `CBBufferSize` | 総バッファサイズ | - | Clipboard- Buffer Size | `int` | `300` |
-| `CBScrollCount` | スクロールの行数 | - | Clipboard- Scrolled Lines per Key | `int` | `5` |
-| `CBMinTimer` | クリップボードの更新間隔(ミリ秒) | - | Clipboard- min time between pastes | `int` | `800` |
-| `RikaiEnabled` | Rikaichanを使用する | - | Rikai- Enabled | `bool` | `false` |
-| `RikaiFilename` | Rikaichanのファイルパス | - | Rikai- Dictionary Filename | `string` | `"Emuera-Rikai-edict.txt-eucjp"` |
-| `RikaiUseSeparateBoxes` | 翻訳中の語句を強調表示する | - | Rikai- Use Separate Boxes | `bool` | `true` |
-| `Ctrl_Z_Enabled` | Ctrl-Zで元に戻す機能を有効にする | - | Enable undo with ctrl-z | `bool` | `false` |
+| `ForbidUpdateCheck` | UPDATECHECKを許可しない | **禁止UPDATECHECK** | Disallow UPDATECHECK | `bool` | `false` |
+| `UseERD` | ERD機能を利用する | **启用ERD功能** | Use ERD | `bool` | `true` |
+| `VarsizeDimConfig` | VARSIZEの次元指定をERD機能に合わせる | **VARSIZE维度指定符合ERD规范** | Imitate ERD to VARSIZE dimension specification | `bool` | `false` |
+| `CheckDuplicateIdentifier` | ERDで定義した識別子とローカル変数の重複を確認する | **检查ERD标识符与局部变量的重复** | Check duplicate ERD identifier and private variablea（兼容 `...variables`） | `bool` | `false` |
+| `ReplaceContinuationBR` | 行連結の改行コードの置換文字列 | **行连接换行符替换字符串** | String of replacing new line code inside continuation | `string` | `"\" \""` |
+| `ValidExtension` | LOADTEXTとSAVETEXTで使える拡張子 | **LOADTEXT与SAVETEXT可用扩展名** | Valid extensions for LOADTEXT and SAVETEXT | `string[]` | `["txt"]` |
+| `PluginAvailableWarn` | 外部プラグインが有効時に警告を表示する | **外部插件可用时显示警告** | Plugin available warning（兼容 `If available pllugins/plugins, Show warning`） | `bool` | `true` |
+| `ZipSaveData` | セーブデータを圧縮して保存する | **压缩保存存档** | Compress save data | `bool` | `false` |
+| `EnglishConfigOutput` | CONFIGファイルの内容を英語で保存する | **以英文保存CONFIG文件内容** | Output English items in the config file | `bool` | `false` |
+| `EmueraLang` | Emueraの表示言語 | **Emuera显示语言** | Emuera interface language | `string` | `string.Empty` |
+| `EmueraIcon` | Emueraのアイコンのパス | **Emuera图标路径** | Path to a custom window icon | `string` | `string.Empty` |
+| `CBUseClipboard` | 表示したテキストをクリップボードにコピーする | **将显示文本复制到剪贴板** | Clipboard- Copy text to Clipboard during Game | `bool` | `false` |
+| `CBIgnoreTags` | テキスト中の<>タグを無視する | **忽略文本中的<>标签** | Clipboard- ignore <> tags in text | `bool` | `false` |
+| `CBReplaceTags` | <>を次の文で置き換える | **将<>替换为指定文本** | Clipboard- Replace <> with this | `string` | `"."` |
+| `CBNewLinesOnly` | 新しい行のみコピーする | **仅复制新输出的行** | Clipboard- Show new lines only | `bool` | `true` |
+| `CBClearBuffer` | 画面のリフレッシュ時にクリップボードとバッファを消去する | **刷新画面时清空剪贴板与缓冲区** | Clipboard- Clear Buffer when game clears screen | `bool` | `false` |
+| `CBTriggerLeftClick` | 左クリックをトリガーにする | **左键点击触发复制** | Clipboard- LeftClick Trigger | `bool` | `true` |
+| `CBTriggerMiddleClick` | ホイールクリックをトリガーにする | **中键点击触发复制** | Clipboard- MiddleClick Trigger | `bool` | `false` |
+| `CBTriggerDoubleLeftClick` | ダブルクリックをトリガーにする | **左键双击触发复制** | Clipboard- Double Left Click Trigger | `bool` | `false` |
+| `CBTriggerAnyKeyWait` | WAITをトリガーにする | **WAIT时触发复制** | Clipboard- AnyKey Wait Trigger | `bool` | `false` |
+| `CBTriggerInputWait` | INPUTをトリガーにする | **INPUT时触发复制** | Clipboard- Wait for Input Trigger | `bool` | `true` |
+| `CBMaxCB` | クリップボードに貼り付ける行数 | **复制到剪贴板的行数** | Clipboard- Length of Clipboard | `int` | `25` |
+| `CBBufferSize` | 総バッファサイズ | **剪贴板总缓冲区大小** | Clipboard- Buffer Size | `int` | `300` |
+| `CBScrollCount` | スクロールの行数 | **每次滚动的行数** | Clipboard- Scrolled Lines per Key | `int` | `5` |
+| `CBMinTimer` | クリップボードの更新間隔(ミリ秒) | **剪贴板更新间隔(毫秒)** | Clipboard- min time between pastes | `int` | `800` |
+| `RikaiEnabled` | Rikaichanを使用する | **启用Rikaichan** | Rikai- Enabled | `bool` | `false` |
+| `RikaiFilename` | Rikaichanのファイルパス | **Rikaichan词典文件路径** | Rikai- Dictionary Filename | `string` | `"Emuera-Rikai-edict.txt-eucjp"` |
+| `RikaiColorBack` | ポップアップの背景色 | **Rikai弹窗背景色** | Rikai- Back Color | `Color (uint RGBA)` | `0,0,139` (`0x00008BFF`) |
+| `RikaiColorText` | ポップアップの文字色 | **Rikai弹窗文字色** | Rikai- Text Color | `Color (uint RGBA)` | `255,255,255` (`0xFFFFFFFF`) |
+| `RikaiUseSeparateBoxes` | 翻訳中の語句を強調表示する | **高亮显示翻译中的词句** | Rikai- Use Separate Boxes | `bool` | `true` |
+| `Ctrl_Z_Enabled` | Ctrl-Zで元に戻す機能を有効にする | **启用Ctrl-Z撤销功能** | Enable undo with ctrl-z | `bool` | `false` |
 | `DebugShowWindow` | 起動時にデバッグウインドウを表示する | **启动时显示调试窗口** | Show debug window on startup | `bool` | `true` |
 | `DebugWindowTopMost` | デバッグウインドウを最前面に表示する | **启动窗口最前端显示** | Debug window always on top | `bool` | `true` |
 | `DebugWindowWidth` | デバッグウィンドウ幅 | **调试窗口宽度** | Debug window width | `int` | `400` |
@@ -983,13 +994,16 @@
 | `MoneyFirst` | 単位の位置 | **单位位置** | Currency symbol position | `bool` | `true` |
 | `LoadLabel` | 起動時簡略表示 | **启动时显示文字** | Loading message | `string` | `"Now Loading..."` |
 | `MaxShopItem` | 販売アイテム数 | **出售物品数** | Max shop item storage | `int` | `100` |
-| `DrawLineString` | DRAWLINE文字 | - | DRAWLINE character | `string` | `"-"` |
-| `BarChar1` | BAR文字1 | - | BAR character 1 | `char` | `'*'` |
-| `BarChar2` | BAR文字2 | - | BAR character 2 | `char` | `'.'` |
+| `DrawLineString` | DRAWLINE文字 | **DRAWLINE字符** | DRAWLINE character | `string` | `"-"` |
+| `BarChar1` | BAR文字1 | **BAR字符1** | BAR character 1 | `char` | `'*'` |
+| `BarChar2` | BAR文字2 | **BAR字符2** | BAR character 2 | `char` | `'.'` |
 | `TitleMenuString0` | システムメニュー0 | **系统菜单0** | System menu 0 | `string` | `"最初からはじめる"` |
 | `TitleMenuString1` | システムメニュー1 | **系统菜单1** | System menu 1 | `string` | `"ロードしてはじめる"` |
 | `ComAbleDefault` | COM_ABLE初期値 | **COM_ABLE初始值** | Default COM_ABLE | `int` | `1` |
+| `StainDefault` | 汚れの初期値 | **污垢初始值** | Default Stain | `long[]` | `[0, 0, 2, 1, 8]` |
 | `TimeupLabel` | 時間切れ表示 | **超时显示** | Time up message | `string` | `"時間切れ"` |
+| `ExpLvDef` | EXPLVの初期値 | **EXPLV初始值** | Default EXPLV | `long[]` | `[0, 1, 4, 20, 50, 200]` |
+| `PalamLvDef` | PALAMLVの初期値 | **PALAMLV初始值** | Default PALAMLV | `long[]` | `[0, 100, 500, 3000, 10000, 30000, 60000, 100000, 150000, 250000]` |
 | `pbandDef` | PBANDの初期値 | **PBAND初始值** | Default PBAND | `long` | `4` |
 | `RelationDef` | RELATIONの初期値 | **RELATION初始值** | Default RELATION | `long` | `0` |
 
