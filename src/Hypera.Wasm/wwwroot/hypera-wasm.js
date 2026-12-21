@@ -1,0 +1,789 @@
+// @hypera/wasm — Zero-dependency ES Module SDK for running Hypera in a browser Web Worker.
+
+function normalizeBinary(input) {
+  if (input instanceof Uint8Array) {
+    return input;
+  }
+  if (input instanceof ArrayBuffer) {
+    return new Uint8Array(input);
+  }
+  if (ArrayBuffer.isView(input)) {
+    return new Uint8Array(input.buffer, input.byteOffset, input.byteLength);
+  }
+  throw new TypeError('Expected Uint8Array, ArrayBuffer, or TypedArray.');
+}
+
+function normalizeInitialSaveEntries(initialSaveFiles) {
+  if (!initialSaveFiles) {
+    return [];
+  }
+  if (initialSaveFiles instanceof Map) {
+    return Array.from(initialSaveFiles.entries()).map(([relativePath, data]) => ({
+      relativePath,
+      data: normalizeBinary(data),
+    }));
+  }
+  if (Array.isArray(initialSaveFiles)) {
+    return initialSaveFiles.map((item) => ({
+      relativePath: item.relativePath,
+      data: normalizeBinary(item.data),
+    }));
+  }
+  return Object.entries(initialSaveFiles).map(([relativePath, data]) => ({
+    relativePath,
+    data: normalizeBinary(data),
+  }));
+}
+
+/**
+ * Creates a Dedicated Web Worker hosting the Hypera WebAssembly runtime and resolves once booted.
+ */
+export async function createHyperaRuntime(options = {}) {
+  const workerUrl = options.workerUrl || new URL('./hypera-worker.js', import.meta.url);
+  const dotnetUrl = options.dotnetUrl || new URL('./_framework/dotnet.js', import.meta.url).href;
+  const worker = new Worker(workerUrl, { type: 'module', name: options.workerName || 'hypera-wasm' });
+  const runtime = new HyperaRuntime(worker);
+  try {
+    const info = await runtime._call('init', {
+      dotnetUrl,
+      diagnosticTracing: Boolean(options.diagnosticTracing),
+    });
+    runtime._lastInfo = info;
+    return runtime;
+  } catch (err) {
+    runtime.dispose();
+    throw err;
+  }
+}
+
+export class HyperaRuntime {
+  constructor(worker) {
+    this._worker = worker;
+    this._nextId = 1;
+    this._pending = new Map();
+    this._disposed = false;
+    this._lastInfo = null;
+
+    worker.addEventListener('message', (event) => {
+      const msg = event.data;
+      if (!msg || msg.id === undefined) {
+        return;
+      }
+      const pending = this._pending.get(msg.id);
+      if (!pending) {
+        return;
+      }
+      this._pending.delete(msg.id);
+      if (msg.ok) {
+        pending.resolve(msg.result);
+      } else {
+        const err = new Error(msg.error?.message || 'Hypera WASM RPC error.');
+        err.name = msg.error?.name || 'HyperaWasmError';
+        if (msg.error?.stack) {
+          err.remoteStack = msg.error.stack;
+        }
+        pending.reject(err);
+      }
+    });
+
+    worker.addEventListener('error', (event) => {
+      const err = new Error(event.message || 'Hypera WASM Worker crashed.');
+      for (const pending of this._pending.values()) {
+        pending.reject(err);
+      }
+      this._pending.clear();
+    });
+  }
+
+  get disposed() {
+    return this._disposed;
+  }
+
+  _call(method, params = {}, transfer = []) {
+    if (this._disposed) {
+      return Promise.reject(new Error('HyperaRuntime has been disposed.'));
+    }
+    const id = this._nextId++;
+    return new Promise((resolve, reject) => {
+      this._pending.set(id, { resolve, reject });
+      this._worker.postMessage({ id, method, params }, transfer);
+    });
+  }
+
+  async getInfo() {
+    const info = await this._call('getRuntimeInfo');
+    this._lastInfo = info;
+    return info;
+  }
+
+  /**
+   * Opens a `.hep` archive from a `File`, `Blob` (paged via FileReaderSync, bounded memory),
+   * or `Uint8Array` / `ArrayBuffer`.
+   */
+  async openHep(source, options = {}) {
+    const {
+      initialSaveFiles,
+      pageSize,
+      maxCachedPages,
+      transferBuffer = false,
+      ...mountOptions
+    } = options;
+
+    const saveEntries = normalizeInitialSaveEntries(initialSaveFiles);
+    const wantsAutoStart = mountOptions.autoStartSystemFlow !== false;
+    const effectiveMountOptions =
+      saveEntries.length > 0 ? { ...mountOptions, autoStartSystemFlow: false } : mountOptions;
+
+    let mountResult;
+    if (source instanceof Blob) {
+      mountResult = await this._call('mountHepFromFile', {
+        file: source,
+        options: effectiveMountOptions,
+        pageSize,
+        maxCachedPages,
+      });
+    } else {
+      const bytes = normalizeBinary(source);
+      const copyOrView =
+        transferBuffer && bytes.byteOffset === 0 && bytes.byteLength === bytes.buffer.byteLength
+          ? bytes
+          : bytes.slice();
+      mountResult = await this._call(
+        'mountHepBytes',
+        { bytes: copyOrView, options: effectiveMountOptions },
+        [copyOrView.buffer]
+      );
+    }
+
+    return this._hydrateAndWrapSession(mountResult, saveEntries, wantsAutoStart);
+  }
+
+  /**
+   * Opens a `.hep` archive stored in the browser's Origin Private File System (OPFS)
+   * using `FileSystemSyncAccessHandle` + `PagedReadOnlyStream` (bounded 16 MiB cache by default).
+   */
+  async openHepFromOpfs(opfsPath, options = {}) {
+    const { initialSaveFiles, pageSize, maxCachedPages, ...mountOptions } = options;
+    const saveEntries = normalizeInitialSaveEntries(initialSaveFiles);
+    const wantsAutoStart = mountOptions.autoStartSystemFlow !== false;
+    const effectiveMountOptions =
+      saveEntries.length > 0 ? { ...mountOptions, autoStartSystemFlow: false } : mountOptions;
+
+    const mountResult = await this._call('mountHepFromOpfs', {
+      path: opfsPath,
+      options: effectiveMountOptions,
+      pageSize,
+      maxCachedPages,
+    });
+
+    return this._hydrateAndWrapSession(mountResult, saveEntries, wantsAutoStart);
+  }
+
+  /**
+   * Opens a `.zip` game package from a `Blob`, `File`, `Uint8Array`, or `ArrayBuffer`.
+   */
+  async openZip(source, options = {}) {
+    const { initialSaveFiles, transferBuffer = false, ...mountOptions } = options;
+    const saveEntries = normalizeInitialSaveEntries(initialSaveFiles);
+    const wantsAutoStart = mountOptions.autoStartSystemFlow !== false;
+    const effectiveMountOptions =
+      saveEntries.length > 0 ? { ...mountOptions, autoStartSystemFlow: false } : mountOptions;
+
+    let bytes;
+    if (source instanceof Blob) {
+      bytes = new Uint8Array(await source.arrayBuffer());
+      if (!effectiveMountOptions.fileName && typeof source.name === 'string' && source.name) {
+        effectiveMountOptions.fileName = source.name;
+      }
+    } else {
+      const raw = normalizeBinary(source);
+      bytes =
+        transferBuffer && raw.byteOffset === 0 && raw.byteLength === raw.buffer.byteLength
+          ? raw
+          : raw.slice();
+    }
+
+    const mountResult = await this._call(
+      'mountZipBytes',
+      { bytes, options: effectiveMountOptions },
+      [bytes.buffer]
+    );
+    return this._hydrateAndWrapSession(mountResult, saveEntries, wantsAutoStart);
+  }
+
+  async _hydrateAndWrapSession(mountResult, saveEntries, wantsAutoStart) {
+    const session = new HyperaSession(this, mountResult);
+    try {
+      for (const entry of saveEntries) {
+        await session.seedSaveFile(entry.relativePath, entry.data);
+      }
+      if (saveEntries.length > 0 && wantsAutoStart) {
+        await session.step();
+      }
+      return session;
+    } catch (err) {
+      await session.close().catch(() => {});
+      throw err;
+    }
+  }
+
+  queryOskCandidates(language, reading, page = 0, pageSize = 8) {
+    return this._call('queryOskCandidates', { language, reading, page, pageSize });
+  }
+
+  recordOskSelection(language, reading, candidate) {
+    return this._call('recordOskSelection', { language, reading, candidate });
+  }
+
+  dispose() {
+    if (this._disposed) {
+      return;
+    }
+    this._disposed = true;
+    const err = new Error('HyperaRuntime was disposed.');
+    for (const pending of this._pending.values()) {
+      pending.reject(err);
+    }
+    this._pending.clear();
+    this._worker.terminate();
+  }
+}
+
+export class HyperaSession {
+  constructor(runtime, mountResult) {
+    this._runtime = runtime;
+    this.sessionId = mountResult.sessionId;
+    this.gameKey = mountResult.gameKey;
+    this.gameTitle = mountResult.gameTitle;
+    this.logicalWidth = mountResult.logicalWidth;
+    this.logicalHeight = mountResult.logicalHeight;
+    this.lastStatus = mountResult;
+    this._closed = false;
+  }
+
+  get closed() {
+    return this._closed;
+  }
+
+  async _callSession(method, params = {}, transfer = []) {
+    if (this._closed) {
+      throw new Error(`HyperaSession ${this.sessionId} has already been closed.`);
+    }
+    return this._runtime._call(method, { sessionId: this.sessionId, ...params }, transfer);
+  }
+
+  async step(maxInstructions = 0) {
+    const res = await this._callSession('step', { maxInstructions });
+    this.lastStatus = res;
+    return res;
+  }
+
+  async submitInput(request) {
+    const res = await this._callSession('submitInput', { request });
+    this.lastStatus = res;
+    return res;
+  }
+
+  async hitTestAndClick(logicalX, logicalY, mouseButton = 0, submitIfInteractive = true) {
+    const res = await this._callSession('hitTestAndClick', {
+      logicalX,
+      logicalY,
+      mouseButton,
+      submitIfInteractive,
+    });
+    if (res?.step) {
+      this.lastStatus = res.step;
+    }
+    return res;
+  }
+
+  async undo() {
+    const res = await this._callSession('undo');
+    this.lastStatus = res;
+    return res;
+  }
+
+  async scroll(deltaLines, scrollToBottom = false) {
+    const res = await this._callSession('scroll', { deltaLines, scrollToBottom });
+    this.lastStatus = res;
+    return res;
+  }
+
+  async setScrollOffset(offset) {
+    const res = await this._callSession('setScrollOffset', { offset });
+    this.lastStatus = res;
+    return res;
+  }
+
+  async setMessageSkip(enabled) {
+    const res = await this._callSession('setMessageSkip', { enabled: Boolean(enabled) });
+    this.lastStatus = res;
+    return res;
+  }
+
+  captureRenderState(options = {}) {
+    return this._callSession('captureRenderState', {
+      elapsedAnimationMs: options.elapsedAnimationMs || 0,
+      afterAudioEventSequence: options.afterAudioEventSequence || 0,
+    });
+  }
+
+  readAsset(assetKey, elapsedAnimationMs = 0) {
+    return this._callSession('readAsset', { assetKey, elapsedAnimationMs });
+  }
+
+  renderFramePng(options = {}) {
+    return this._callSession('renderFramePng', {
+      physicalWidth: options.physicalWidth || 0,
+      physicalHeight: options.physicalHeight || 0,
+      elapsedAnimationMs: options.elapsedAnimationMs || 0,
+    });
+  }
+
+  renderFrameRgba(options = {}) {
+    return this._callSession('renderFrameRgba', {
+      physicalWidth: options.physicalWidth || 0,
+      physicalHeight: options.physicalHeight || 0,
+      elapsedAnimationMs: options.elapsedAnimationMs || 0,
+    });
+  }
+
+  /**
+   * Renders the current Skia frame into an RGBA buffer in the Worker and blits it straight
+   * onto a 2D HTMLCanvasElement via `putImageData` (zero PNG decode overhead).
+   */
+  async renderToCanvas(canvas, options = {}) {
+    const frame = await this.renderFrameRgba(options);
+    if (canvas.width !== frame.width) {
+      canvas.width = frame.width;
+    }
+    if (canvas.height !== frame.height) {
+      canvas.height = frame.height;
+    }
+    const ctx = canvas.getContext('2d');
+    if (!ctx) {
+      throw new Error('Failed to acquire 2D rendering context from canvas.');
+    }
+    const clamped = new Uint8ClampedArray(
+      frame.pixels.buffer,
+      frame.pixels.byteOffset,
+      frame.pixels.byteLength
+    );
+    ctx.putImageData(new ImageData(clamped, frame.width, frame.height), 0, 0);
+    return frame;
+  }
+
+  exportSaveState(summary = null) {
+    return this._callSession('exportSaveState', { summary });
+  }
+
+  async importSaveState(hssBytes, pushUndo = true) {
+    const bytes = normalizeBinary(hssBytes).slice();
+    const res = await this._callSession('importSaveState', { bytes, pushUndo }, [bytes.buffer]);
+    if (res?.step) {
+      this.lastStatus = res.step;
+    }
+    return res;
+  }
+
+  listSaveFiles() {
+    return this._callSession('listSaveFiles');
+  }
+
+  seedSaveFile(relativePath, data) {
+    const copy = normalizeBinary(data).slice();
+    return this._callSession('seedSaveFile', { relativePath, data: copy }, [copy.buffer]);
+  }
+
+  writeSaveFile(relativePath, data) {
+    const copy = normalizeBinary(data).slice();
+    return this._callSession('writeSaveFile', { relativePath, data: copy }, [copy.buffer]);
+  }
+
+  readSaveFile(relativePath) {
+    return this._callSession('readSaveFile', { relativePath });
+  }
+
+  deleteSaveFile(relativePath) {
+    return this._callSession('deleteSaveFile', { relativePath });
+  }
+
+  drainDirtySaveChanges() {
+    return this._callSession('drainDirtySaveChanges');
+  }
+
+  getReplayStatus() {
+    return this._callSession('getReplayStatus');
+  }
+
+  startReplayRecording(keyframeInterval = 10) {
+    return this._callSession('startReplayRecording', { keyframeInterval });
+  }
+
+  stopReplayRecording(saveTape = true) {
+    return this._callSession('stopReplayRecording', { saveTape });
+  }
+
+  exportMinimalRepro(maxTrailingInputs = 50) {
+    return this._callSession('exportMinimalRepro', { maxTrailingInputs });
+  }
+
+  async startReplayPlayback(hrpBytes) {
+    const bytes = normalizeBinary(hrpBytes).slice();
+    const res = await this._callSession('startReplayPlayback', { bytes }, [bytes.buffer]);
+    if (res?.step) {
+      this.lastStatus = res.step;
+    }
+    return res;
+  }
+
+  async stepReplay(steps = 1) {
+    const res = await this._callSession('stepReplay', { steps });
+    if (res?.step) {
+      this.lastStatus = res.step;
+    }
+    return res;
+  }
+
+  async seekReplay(targetInputIndex) {
+    const res = await this._callSession('seekReplay', { targetInputIndex });
+    if (res?.step) {
+      this.lastStatus = res.step;
+    }
+    return res;
+  }
+
+  async stopReplayPlayback() {
+    const res = await this._callSession('stopReplayPlayback');
+    if (res?.step) {
+      this.lastStatus = res.step;
+    }
+    return res;
+  }
+
+  getCharacters() {
+    return this._callSession('getCharacters');
+  }
+
+  listVariables(request = null) {
+    return this._callSession('listVariables', { request });
+  }
+
+  inspectVariable(request) {
+    return this._callSession('inspectVariable', { request });
+  }
+
+  setVariable(request) {
+    return this._callSession('setVariable', { request });
+  }
+
+  scanVariables(request) {
+    return this._callSession('scanVariables', { request });
+  }
+
+  executeSideConsole(code, options = {}) {
+    return this._callSession('executeSideConsole', {
+      request: {
+        code,
+        maxInstructions: options.maxInstructions ?? 200000,
+        captureUndoCheckpoint: options.captureUndoCheckpoint ?? true,
+      },
+    });
+  }
+
+  async close() {
+    if (this._closed) {
+      return false;
+    }
+    this._closed = true;
+    return this._runtime._call('closeSession', { sessionId: this.sessionId });
+  }
+}
+
+/**
+ * Lightweight 1 BGM + 10 SE channel HTML5 Audio controller that consumes `renderState.audio`
+ * snapshots and fetches audio assets on demand via `session.readAsset(...)`.
+ */
+export class HyperaWebAudioController {
+  constructor(session, options = {}) {
+    this._session = session;
+    this._bgm = null;
+    this._bgmAssetKey = null;
+    this._seChannels = new Map();
+    this._urlCache = new Map();
+    this._muted = Boolean(options.muted);
+    this._bgmVolume = options.bgmVolume ?? 0.8;
+    this._seVolume = options.seVolume ?? 0.9;
+    this.lastEventSequence = 0;
+  }
+
+  setMuted(muted) {
+    this._muted = Boolean(muted);
+    if (this._bgm) {
+      this._bgm.muted = this._muted;
+    }
+    for (const audio of this._seChannels.values()) {
+      audio.muted = this._muted;
+    }
+  }
+
+  setVolumes(bgmVolume, seVolume) {
+    this._bgmVolume = Math.max(0, Math.min(1, bgmVolume));
+    this._seVolume = Math.max(0, Math.min(1, seVolume));
+    if (this._bgm) {
+      this._bgm.volume = this._bgmVolume;
+    }
+    for (const audio of this._seChannels.values()) {
+      audio.volume = this._seVolume;
+    }
+  }
+
+  async _getAssetUrl(assetKey) {
+    if (this._urlCache.has(assetKey)) {
+      return this._urlCache.get(assetKey);
+    }
+    const { meta, data } = await this._session.readAsset(assetKey);
+    if (!meta?.found || !data || data.byteLength === 0) {
+      return null;
+    }
+    const blob = new Blob([data], { type: meta.mimeType || 'application/octet-stream' });
+    const url = URL.createObjectURL(blob);
+    this._urlCache.set(assetKey, url);
+    return url;
+  }
+
+  async applySnapshot(audioSnapshot) {
+    if (!audioSnapshot) {
+      return;
+    }
+    if (typeof audioSnapshot.latestSequenceId === 'number') {
+      this.lastEventSequence = Math.max(this.lastEventSequence, audioSnapshot.latestSequenceId);
+    }
+
+    const bgmState = audioSnapshot.bgm;
+    const desiredBgm = bgmState?.isPlaying && bgmState.virtualPath ? bgmState.virtualPath : null;
+    if (!desiredBgm) {
+      if (this._bgm) {
+        this._bgm.pause();
+        this._bgm.currentTime = 0;
+        this._bgm = null;
+        this._bgmAssetKey = null;
+      }
+    } else if (desiredBgm !== this._bgmAssetKey) {
+      if (this._bgm) {
+        this._bgm.pause();
+        this._bgm = null;
+      }
+      this._bgmAssetKey = desiredBgm;
+      const url = await this._getAssetUrl(desiredBgm);
+      if (url && this._bgmAssetKey === desiredBgm) {
+        const audio = new Audio(url);
+        audio.loop = bgmState.isLooping !== false;
+        const gameVol = typeof bgmState.volume === 'number' ? Math.max(0, Math.min(1, bgmState.volume / 100)) : 1;
+        audio.volume = this._bgmVolume * gameVol;
+        audio.muted = this._muted;
+        this._bgm = audio;
+        audio.play().catch(() => {});
+      }
+    } else if (this._bgm && typeof bgmState.volume === 'number') {
+      const gameVol = Math.max(0, Math.min(1, bgmState.volume / 100));
+      this._bgm.volume = this._bgmVolume * gameVol;
+    }
+
+    const events = audioSnapshot.recentEvents || [];
+    for (const ev of events) {
+      const kind = String(ev.kind || '');
+      if (kind === 'StopAllSoundEffects') {
+        for (const ch of this._seChannels.values()) {
+          ch.pause();
+        }
+        this._seChannels.clear();
+      } else if (kind === 'StopSoundEffect') {
+        const ch = this._seChannels.get(ev.channelIndex);
+        if (ch) {
+          ch.pause();
+          this._seChannels.delete(ev.channelIndex);
+        }
+      } else if (kind === 'SetSoundEffectVolume') {
+        const ch = this._seChannels.get(ev.channelIndex);
+        if (ch && typeof ev.volume === 'number') {
+          ch.volume = this._seVolume * Math.max(0, Math.min(1, ev.volume / 100));
+        }
+      } else if (kind === 'PlaySoundEffect' && ev.virtualPath) {
+        const url = await this._getAssetUrl(ev.virtualPath);
+        if (url) {
+          const prev = this._seChannels.get(ev.channelIndex);
+          if (prev) {
+            prev.pause();
+          }
+          const audio = new Audio(url);
+          audio.loop = Boolean(ev.isLooping);
+          const gameVol = typeof ev.volume === 'number' ? Math.max(0, Math.min(1, ev.volume / 100)) : 1;
+          audio.volume = this._seVolume * gameVol;
+          audio.muted = this._muted;
+          this._seChannels.set(ev.channelIndex, audio);
+          audio.play().catch(() => {});
+        }
+      }
+    }
+  }
+
+  dispose() {
+    if (this._bgm) {
+      this._bgm.pause();
+      this._bgm = null;
+    }
+    for (const ch of this._seChannels.values()) {
+      ch.pause();
+    }
+    this._seChannels.clear();
+    for (const url of this._urlCache.values()) {
+      URL.revokeObjectURL(url);
+    }
+    this._urlCache.clear();
+  }
+}
+
+/**
+ * Browser IndexedDB persistence helper for syncing `session.drainDirtySaveChanges()`
+ * and restoring saved files on next open without server dependencies.
+ */
+export class HyperaIndexedDbSaveStore {
+  constructor(dbName = 'hypera-wasm-saves') {
+    this._dbName = dbName;
+    this._dbPromise = null;
+  }
+
+  _open() {
+    if (!this._dbPromise) {
+      this._dbPromise = new Promise((resolve, reject) => {
+        const req = indexedDB.open(this._dbName, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('files')) {
+            const store = db.createObjectStore('files', { keyPath: ['gameKey', 'relativePath'] });
+            store.createIndex('byGame', 'gameKey', { unique: false });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+    return this._dbPromise;
+  }
+
+  async loadGameSaves(gameKey) {
+    const db = await this._open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('files', 'readonly');
+      const index = tx.objectStore('files').index('byGame');
+      const req = index.getAll(IDBKeyRange.only(gameKey));
+      req.onsuccess = () => {
+        const map = new Map();
+        for (const rec of req.result || []) {
+          map.set(rec.relativePath, new Uint8Array(rec.data));
+        }
+        resolve(map);
+      };
+      req.onerror = () => reject(req.error);
+    });
+  }
+
+  async syncDirtyChanges(gameKey, dirtyChanges) {
+    if (!dirtyChanges || dirtyChanges.length === 0) {
+      return 0;
+    }
+    const db = await this._open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('files', 'readwrite');
+      const store = tx.objectStore('files');
+      for (const change of dirtyChanges) {
+        if (change.deleted) {
+          store.delete([gameKey, change.relativePath]);
+        } else {
+          const bytes = normalizeBinary(change.data);
+          store.put({
+            gameKey,
+            relativePath: change.relativePath,
+            data: bytes.slice().buffer,
+            updatedAtUtc: new Date().toISOString(),
+          });
+        }
+      }
+      tx.oncomplete = () => resolve(dirtyChanges.length);
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+
+  async clearGameSaves(gameKey) {
+    const db = await this._open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction('files', 'readwrite');
+      const store = tx.objectStore('files');
+      const index = store.index('byGame');
+      const req = index.openKeyCursor(IDBKeyRange.only(gameKey));
+      req.onsuccess = () => {
+        const cursor = req.result;
+        if (cursor) {
+          store.delete(cursor.primaryKey);
+          cursor.continue();
+        }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  }
+}
+
+/**
+ * Browser OPFS helper for importing large `.hep` packages into persistent origin-private storage.
+ */
+export const HyperaOpfsStore = {
+  async writeFile(opfsPath, fileOrBlob, onProgress = null) {
+    const segments = opfsPath.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (segments.length === 0) {
+      throw new Error(`Invalid OPFS path: '${opfsPath}'.`);
+    }
+    let dir = await navigator.storage.getDirectory();
+    for (let i = 0; i < segments.length - 1; i++) {
+      dir = await dir.getDirectoryHandle(segments[i], { create: true });
+    }
+    const handle = await dir.getFileHandle(segments[segments.length - 1], { create: true });
+    const writable = await handle.createWritable();
+    const total = fileOrBlob.size || 0;
+    let written = 0;
+    try {
+      if (typeof fileOrBlob.stream === 'function') {
+        const reader = fileOrBlob.stream().getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          await writable.write(value);
+          written += value.byteLength;
+          if (onProgress) onProgress(written, total);
+        }
+      } else {
+        const buf = await fileOrBlob.arrayBuffer();
+        await writable.write(buf);
+        written = buf.byteLength;
+        if (onProgress) onProgress(written, total);
+      }
+      await writable.close();
+      return { path: segments.join('/'), byteSize: written };
+    } catch (err) {
+      await writable.abort().catch(() => {});
+      throw err;
+    }
+  },
+
+  async deleteFile(opfsPath) {
+    const segments = opfsPath.replace(/\\/g, '/').split('/').filter(Boolean);
+    if (segments.length === 0) return false;
+    let dir = await navigator.storage.getDirectory();
+    for (let i = 0; i < segments.length - 1; i++) {
+      dir = await dir.getDirectoryHandle(segments[i], { create: false });
+    }
+    await dir.removeEntry(segments[segments.length - 1]);
+    return true;
+  },
+};

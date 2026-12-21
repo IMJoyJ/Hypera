@@ -1,0 +1,346 @@
+using System.Text;
+using Hypera.Platform.Services;
+using Hypera.Runtime.Inspection;
+using Hypera.Runtime.Replay;
+using Hypera.Wasm.Protocol;
+using SkiaSharp;
+using Xunit;
+
+namespace Hypera.Wasm.Tests;
+
+public sealed class WasmSessionAndProtocolTests
+{
+    [Fact]
+    public void MountHepAndZip_InteractiveClickUndoScrollAndSkip_WorkEndToEnd()
+    {
+        byte[] hepBytes = WasmTestFixtures.BuildSampleHepV2Bytes();
+        byte[] zipBytes = WasmTestFixtures.BuildSampleZipBytes();
+
+        using var registry = new WasmSessionRegistry();
+
+        WasmRuntimeInfoDto infoBefore = registry.GetRuntimeInfo();
+        Assert.True(infoBefore.IsSingleThreadedDecode);
+        Assert.Equal(0, infoBefore.ActiveSessionCount);
+
+        WasmMountResultDto hepMount = registry.MountHepBytes(hepBytes, new WasmMountOptionsDto(RandomSeed: 100));
+        WasmMountResultDto zipMount = registry.MountZipBytes(zipBytes, new WasmMountOptionsDto(RandomSeed: 100));
+
+        Assert.Equal(2, registry.GetRuntimeInfo().ActiveSessionCount);
+        Assert.Equal(WasmTestFixtures.SampleGameTitle, hepMount.GameTitle);
+        Assert.Equal(WasmTestFixtures.SampleGameTitle, zipMount.GameTitle);
+        Assert.Equal("WaitingInput", hepMount.EngineStatus);
+
+        // Capture structured scene and click button [10] via HitTestAndClick
+        WasmRenderStateDto state = registry.CaptureRenderState(hepMount.SessionId);
+        Assert.NotEmpty(state.VisibleLines);
+        FocusableTargetDto? btn10 = state.FocusableTargets.FirstOrDefault(t => t.DisplayValue == "10");
+        Assert.NotNull(btn10);
+
+        WasmHitTestResultDto hit = registry.HitTestAndClick(
+            hepMount.SessionId,
+            btn10!.ActivationX,
+            btn10.ActivationY,
+            mouseButton: 1,
+            submitIfInteractive: true);
+        Assert.True(hit.HasButton);
+        Assert.True(hit.InputSubmitted);
+        Assert.Equal(10L, hit.ButtonIntValue);
+
+        WasmRenderStateDto afterClick = registry.CaptureRenderState(hepMount.SessionId);
+        Assert.Contains(afterClick.VisibleLines, l => l.PlainText.Contains("FLAG0=43", StringComparison.Ordinal));
+        Assert.True(afterClick.CanUndo);
+
+        // Undo brings FLAG0 back to 42
+        WasmStepResultDto undone = registry.Undo(hepMount.SessionId);
+        Assert.Equal("WaitingInput", undone.EngineStatus);
+        WasmRenderStateDto afterUndo = registry.CaptureRenderState(hepMount.SessionId);
+        Assert.Contains(afterUndo.VisibleLines, l => l.PlainText.Contains("FLAG0=42", StringComparison.Ordinal));
+
+        // Direct integer input + scroll + message skip toggle
+        WasmStepResultDto stepped = registry.SubmitInput(hepMount.SessionId, new WasmSubmitInputRequestDto(IntValue: 10));
+        Assert.Equal("WaitingInput", stepped.EngineStatus);
+        registry.Scroll(hepMount.SessionId, deltaLines: 2);
+        registry.SetScrollOffset(hepMount.SessionId, 0);
+        registry.SetMessageSkip(hepMount.SessionId, enabled: true);
+        registry.SetMessageSkip(hepMount.SessionId, enabled: false);
+
+        Assert.True(registry.CloseSession(hepMount.SessionId));
+        Assert.True(registry.CloseSession(zipMount.SessionId));
+        Assert.False(registry.CloseSession(zipMount.SessionId));
+        Assert.Equal(0, registry.GetRuntimeInfo().ActiveSessionCount);
+    }
+
+    [Fact]
+    public void RenderingAssetsAndAudio_ProduceValidPngRgbaSpritesAndAudioSnapshots()
+    {
+        byte[] hepBytes = WasmTestFixtures.BuildSampleHepV2Bytes();
+        using var registry = new WasmSessionRegistry();
+        WasmMountResultDto mounted = registry.MountHepBytes(hepBytes);
+
+        // Dynamic graphics g:1
+        (WasmAssetMetaDto gMeta, byte[] gPng) = registry.ReadAsset(mounted.SessionId, "g:1");
+        Assert.True(gMeta.Found);
+        Assert.True(gMeta.IsDynamic);
+        Assert.Equal(32, gMeta.Width);
+        Assert.Equal(32, gMeta.Height);
+        Assert.Equal("image/png", gMeta.MimeType);
+        using (SKBitmap? decodedG = SKBitmap.Decode(gPng))
+        {
+            Assert.NotNull(decodedG);
+            Assert.Equal(32, decodedG!.Width);
+            Assert.Equal(new SKColor(0x33, 0x66, 0x99, 0xFF), decodedG.GetPixel(4, 4));
+        }
+
+        // Static sprite + VFS asset
+        (WasmAssetMetaDto sprMeta, byte[] sprPng) = registry.ReadAsset(mounted.SessionId, "sprite:TEST_SPRITE");
+        Assert.True(sprMeta.Found);
+        Assert.Equal(16, sprMeta.Width);
+        Assert.Equal(16, sprMeta.Height);
+        using (SKBitmap? decodedSpr = SKBitmap.Decode(sprPng))
+        {
+            Assert.NotNull(decodedSpr);
+            Assert.Equal(new SKColor(0xE0, 0x40, 0x80, 0xFF), decodedSpr!.GetPixel(2, 2));
+        }
+
+        (WasmAssetMetaDto missingMeta, byte[] missingBytes) = registry.ReadAsset(mounted.SessionId, "vfs:does_not_exist.png");
+        Assert.False(missingMeta.Found);
+        Assert.Empty(missingBytes);
+
+        // RenderFramePng & RenderFrameRgba
+        byte[] framePng = registry.RenderFramePng(mounted.SessionId, physicalWidth: 640, physicalHeight: 360);
+        Assert.True(framePng.Length > 100);
+        using (SKBitmap? decodedFrame = SKBitmap.Decode(framePng))
+        {
+            Assert.NotNull(decodedFrame);
+            Assert.Equal(640, decodedFrame!.Width);
+            Assert.Equal(360, decodedFrame.Height);
+        }
+
+        (WasmFrameRgbaMetaDto rgbaMeta, byte[] rgbaPixels) = registry.RenderFrameRgba(mounted.SessionId, physicalWidth: 320, physicalHeight: 200);
+        Assert.Equal(320, rgbaMeta.Width);
+        Assert.Equal(200, rgbaMeta.Height);
+        Assert.Equal(320 * 200 * 4, rgbaMeta.ByteLength);
+        Assert.Equal(rgbaMeta.ByteLength, rgbaPixels.Length);
+        // Verify rendered frame has opaque pixels (not all zeroes)
+        Assert.Contains(rgbaPixels, b => b != 0);
+
+        // Trigger BGM + SE (option 30) and verify WebAudioTracker state & incremental cursor
+        registry.SubmitInput(mounted.SessionId, new WasmSubmitInputRequestDto(IntValue: 30));
+        WasmRenderStateDto audioState = registry.CaptureRenderState(mounted.SessionId, afterAudioEventSequence: 0);
+        Assert.True(audioState.Audio.Bgm.IsPlaying);
+        Assert.False(string.IsNullOrWhiteSpace(audioState.Audio.Bgm.VirtualPath));
+        Assert.NotEmpty(audioState.Audio.RecentEvents);
+
+        (WasmAssetMetaDto bgmMeta, byte[] bgmBytes) = registry.ReadAsset(mounted.SessionId, audioState.Audio.Bgm.VirtualPath!);
+        Assert.True(bgmMeta.Found);
+        Assert.Equal("audio/ogg", bgmMeta.MimeType);
+        Assert.Equal("OggS_SYNTHETIC_BGM_PAYLOAD", Encoding.ASCII.GetString(bgmBytes));
+
+        // Subsequent poll using latestSequenceId returns no duplicate events
+        WasmRenderStateDto nextAudioState = registry.CaptureRenderState(
+            mounted.SessionId,
+            afterAudioEventSequence: audioState.Audio.LatestSequenceId);
+        Assert.Empty(nextAudioState.Audio.RecentEvents);
+
+        // Full render state (including WebAudioStateSnapshot + AudioContainerFormat enum) serializes via source-gen context
+        string stateJson = WasmSessionRegistry.Serialize(audioState);
+        Assert.Contains("\"bgm\":", stateJson, StringComparison.Ordinal);
+        Assert.Contains("\"recentEvents\":", stateJson, StringComparison.Ordinal);
+        Assert.Contains("\"PlayBgm\"", stateJson, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void SaveStorageDirtySync_AndHssSaveStateRoundTrip_WorkCleanly()
+    {
+        byte[] hepBytes = WasmTestFixtures.BuildSampleHepV2Bytes();
+        using var registry = new WasmSessionRegistry();
+        WasmMountResultDto mounted = registry.MountHepBytes(hepBytes);
+
+        // SeedSaveFile hydrates without marking dirty
+        byte[] preExisting = Encoding.UTF8.GetBytes("seeded_data");
+        registry.SeedSaveFile(mounted.SessionId, "sav/seeded.txt", preExisting);
+        Assert.Empty(registry.DrainDirtySaveChangesMetadata(mounted.SessionId));
+        Assert.Equal(preExisting, registry.ReadSaveFile(mounted.SessionId, "sav/seeded.txt"));
+
+        // Game SAVETEXT (option 20) writes note.txt and marks dirty
+        registry.SubmitInput(mounted.SessionId, new WasmSubmitInputRequestDto(IntValue: 20));
+        IReadOnlyList<WasmDirtySaveChangeDto> dirty = registry.DrainDirtySaveChangesMetadata(mounted.SessionId);
+        Assert.Contains(dirty, d => d.RelativePath.EndsWith("note.txt", StringComparison.OrdinalIgnoreCase) && !d.Deleted && d.ByteLength > 0);
+        Assert.Empty(registry.DrainDirtySaveChangesMetadata(mounted.SessionId));
+
+        // Manual write & delete tracking
+        registry.WriteSaveFile(mounted.SessionId, "sav/manual.bin", [1, 2, 3, 4]);
+        Assert.Contains(registry.ListSaveFiles(mounted.SessionId), f => f.RelativePath == "sav/manual.bin" && f.ByteSize == 4);
+        Assert.Single(registry.DrainDirtySaveChangesMetadata(mounted.SessionId));
+
+        Assert.True(registry.DeleteSaveFile(mounted.SessionId, "sav/manual.bin"));
+        IReadOnlyList<WasmDirtySaveChangeDto> deleteDelta = registry.DrainDirtySaveChangesMetadata(mounted.SessionId);
+        Assert.Single(deleteDelta);
+        Assert.True(deleteDelta[0].Deleted);
+        Assert.Null(registry.ReadSaveFile(mounted.SessionId, "sav/manual.bin"));
+
+        // .hss Save State export -> mutate -> import restores FLAG:0
+        (WasmSaveStateExportMetaDto ssMeta, byte[] hssBytes) = registry.ExportSaveState(mounted.SessionId, "Before increments");
+        Assert.True(hssBytes.Length > 32);
+        Assert.Equal("Before increments", ssMeta.Summary);
+        Assert.Equal(mounted.GameKey, ssMeta.GameKey);
+
+        registry.SubmitInput(mounted.SessionId, new WasmSubmitInputRequestDto(IntValue: 10));
+        registry.SubmitInput(mounted.SessionId, new WasmSubmitInputRequestDto(IntValue: 10));
+        WasmRenderStateDto mutatedState = registry.CaptureRenderState(mounted.SessionId);
+        Assert.Contains(mutatedState.VisibleLines, l => l.PlainText.Contains("FLAG0=44", StringComparison.Ordinal));
+
+        WasmSaveStateImportResultDto imported = registry.ImportSaveState(mounted.SessionId, hssBytes, pushUndo: true);
+        Assert.True(imported.Succeeded);
+        WasmRenderStateDto restoredState = registry.CaptureRenderState(mounted.SessionId);
+        Assert.Contains(restoredState.VisibleLines, l => l.PlainText.Contains("FLAG0=42", StringComparison.Ordinal));
+
+        WasmSaveStateImportResultDto badImport = registry.ImportSaveState(mounted.SessionId, [1, 2, 3], pushUndo: true);
+        Assert.False(badImport.Succeeded);
+    }
+
+    [Fact]
+    public void ReplayRecordPlaySeekAndMinimalRepro_WorkDeterministically()
+    {
+        byte[] hepBytes = WasmTestFixtures.BuildSampleHepV2Bytes();
+        using var registry = new WasmSessionRegistry();
+        WasmMountResultDto mounted = registry.MountHepBytes(hepBytes, new WasmMountOptionsDto(RandomSeed: 777));
+
+        ReplayLiveSnapshot recStatus = registry.StartReplayRecording(mounted.SessionId, keyframeInterval: 1);
+        Assert.Equal(ReplayMode.Recording, recStatus.Mode);
+
+        registry.SubmitInput(mounted.SessionId, new WasmSubmitInputRequestDto(IntValue: 10));
+        registry.SubmitInput(mounted.SessionId, new WasmSubmitInputRequestDto(IntValue: 10));
+
+        (WasmReplayExportMetaDto? recMeta, byte[] hrpBytes) = registry.StopReplayRecording(mounted.SessionId, saveTape: true);
+        Assert.NotNull(recMeta);
+        Assert.True(hrpBytes.Length > 32);
+        Assert.Equal(2, recMeta!.InputEventCount);
+
+        WasmReplayActionResultDto playStart = registry.StartReplayPlayback(mounted.SessionId, hrpBytes);
+        Assert.True(playStart.Succeeded);
+        Assert.Equal(ReplayMode.Playing, playStart.Status.Mode);
+
+        WasmReplayActionResultDto step1 = registry.StepReplay(mounted.SessionId, steps: 1);
+        Assert.True(step1.Succeeded);
+        Assert.Equal(1, step1.Status.CurrentInputIndex);
+
+        WasmReplayActionResultDto seekEnd = registry.SeekReplay(mounted.SessionId, targetInputIndex: 2);
+        Assert.True(seekEnd.Succeeded);
+        Assert.True(seekEnd.IsCompleted);
+
+        WasmReplayActionResultDto stopPlay = registry.StopReplayPlayback(mounted.SessionId);
+        Assert.True(stopPlay.Succeeded);
+        Assert.Equal(ReplayMode.Idle, stopPlay.Status.Mode);
+
+        // Minimal repro export after fault auto-rollback (option 99 throws)
+        WasmStepResultDto faultStep = registry.SubmitInput(mounted.SessionId, new WasmSubmitInputRequestDto(IntValue: 99));
+        Assert.True(faultStep.AutoRolledBackOnFault);
+        Assert.Contains("Intentional WASM Test Fault", faultStep.FaultMessage ?? string.Empty, StringComparison.Ordinal);
+
+        (WasmReplayExportMetaDto reproMeta, byte[] reproBytes) = registry.ExportMinimalRepro(mounted.SessionId, maxTrailingInputs: 10);
+        Assert.True(reproMeta.IsMinimalRepro);
+        Assert.True(reproBytes.Length > 32);
+    }
+
+    [Fact]
+    public void DevToolsInspectorScannerSideConsoleAndOsk_WorkAsExpected()
+    {
+        byte[] hepBytes = WasmTestFixtures.BuildSampleHepV2Bytes();
+        using var registry = new WasmSessionRegistry();
+        WasmMountResultDto mounted = registry.MountHepBytes(hepBytes);
+
+        // Characters & variables
+        IReadOnlyList<CharacterRosterEntry> chars = registry.GetCharacters(mounted.SessionId);
+        Assert.Single(chars);
+        Assert.Equal("TestHero", chars[0].Name);
+
+        IReadOnlyList<VariableSummaryEntry> vars = registry.ListVariables(
+            mounted.SessionId,
+            new WasmListVariablesRequestDto(ScopeFilter: VariableInspectorScope.Global, Search: "MONEY"));
+        Assert.Contains(vars, v => v.Name.Equals("MONEY", StringComparison.OrdinalIgnoreCase));
+
+        VariableElementsPage? flagPage = registry.InspectVariable(
+            mounted.SessionId,
+            new WasmInspectVariableRequestDto("FLAG", VariableInspectorScope.Global, NonDefaultOnly: true));
+        Assert.NotNull(flagPage);
+        Assert.Contains(flagPage!.Entries, e => e.IntValue == 42L);
+
+        // Live mutation
+        VariableMutationResult setRes = registry.SetVariable(
+            mounted.SessionId,
+            new WasmSetVariableRequestDto(VariableInspectorScope.Global, "FLAG", [0], "777"));
+        Assert.True(setRes.Success);
+        Assert.Equal("42", setRes.PreviousValue);
+        Assert.Equal("777", setRes.NewValue);
+
+        // Scanner: FirstScan 777 -> mutate to 888 -> NextScan Increased
+        VariableScanResult scan1 = registry.ScanVariables(
+            mounted.SessionId,
+            new WasmScanVariablesRequestDto(
+                SessionVariableScanAction.FirstScan,
+                new VariableScanQuery(VariableScanMode.ExactInt, IntValue: 777)));
+        Assert.Contains(scan1.Candidates, c => c.VariableName == "FLAG" && c.CurrentIntValue == 777);
+
+        registry.SetVariable(
+            mounted.SessionId,
+            new WasmSetVariableRequestDto(VariableInspectorScope.Global, "FLAG", [0], "888"));
+
+        VariableScanResult scan2 = registry.ScanVariables(
+            mounted.SessionId,
+            new WasmScanVariablesRequestDto(
+                SessionVariableScanAction.NextScan,
+                new VariableScanQuery(VariableScanMode.Increased)));
+        Assert.Contains(scan2.Candidates, c => c.VariableName == "FLAG" && c.CurrentIntValue == 888);
+
+        VariableScanResult resetScan = registry.ScanVariables(
+            mounted.SessionId,
+            new WasmScanVariablesRequestDto(SessionVariableScanAction.Reset));
+        Assert.Equal(0, resetScan.TotalMatches);
+
+        // Side Console expression & block
+        WasmSideConsoleResultDto exprRes = registry.ExecuteSideConsole(mounted.SessionId, "FLAG:0 + 12");
+        Assert.True(exprRes.Succeeded);
+        Assert.Equal(900L, exprRes.ResultInt);
+
+        // OSK Candidate Engine (Chinese Pinyin & Japanese Kana)
+        WasmOskCandidatePageDto zh = registry.QueryOskCandidates("zh", "ni", page: 0, pageSize: 10);
+        Assert.True(zh.TotalCount > 0);
+        Assert.Contains("你", zh.Candidates);
+        registry.RecordOskSelection("zh", "ni", "你");
+
+        WasmOskCandidatePageDto ja = registry.QueryOskCandidates("ja", "さくら", page: 0, pageSize: 10);
+        Assert.True(ja.TotalCount > 0);
+        Assert.Contains("桜", ja.Candidates);
+    }
+
+    [Fact]
+    public void BinaryEnvelopeAndSourceGenJson_RoundTripAndRejectMalformedBuffers()
+    {
+        var meta = new WasmFrameRgbaMetaDto(Width: 128, Height: 64, ByteLength: 16);
+        byte[] payload = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15];
+
+        byte[] packed = WasmBinaryEnvelope.Pack(meta, payload);
+        (WasmFrameRgbaMetaDto? unpackedMeta, byte[] unpackedPayload) = WasmBinaryEnvelope.Unpack<WasmFrameRgbaMetaDto>(packed);
+
+        Assert.Equal(meta, unpackedMeta);
+        Assert.Equal(payload, unpackedPayload);
+
+        // Null metadata + empty payload
+        byte[] nullPacked = WasmBinaryEnvelope.Pack<WasmFrameRgbaMetaDto>(null, []);
+        (WasmFrameRgbaMetaDto? nullMeta, byte[] emptyPayload) = WasmBinaryEnvelope.Unpack<WasmFrameRgbaMetaDto>(nullPacked);
+        Assert.Null(nullMeta);
+        Assert.Empty(emptyPayload);
+
+        // Truncated or oversized header length throws InvalidDataException
+        Assert.Throws<InvalidDataException>(() => WasmBinaryEnvelope.Unpack<WasmFrameRgbaMetaDto>([1, 2]));
+        Assert.Throws<InvalidDataException>(() => WasmBinaryEnvelope.Unpack<WasmFrameRgbaMetaDto>([0xFF, 0x00, 0x00, 0x00, 0x41]));
+
+        // Source-generated JSON uses camelCase
+        string json = WasmSessionRegistry.Serialize(meta);
+        Assert.Contains("\"width\":128", json, StringComparison.Ordinal);
+        Assert.Contains("\"height\":64", json, StringComparison.Ordinal);
+        WasmFrameRgbaMetaDto? parsed = WasmSessionRegistry.Deserialize<WasmFrameRgbaMetaDto>(json);
+        Assert.Equal(meta, parsed);
+    }
+}

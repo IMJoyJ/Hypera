@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Hypera.Wasm Headless SDK Demo</title>
+  <style>
+    :root { color-scheme: dark; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; }
+    body { margin: 0; background: #0f1117; color: #e6edf3; display: flex; flex-direction: column; min-height: 100vh; }
+    header { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; padding: 10px 16px; background: #161b22; border-bottom: 1px solid #30363d; }
+    header h1 { margin: 0; font-size: 15px; font-weight: 600; margin-right: auto; }
+    button, label.btn { background: #21262d; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 6px 12px; font-size: 13px; cursor: pointer; }
+    button:hover, label.btn:hover { background: #30363d; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    main { flex: 1; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 12px; gap: 10px; }
+    #stage { max-width: 100%; border: 1px solid #30363d; background: #000; cursor: pointer; image-rendering: pixelated; }
+    #controls { display: flex; gap: 8px; width: min(960px, 100%); }
+    #inputBox { flex: 1; background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; font-size: 14px; }
+    #status { font-size: 12px; color: #8b949e; width: min(960px, 100%); display: flex; justify-content: space-between; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Hypera.Wasm Headless Worker SDK</h1>
+    <label class="btn">打开 .hep / .zip <input id="filePicker" type="file" accept=".hep,.zip" hidden /></label>
+    <button id="undoBtn" disabled>撤销</button>
+    <button id="skipBtn" disabled>快进: 关</button>
+    <button id="saveStateBtn" disabled>导出快照 (.hss)</button>
+    <label class="btn">读取快照 <input id="loadStatePicker" type="file" accept=".hss" hidden /></label>
+  </header>
+
+  <main>
+    <div id="status">
+      <span id="statusText">正在启动 Hypera WebAssembly Worker...</span>
+      <span id="metaText"></span>
+    </div>
+    <canvas id="stage" width="960" height="600"></canvas>
+    <form id="controls">
+      <input id="inputBox" type="text" placeholder="输入整数或文本后回车，或直接点击画布按钮..." disabled />
+      <button id="sendBtn" type="submit" disabled>提交</button>
+    </form>
+  </main>
+
+  <script type="module">
+    import {
+      createHyperaRuntime,
+      HyperaWebAudioController,
+      HyperaIndexedDbSaveStore
+    } from './hypera-wasm.js';
+
+    const statusText = document.getElementById('statusText');
+    const metaText = document.getElementById('metaText');
+    const canvas = document.getElementById('stage');
+    const filePicker = document.getElementById('filePicker');
+    const loadStatePicker = document.getElementById('loadStatePicker');
+    const undoBtn = document.getElementById('undoBtn');
+    const skipBtn = document.getElementById('skipBtn');
+    const saveStateBtn = document.getElementById('saveStateBtn');
+    const inputBox = document.getElementById('inputBox');
+    const sendBtn = document.getElementById('sendBtn');
+    const controls = document.getElementById('controls');
+
+    const saveStore = new HyperaIndexedDbSaveStore();
+    let runtime = null;
+    let session = null;
+    let audio = null;
+    let skipEnabled = false;
+
+    async function refreshFrame() {
+      if (!session) return;
+      const [state] = await Promise.all([
+        session.captureRenderState({ afterAudioEventSequence: audio ? audio.lastEventSequence : 0 }),
+        session.renderToCanvas(canvas)
+      ]);
+      if (audio) {
+        await audio.applySnapshot(state.audio);
+      }
+      const dirty = await session.drainDirtySaveChanges();
+      if (dirty.length > 0) {
+        await saveStore.syncDirtyChanges(session.gameKey, dirty);
+      }
+      undoBtn.disabled = !state.canUndo;
+      skipBtn.disabled = false;
+      saveStateBtn.disabled = false;
+      inputBox.disabled = false;
+      sendBtn.disabled = false;
+      statusText.textContent = `${state.gameTitle} · 状态: ${state.engineStatus}` +
+        (state.faultMessage ? ` · 异常: ${state.faultMessage}` : '');
+      metaText.textContent = `帧 #${state.frameSequence} · ${state.viewport.logicalWidth}x${state.viewport.logicalHeight}`;
+    }
+
+    async function openFile(file) {
+      if (!runtime) return;
+      statusText.textContent = `正在挂载 ${file.name} (${(file.size / 1048576).toFixed(2)} MiB)...`;
+      if (audio) { audio.dispose(); audio = null; }
+      if (session) { await session.close(); session = null; }
+      skipEnabled = false;
+      skipBtn.textContent = '快进: 关';
+
+      const isZip = file.name.toLowerCase().endsWith('.zip');
+      const opened = isZip
+        ? await runtime.openZip(file, { autoStartSystemFlow: false })
+        : await runtime.openHep(file, { autoStartSystemFlow: false });
+
+      const saved = await saveStore.loadGameSaves(opened.gameKey);
+      for (const [relPath, bytes] of saved.entries()) {
+        await opened.seedSaveFile(relPath, bytes);
+      }
+      await opened.step();
+
+      session = opened;
+      audio = new HyperaWebAudioController(session);
+      await refreshFrame();
+    }
+
+    filePicker.addEventListener('change', async () => {
+      const file = filePicker.files?.[0];
+      if (!file) return;
+      try {
+        await openFile(file);
+      } catch (err) {
+        statusText.textContent = `挂载失败: ${err.message}`;
+      }
+    });
+
+    canvas.addEventListener('click', async (ev) => {
+      if (!session) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = ((ev.clientX - rect.left) / rect.width) * session.logicalWidth;
+      const y = ((ev.clientY - rect.top) / rect.height) * session.logicalHeight;
+      await session.hitTestAndClick(x, y, 1, true);
+      await refreshFrame();
+    });
+
+    canvas.addEventListener('wheel', async (ev) => {
+      if (!session) return;
+      ev.preventDefault();
+      const delta = ev.deltaY < 0 ? 3 : -3;
+      await session.scroll(delta, false);
+      await refreshFrame();
+    }, { passive: false });
+
+    controls.addEventListener('submit', async (ev) => {
+      ev.preventDefault();
+      if (!session) return;
+      const raw = inputBox.value;
+      inputBox.value = '';
+      const trimmed = raw.trim();
+      const parsed = /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;
+      await session.submitInput({
+        intValue: Number.isSafeInteger(parsed) ? parsed : undefined,
+        stringValue: raw
+      });
+      await refreshFrame();
+    });
+
+    undoBtn.addEventListener('click', async () => {
+      if (!session) return;
+      await session.undo();
+      await refreshFrame();
+    });
+
+    skipBtn.addEventListener('click', async () => {
+      if (!session) return;
+      skipEnabled = !skipEnabled;
+      skipBtn.textContent = skipEnabled ? '快进: 开' : '快进: 关';
+      await session.setMessageSkip(skipEnabled);
+      await refreshFrame();
+    });
+
+    saveStateBtn.addEventListener('click', async () => {
+      if (!session) return;
+      const { meta, bytes } = await session.exportSaveState('WASM Quick Export');
+      const blob = new Blob([bytes], { type: 'application/octet-stream' });
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${meta.gameKey || 'hypera'}.hss`;
+      a.click();
+      setTimeout(() => URL.revokeObjectURL(a.href), 5000);
+    });
+
+    loadStatePicker.addEventListener('change', async () => {
+      const file = loadStatePicker.files?.[0];
+      if (!file || !session) return;
+      const buf = await file.arrayBuffer();
+      const res = await session.importSaveState(buf, true);
+      if (!res.succeeded) {
+        statusText.textContent = `快照恢复失败: ${res.errorMessage || res.failureReason}`;
+      }
+      await refreshFrame();
+    });
+
+    createHyperaRuntime().then((rt) => {
+      runtime = rt;
+      statusText.textContent = `Hypera.Wasm ${rt._lastInfo.engineVersion} 就绪（请选择本地 .hep 或 .zip 游戏包）`;
+    }).catch((err) => {
+      statusText.textContent = `WASM 初始化失败: ${err.message}`;
+    });
+  </script>
+</body>
+</html>
