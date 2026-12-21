@@ -429,5 +429,7 @@
   "catalog.filterAll": "全部",
   "catalog.filterPlayable": "可运行",
   "appDetail.moreActions": "更多操作",
-  "app.menu": "导航菜单"
+  "app.menu": "导航菜单",
+  "app.playWasm": "浏览器 WASM",
+  "app.playWasmTooltip": "在浏览器 WASM 独立线程中流式运行（零服务器算力、自动同步云存档）"
 }

@@ -309,11 +309,44 @@ export interface WasmRenderFrameOptions {
 
 export function createHyperaRuntime(options?: HyperaRuntimeOptions): Promise<HyperaRuntime>;
 
+export interface WasmUrlMountOptions extends WasmMountOptions {
+  credentials?: RequestCredentials;
+  headers?: Record<string, string>;
+  etag?: string | null;
+  expectedByteSize?: number;
+  opfsCachePath?: string | null;
+}
+
+export interface ServerWasmCapabilities {
+  clientWasmAvailable: boolean;
+  executionMode: 'Server' | 'Hybrid' | 'ClientWasm';
+  runtimeBaseUrl: string;
+  maxSaveQuotaBytes: number;
+}
+
+export interface ServerWasmLaunchManifest {
+  appId: string;
+  appTitle: string;
+  versionId: string;
+  versionLabel: string;
+  languageCode: string;
+  submissionId: string;
+  hepUrl: string;
+  hepByteSize: number;
+  etag: string;
+  stepInstructionBudget: number;
+  maxUndoSteps: number;
+  autoRollbackOnError: boolean;
+  maxSaveQuotaBytes: number;
+  isAdmin: boolean;
+}
+
 export class HyperaRuntime {
   readonly disposed: boolean;
   getInfo(): Promise<WasmRuntimeInfo>;
   openHep(source: Blob | Uint8Array | ArrayBuffer, options?: WasmMountOptions): Promise<HyperaSession>;
   openHepFromOpfs(opfsPath: string, options?: WasmMountOptions): Promise<HyperaSession>;
+  openHepFromUrl(url: string, options?: WasmUrlMountOptions): Promise<HyperaSession>;
   openZip(source: Blob | Uint8Array | ArrayBuffer, options?: WasmMountOptions): Promise<HyperaSession>;
   queryOskCandidates(language: string, reading: string, page?: number, pageSize?: number): Promise<WasmOskCandidatePage>;
   recordOskSelection(language: string, reading: string, candidate: string): Promise<boolean>;
@@ -326,6 +359,8 @@ export class HyperaSession {
   readonly gameTitle: string;
   readonly logicalWidth: number;
   readonly logicalHeight: number;
+  readonly transport: string;
+  readonly packageByteLength: number;
   readonly closed: boolean;
   lastStatus: WasmMountResult | WasmStepResult;
 
@@ -386,3 +421,26 @@ export const HyperaOpfsStore: {
   writeFile(opfsPath: string, fileOrBlob: Blob, onProgress?: ((written: number, total: number) => void) | null): Promise<{ path: string; byteSize: number }>;
   deleteFile(opfsPath: string): Promise<boolean>;
 };
+
+export class HyperaServerCloudClient {
+  constructor(options?: { baseUrl?: string; credentials?: RequestCredentials });
+  fetchCapabilities(): Promise<ServerWasmCapabilities>;
+  fetchLaunchManifest(appId: string, options?: { versionId?: string; languageCode?: string }): Promise<ServerWasmLaunchManifest>;
+  listCloudSaves(appId: string): Promise<Array<{ relativePath: string; byteSize: number; lastModifiedUtc: string }>>;
+  downloadCloudSaves(appId: string): Promise<Map<string, Uint8Array>>;
+  syncDirtySaves(appId: string, dirtyChanges: WasmDirtySaveChange[]): Promise<number>;
+  openServerGame(
+    runtime: HyperaRuntime,
+    appId: string,
+    options?: {
+      versionId?: string;
+      languageCode?: string;
+      cacheInOpfs?: boolean;
+      mountOptions?: WasmMountOptions;
+    }
+  ): Promise<{
+    session: HyperaSession;
+    launch: ServerWasmLaunchManifest;
+    syncSaves: () => Promise<number>;
+  }>;
+}

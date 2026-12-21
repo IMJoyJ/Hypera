@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="color-scheme" content="dark light" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>Hypera · Client WASM</title>
+  <link rel="icon" type="image/png" sizes="32x32" href="/_content/Hypera.Web.UI/icons/favicon-32x32.png" />
+  <script>
+    (function () {
+      try {
+        var t = localStorage.getItem('hypera.theme');
+        document.documentElement.dataset.theme = t === 'light' ? 'light' : 'dark';
+      } catch (_) {
+        document.documentElement.dataset.theme = 'dark';
+      }
+    })();
+  </script>
+  <style>
+    :root {
+      --bg: #14191f;
+      --surface: #1b222c;
+      --border: #2a3441;
+      --text: #e2e8f0;
+      --muted: #94a3b8;
+      --accent: #2a9d8f;
+      --accent-hover: #21867a;
+      --danger: #fb7185;
+    }
+    html[data-theme="light"] {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --muted: #475569;
+      --accent: #0f766e;
+      --accent-hover: #115e59;
+      --danger: #be123c;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--text);
+      font-family: system-ui, -apple-system, "Segoe UI", "Noto Sans CJK SC", sans-serif;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 8px 14px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      margin-right: auto;
+      min-width: 0;
+    }
+    .brand a {
+      color: var(--muted);
+      text-decoration: none;
+      font-size: 13px;
+      white-space: nowrap;
+    }
+    .brand a:hover { color: var(--text); }
+    #titleLabel {
+      font-size: 14px;
+      font-weight: 600;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+    }
+    .pill {
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      color: var(--muted);
+      white-space: nowrap;
+    }
+    .pill.ok { border-color: var(--accent); color: var(--accent); }
+    .pill.err { border-color: var(--danger); color: var(--danger); }
+    button, a.btn, select {
+      background: transparent;
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 5px 10px;
+      font-size: 12px;
+      cursor: pointer;
+      text-decoration: none;
+    }
+    button:hover, a.btn:hover { border-color: var(--accent); }
+    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary:hover { background: var(--accent-hover); }
+    button:disabled { opacity: 0.42; cursor: not-allowed; }
+    main {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 10px;
+      gap: 8px;
+      min-height: 0;
+    }
+    #stageWrap {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 100%;
+      flex: 1;
+      min-height: 300px;
+    }
+    #stage {
+      max-width: 100%;
+      max-height: calc(100vh - 150px);
+      background: #000;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      cursor: pointer;
+      image-rendering: auto;
+    }
+    #overlayMsg {
+      position: absolute;
+      inset: 0;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+      background: rgba(10, 14, 20, 0.82);
+      color: #e2e8f0;
+      border-radius: 6px;
+      padding: 20px;
+      text-align: center;
+    }
+    #overlayMsg.hidden { display: none; }
+    #faultBar {
+      width: min(1024px, 100%);
+      padding: 8px 12px;
+      border-radius: 6px;
+      border: 1px solid var(--danger);
+      color: var(--danger);
+      background: rgba(251, 113, 133, 0.08);
+      font-size: 12px;
+      display: none;
+    }
+    #controls {
+      display: flex;
+      gap: 8px;
+      width: min(1024px, 100%);
+    }
+    #inputBox {
+      flex: 1;
+      background: var(--surface);
+      color: var(--text);
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 8px 12px;
+      font-size: 14px;
+    }
+    #inputBox:focus { outline: 1px solid var(--accent); border-color: var(--accent); }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <a id="backLink" href="/">← 返回</a>
+      <span id="titleLabel">Hypera Client WASM</span>
+      <span id="transportPill" class="pill">初始化 WASM...</span>
+      <span id="syncPill" class="pill">云存档待命</span>
+    </div>
+    <button id="undoBtn" disabled>撤销</button>
+    <button id="skipBtn" disabled>快进: 关</button>
+    <button id="muteBtn" disabled>声音: 开</button>
+    <select id="slotSelect" title="即时存档槽位 (浏览器本地 IndexedDB)" disabled>
+      <option value="0">Slot 0</option>
+      <option value="1">Slot 1</option>
+      <option value="2">Slot 2</option>
+      <option value="3">Slot 3</option>
+      <option value="4">Slot 4</option>
+      <option value="5">Slot 5</option>
+      <option value="6">Slot 6</option>
+      <option value="7">Slot 7</option>
+      <option value="8">Slot 8</option>
+      <option value="9">Slot 9</option>
+    </select>
+    <button id="saveSlotBtn" disabled>即时存档</button>
+    <button id="loadSlotBtn" disabled>读取槽位</button>
+    <button id="fullscreenBtn">全屏</button>
+    <a id="serverModeLink" class="btn" href="#">服务端模式</a>
+  </header>
+
+  <main>
+    <div id="faultBar"></div>
+    <div id="stageWrap">
+      <canvas id="stage" width="960" height="600"></canvas>
+      <div id="overlayMsg">
+        <strong id="overlayTitle">正在加载 Hypera WebAssembly Worker...</strong>
+        <span id="overlayDetail" style="font-size: 12px; opacity: 0.8;">通过 HTTP Range 流式读取服务端 .hep（零服务器算力）</span>
+      </div>
+    </div>
+    <form id="controls">
+      <input id="inputBox" type="text" placeholder="点击画布按钮，或输入数字/文本后按回车提交..." disabled />
+      <button id="sendBtn" class="primary" type="submit" disabled>提交</button>
+    </form>
+  </main>
+
+  <script type="module">
+    import {
+      createHyperaRuntime,
+      HyperaServerCloudClient,
+      HyperaWebAudioController
+    } from '/wasm-runtime/hypera-wasm.js';
+
+    const SAVE_STATE_DB = 'hypera_wasm_cloud_savestates';
+
+    function openStateDb() {
+      return new Promise((resolve, reject) => {
+        const req = indexedDB.open(SAVE_STATE_DB, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains('slots')) {
+            db.createObjectStore('slots', { keyPath: ['appId', 'slot'] });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    async function putLocalSlot(appId, slot, bytes, summary) {
+      const db = await openStateDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('slots', 'readwrite');
+        tx.objectStore('slots').put({
+          appId,
+          slot,
+          bytes: bytes.slice().buffer,
+          summary: summary || '',
+          savedAtUtc: new Date().toISOString()
+        });
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
+
+    async function getLocalSlot(appId, slot) {
+      const db = await openStateDb();
+      return new Promise((resolve, reject) => {
+        const tx = db.transaction('slots', 'readonly');
+        const req = tx.objectStore('slots').get([appId, slot]);
+        req.onsuccess = () => resolve(req.result ? new Uint8Array(req.result.bytes) : null);
+        req.onerror = () => reject(req.error);
+      });
+    }
+
+    const pathMatch = /\/play-wasm\/([0-9a-fA-F-]{36})/i.exec(window.location.pathname);
+    const appId = pathMatch ? pathMatch[1] : null;
+    const qs = new URLSearchParams(window.location.search);
+    const versionId = qs.get('versionId') || undefined;
+    const languageCode = qs.get('lang') || qs.get('languageCode') || undefined;
+
+    const backLink = document.getElementById('backLink');
+    const serverModeLink = document.getElementById('serverModeLink');
+    const titleLabel = document.getElementById('titleLabel');
+    const transportPill = document.getElementById('transportPill');
+    const syncPill = document.getElementById('syncPill');
+    const faultBar = document.getElementById('faultBar');
+    const overlayMsg = document.getElementById('overlayMsg');
+    const overlayTitle = document.getElementById('overlayTitle');
+    const overlayDetail = document.getElementById('overlayDetail');
+    const canvas = document.getElementById('stage');
+    const inputBox = document.getElementById('inputBox');
+    const sendBtn = document.getElementById('sendBtn');
+    const undoBtn = document.getElementById('undoBtn');
+    const skipBtn = document.getElementById('skipBtn');
+    const muteBtn = document.getElementById('muteBtn');
+    const slotSelect = document.getElementById('slotSelect');
+    const saveSlotBtn = document.getElementById('saveSlotBtn');
+    const loadSlotBtn = document.getElementById('loadSlotBtn');
+    const fullscreenBtn = document.getElementById('fullscreenBtn');
+    const controls = document.getElementById('controls');
+
+    if (appId) {
+      backLink.href = `/apps/${appId}`;
+      const suffix = window.location.search || '';
+      serverModeLink.href = `/play/${appId}${suffix}`;
+    }
+
+    let runtime = null;
+    let session = null;
+    let audio = null;
+    let syncSavesFn = null;
+    let skipEnabled = false;
+    let muted = false;
+    let busy = false;
+
+    function setFault(msg) {
+      if (msg) {
+        faultBar.textContent = msg;
+        faultBar.style.display = 'block';
+      } else {
+        faultBar.textContent = '';
+        faultBar.style.display = 'none';
+      }
+    }
+
+    async function refreshAndSync() {
+      if (!session) return;
+      const [state] = await Promise.all([
+        session.captureRenderState({ afterAudioEventSequence: audio ? audio.lastEventSequence : 0 }),
+        session.renderToCanvas(canvas)
+      ]);
+      if (audio) {
+        await audio.applySnapshot(state.audio);
+      }
+      undoBtn.disabled = !state.canUndo;
+      setFault(state.faultMessage || '');
+
+      if (syncSavesFn) {
+        try {
+          const count = await syncSavesFn();
+          if (count > 0) {
+            syncPill.textContent = `云存档已同步 (${count})`;
+            syncPill.className = 'pill ok';
+          }
+        } catch (err) {
+          syncPill.textContent = `云存档同步失败`;
+          syncPill.className = 'pill err';
+          setFault(`云存档同步异常: ${err.message}`);
+        }
+      }
+    }
+
+    async function runInteraction(fn) {
+      if (!session || busy) return;
+      busy = true;
+      try {
+        await fn();
+        await refreshAndSync();
+      } catch (err) {
+        setFault(err?.message || String(err));
+      } finally {
+        busy = false;
+      }
+    }
+
+    canvas.addEventListener('click', (ev) => {
+      if (!session) return;
+      const rect = canvas.getBoundingClientRect();
+      const x = ((ev.clientX - rect.left) / rect.width) * session.logicalWidth;
+      const y = ((ev.clientY - rect.top) / rect.height) * session.logicalHeight;
+      runInteraction(() => session.hitTestAndClick(x, y, 1, true));
+    });
+
+    canvas.addEventListener('wheel', (ev) => {
+      if (!session) return;
+      ev.preventDefault();
+      const delta = ev.deltaY < 0 ? 3 : -3;
+      runInteraction(() => session.scroll(delta, false));
+    }, { passive: false });
+
+    controls.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      if (!session) return;
+      const raw = inputBox.value;
+      inputBox.value = '';
+      const trimmed = raw.trim();
+      const parsed = /^-?\d+$/.test(trimmed) ? Number(trimmed) : null;
+      runInteraction(() =>
+        session.submitInput({
+          intValue: Number.isSafeInteger(parsed) ? parsed : undefined,
+          stringValue: raw
+        })
+      );
+    });
+
+    undoBtn.addEventListener('click', () => runInteraction(() => session.undo()));
+
+    skipBtn.addEventListener('click', () => {
+      if (!session) return;
+      skipEnabled = !skipEnabled;
+      skipBtn.textContent = skipEnabled ? '快进: 开' : '快进: 关';
+      runInteraction(() => session.setMessageSkip(skipEnabled));
+    });
+
+    muteBtn.addEventListener('click', () => {
+      muted = !muted;
+      muteBtn.textContent = muted ? '声音: 关' : '声音: 开';
+      if (audio) audio.setMuted(muted);
+    });
+
+    saveSlotBtn.addEventListener('click', () =>
+      runInteraction(async () => {
+        const slot = Number(slotSelect.value || 0);
+        const { meta, bytes } = await session.exportSaveState(`Slot ${slot}`);
+        await putLocalSlot(appId, slot, bytes, meta?.summary || '');
+        syncPill.textContent = `Slot ${slot} 已保存`;
+        syncPill.className = 'pill ok';
+      })
+    );
+
+    loadSlotBtn.addEventListener('click', () =>
+      runInteraction(async () => {
+        const slot = Number(slotSelect.value || 0);
+        const bytes = await getLocalSlot(appId, slot);
+        if (!bytes) {
+          setFault(`Slot ${slot} 为空`);
+          return;
+        }
+        const res = await session.importSaveState(bytes, true);
+        if (!res.succeeded) {
+          setFault(res.errorMessage || res.failureReason);
+        }
+      })
+    );
+
+    fullscreenBtn.addEventListener('click', () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    window.addEventListener('pagehide', () => {
+      if (syncSavesFn) {
+        syncSavesFn().catch(() => {});
+      }
+    });
+
+    async function boot() {
+      if (!appId) {
+        overlayTitle.textContent = '无效的应用 ID';
+        overlayDetail.textContent = '请从游戏库重新进入。';
+        return;
+      }
+
+      try {
+        runtime = await createHyperaRuntime({
+          workerUrl: '/wasm-runtime/hypera-worker.js',
+          dotnetUrl: '/wasm-runtime/_framework/dotnet.js'
+        });
+
+        overlayTitle.textContent = '正在拉取云存档并流式挂载 .hep ...';
+        const cloud = new HyperaServerCloudClient();
+        const opened = await cloud.openServerGame(runtime, appId, {
+          versionId,
+          languageCode
+        });
+
+        session = opened.session;
+        syncSavesFn = opened.syncSaves;
+        audio = new HyperaWebAudioController(session);
+
+        titleLabel.textContent = `${opened.launch.appTitle} (${opened.launch.versionLabel} · ${opened.launch.languageCode})`;
+        document.title = `${opened.launch.appTitle} · Hypera Client WASM`;
+        const byteLen = opened.launch.hepByteSize || 0;
+        const sizeLabel = byteLen >= 1048576
+          ? `${(byteLen / 1048576).toFixed(2)} MiB`
+          : `${(byteLen / 1024).toFixed(1)} KiB`;
+        const transportName = session.transport === 'http-range'
+          ? `HTTP Range 流式 · ${sizeLabel}`
+          : session.transport === 'opfs-cache'
+            ? `OPFS 缓存 · ${sizeLabel}`
+            : `${session.transport} · ${sizeLabel}`;
+        transportPill.textContent = transportName;
+        transportPill.className = 'pill ok';
+        syncPill.textContent = '云存档已同步';
+        syncPill.className = 'pill ok';
+
+        skipBtn.disabled = false;
+        muteBtn.disabled = false;
+        slotSelect.disabled = false;
+        saveSlotBtn.disabled = false;
+        loadSlotBtn.disabled = false;
+        inputBox.disabled = false;
+        sendBtn.disabled = false;
+
+        await refreshAndSync();
+        overlayMsg.classList.add('hidden');
+      } catch (err) {
+        overlayTitle.textContent = '客户端 WASM 启动失败';
+        overlayDetail.textContent = err?.message || String(err);
+        transportPill.textContent = '加载失败';
+        transportPill.className = 'pill err';
+      }
+    }
+
+    boot();
+  </script>
+</body>
+</html>

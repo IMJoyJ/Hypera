@@ -2,6 +2,7 @@
 @implements IDisposable
 @inject UiSessionState Ui
 @inject IAppCatalogService CatalogService
+@inject IClientWasmPlayCapability ClientWasm
 @inject IDialogService DialogService
 @inject NavigationManager Navigation
 
@@ -181,14 +182,38 @@ else if (_listView)
                         </MudTooltip>
                     }
 
-                    <MudButton Variant="Variant.Filled"
-                               Color="Color.Primary"
-                               Size="Size.Small"
-                               StartIcon="@Icons.Material.Filled.PlayArrow"
-                               Disabled="@(!playable || !Ui.IsAuthenticated)"
-                               Href="@($"/play/{app.Id}")">
-                        @Ui.T("app.play")
-                    </MudButton>
+                    @if (ClientWasm.IsAvailable && !ClientWasm.PreferClientWasmByDefault && playable && Ui.IsAuthenticated)
+                    {
+                        <MudTooltip Text="@Ui.T("app.playWasmTooltip")">
+                            <MudIconButton Icon="@Icons.Material.Filled.Bolt"
+                                           Size="Size.Small"
+                                           Color="Color.Secondary"
+                                           OnClick="@(() => Navigation.NavigateTo(ClientWasm.BuildClientPlayUrl(app.Id), forceLoad: true))" />
+                        </MudTooltip>
+                    }
+
+                    @if (ClientWasm.PreferClientWasmByDefault)
+                    {
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Primary"
+                                   Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.Bolt"
+                                   Disabled="@(!playable || !Ui.IsAuthenticated)"
+                                   OnClick="@(() => Navigation.NavigateTo(ClientWasm.BuildClientPlayUrl(app.Id), forceLoad: true))">
+                            @Ui.T("app.play")
+                        </MudButton>
+                    }
+                    else
+                    {
+                        <MudButton Variant="Variant.Filled"
+                                   Color="Color.Primary"
+                                   Size="Size.Small"
+                                   StartIcon="@Icons.Material.Filled.PlayArrow"
+                                   Disabled="@(!playable || !Ui.IsAuthenticated)"
+                                   Href="@($"/play/{app.Id}")">
+                            @Ui.T("app.play")
+                        </MudButton>
+                    }
                 </div>
             </article>
         }
@@ -266,14 +291,38 @@ else
                             </MudTooltip>
                         }
 
-                        <MudButton Variant="Variant.Filled"
-                                   Color="Color.Primary"
-                                   Size="Size.Small"
-                                   StartIcon="@Icons.Material.Filled.PlayArrow"
-                                   Disabled="@(!playable || !Ui.IsAuthenticated)"
-                                   Href="@($"/play/{app.Id}")">
-                            @Ui.T("app.play")
-                        </MudButton>
+                        @if (ClientWasm.IsAvailable && !ClientWasm.PreferClientWasmByDefault && playable && Ui.IsAuthenticated)
+                        {
+                            <MudTooltip Text="@Ui.T("app.playWasmTooltip")">
+                                <MudIconButton Icon="@Icons.Material.Filled.Bolt"
+                                               Size="Size.Small"
+                                               Color="Color.Secondary"
+                                               OnClick="@(() => Navigation.NavigateTo(ClientWasm.BuildClientPlayUrl(app.Id), forceLoad: true))" />
+                            </MudTooltip>
+                        }
+
+                        @if (ClientWasm.PreferClientWasmByDefault)
+                        {
+                            <MudButton Variant="Variant.Filled"
+                                       Color="Color.Primary"
+                                       Size="Size.Small"
+                                       StartIcon="@Icons.Material.Filled.Bolt"
+                                       Disabled="@(!playable || !Ui.IsAuthenticated)"
+                                       OnClick="@(() => Navigation.NavigateTo(ClientWasm.BuildClientPlayUrl(app.Id), forceLoad: true))">
+                                @Ui.T("app.play")
+                            </MudButton>
+                        }
+                        else
+                        {
+                            <MudButton Variant="Variant.Filled"
+                                       Color="Color.Primary"
+                                       Size="Size.Small"
+                                       StartIcon="@Icons.Material.Filled.PlayArrow"
+                                       Disabled="@(!playable || !Ui.IsAuthenticated)"
+                                       Href="@($"/play/{app.Id}")">
+                                @Ui.T("app.play")
+                            </MudButton>
+                        }
                     </div>
                 </div>
             </article>

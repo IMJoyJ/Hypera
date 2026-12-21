@@ -4,6 +4,7 @@
 @inject IAppCatalogService CatalogService
 @inject IVersionResolutionService ResolutionService
 @inject IPackagePipelineService PipelineService
+@inject IClientWasmPlayCapability ClientWasm
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
 @inject IJSRuntime Js
@@ -181,10 +182,24 @@ else
 
             <MudSpacer />
 
+            @if (ClientWasm.IsAvailable && !ClientWasm.PreferClientWasmByDefault)
+            {
+                <MudTooltip Text="@Ui.T("app.playWasmTooltip")">
+                    <MudButton Variant="Variant.Outlined"
+                               Color="Color.Secondary"
+                               Size="Size.Medium"
+                               StartIcon="@Icons.Material.Filled.Bolt"
+                               Disabled="@(!Ui.IsAuthenticated || _selectedVersionId == Guid.Empty || string.IsNullOrWhiteSpace(_selectedLanguageCode))"
+                               OnClick="@LaunchSelectedClientWasm">
+                        @Ui.T("app.playWasm")
+                    </MudButton>
+                </MudTooltip>
+            }
+
             <MudButton Variant="Variant.Filled"
                        Color="Color.Primary"
                        Size="Size.Medium"
-                       StartIcon="@Icons.Material.Filled.PlayArrow"
+                       StartIcon="@(ClientWasm.PreferClientWasmByDefault ? Icons.Material.Filled.Bolt : Icons.Material.Filled.PlayArrow)"
                        Disabled="@(!Ui.IsAuthenticated || _selectedVersionId == Guid.Empty || string.IsNullOrWhiteSpace(_selectedLanguageCode))"
                        OnClick="@LaunchSelected">
                 @Ui.T("appDetail.launch")
@@ -445,8 +460,28 @@ else
         LaunchExplicit(_selectedVersionId, _selectedLanguageCode);
     }
 
+    private void LaunchSelectedClientWasm()
+    {
+        if (_selectedVersionId == Guid.Empty || string.IsNullOrWhiteSpace(_selectedLanguageCode))
+        {
+            return;
+        }
+
+        Navigation.NavigateTo(
+            ClientWasm.BuildClientPlayUrl(AppId, _selectedVersionId, _selectedLanguageCode),
+            forceLoad: true);
+    }
+
     private void LaunchExplicit(Guid versionId, string languageCode)
     {
+        if (ClientWasm.PreferClientWasmByDefault)
+        {
+            Navigation.NavigateTo(
+                ClientWasm.BuildClientPlayUrl(AppId, versionId, languageCode),
+                forceLoad: true);
+            return;
+        }
+
         Navigation.NavigateTo($"/play/{AppId}?versionId={versionId}&lang={Uri.EscapeDataString(languageCode)}");
     }
 

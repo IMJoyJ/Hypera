@@ -78,6 +78,54 @@ globalThis.__hyperaReadChunk = function readChunk(handleId, offset, memoryView) 
     return bytes.byteLength;
   }
 
+  if (entry.kind === 'http-range') {
+    const end = offset + clamped - 1;
+    const xhr = new XMLHttpRequest();
+    xhr.open('GET', entry.url, false);
+    xhr.responseType = 'arraybuffer';
+    xhr.withCredentials = entry.credentials !== 'omit';
+    xhr.setRequestHeader('Range', `bytes=${offset}-${end}`);
+    if (entry.etag) {
+      xhr.setRequestHeader('If-Range', entry.etag);
+    }
+    if (entry.headers) {
+      for (const [k, v] of Object.entries(entry.headers)) {
+        xhr.setRequestHeader(k, v);
+      }
+    }
+    xhr.send(null);
+
+    if (xhr.status === 206) {
+      const bytes = new Uint8Array(xhr.response);
+      const copyLen = Math.min(clamped, bytes.byteLength);
+      if (copyLen > 0) {
+        memoryView.set(bytes.subarray(0, copyLen), 0);
+      }
+      return copyLen;
+    }
+
+    if (xhr.status === 200) {
+      // Server ignored Range and returned the full payload; promote handle to Blob to avoid re-fetching.
+      const fullBlob = new Blob([xhr.response]);
+      entry.kind = 'blob';
+      entry.blob = fullBlob;
+      entry.size = fullBlob.size;
+      if (!sharedFileReaderSync) {
+        sharedFileReaderSync = new FileReaderSync();
+      }
+      const actualClamped = Math.min(clamped, fullBlob.size - offset);
+      if (actualClamped <= 0) {
+        return 0;
+      }
+      const ab = sharedFileReaderSync.readAsArrayBuffer(fullBlob.slice(offset, offset + actualClamped));
+      const sliceBytes = new Uint8Array(ab);
+      memoryView.set(sliceBytes, 0);
+      return sliceBytes.byteLength;
+    }
+
+    throw new Error(`HTTP Range read failed (${xhr.status} ${xhr.statusText}) for '${entry.url}' at bytes=${offset}-${end}.`);
+  }
+
   throw new Error(`Unsupported chunk handle kind: ${entry.kind}`);
 };
 
@@ -114,6 +162,101 @@ async function openOpfsSyncHandle(opfsPath) {
   const syncHandle = await fileHandle.createSyncAccessHandle();
   const size = syncHandle.getSize();
   return { syncHandle, size };
+}
+
+async function tryOpenCachedOpfsSyncHandle(opfsPath, expectedSize) {
+  if (!opfsPath || !navigator.storage || typeof navigator.storage.getDirectory !== 'function') {
+    return null;
+  }
+  try {
+    const opened = await openOpfsSyncHandle(opfsPath);
+    if (expectedSize > 0 && opened.size !== expectedSize) {
+      opened.syncHandle.close();
+      return null;
+    }
+    return opened;
+  } catch {
+    return null;
+  }
+}
+
+async function probeRemoteHepUrl(url, credentials = 'same-origin', headers = null) {
+  const reqHeaders = new Headers(headers || undefined);
+  let size = -1;
+  let acceptRanges = false;
+  let etag = null;
+
+  try {
+    const headResp = await fetch(url, {
+      method: 'HEAD',
+      credentials,
+      headers: reqHeaders,
+    });
+    if (headResp.ok) {
+      const lenHeader = headResp.headers.get('content-length');
+      if (lenHeader && /^\d+$/.test(lenHeader)) {
+        size = Number(lenHeader);
+      }
+      const ar = (headResp.headers.get('accept-ranges') || '').toLowerCase();
+      acceptRanges = ar.includes('bytes');
+      etag = headResp.headers.get('etag');
+    } else if (headResp.status === 401 || headResp.status === 403 || headResp.status === 404) {
+      throw new Error(`Failed to access remote .hep package (${headResp.status} ${headResp.statusText}).`);
+    }
+  } catch (err) {
+    if (err instanceof Error && err.message.startsWith('Failed to access remote .hep')) {
+      throw err;
+    }
+    // Fall through to 1-byte Range probe if HEAD is blocked by proxy.
+  }
+
+  if (size <= 0 || !acceptRanges) {
+    const rangeHeaders = new Headers(headers || undefined);
+    rangeHeaders.set('Range', 'bytes=0-0');
+    const probeResp = await fetch(url, {
+      method: 'GET',
+      credentials,
+      headers: rangeHeaders,
+    });
+    if (!probeResp.ok && probeResp.status !== 206) {
+      throw new Error(`Failed to probe remote .hep package (${probeResp.status} ${probeResp.statusText}).`);
+    }
+    etag = etag || probeResp.headers.get('etag');
+    if (probeResp.status === 206) {
+      acceptRanges = true;
+      const cr = probeResp.headers.get('content-range') || '';
+      const match = /bytes\s+\d+-\d+\/(\d+)/i.exec(cr);
+      if (match) {
+        size = Number(match[1]);
+      }
+      await probeResp.body?.cancel().catch(() => {});
+    } else {
+      // Server returned 200 full body instead of 206; capture as Blob directly so we don't download twice.
+      const blob = await probeResp.blob();
+      return {
+        size: blob.size,
+        acceptRanges: false,
+        etag,
+        fallbackBlob: blob,
+      };
+    }
+  }
+
+  if (size <= 0) {
+    const fullResp = await fetch(url, { method: 'GET', credentials, headers: reqHeaders });
+    if (!fullResp.ok) {
+      throw new Error(`Failed to download remote .hep package (${fullResp.status} ${fullResp.statusText}).`);
+    }
+    const blob = await fullResp.blob();
+    return {
+      size: blob.size,
+      acceptRanges: false,
+      etag: etag || fullResp.headers.get('etag'),
+      fallbackBlob: blob,
+    };
+  }
+
+  return { size, acceptRanges, etag, fallbackBlob: null };
 }
 
 function toOwnedUint8Array(value) {
@@ -232,7 +375,80 @@ async function dispatchRpc(method, params = {}) {
             params.maxCachedPages || 0
           )
         );
-        return { result: res };
+        return { result: { ...res, transport: 'opfs', byteLength: size } };
+      } catch (err) {
+        closeChunkHandle(handleId);
+        throw err;
+      }
+    }
+
+    case 'mountHepFromUrl': {
+      const url = String(params.url || '');
+      if (!url) {
+        throw new Error('mountHepFromUrl requires a non-empty URL.');
+      }
+      const credentials = params.credentials || 'same-origin';
+      const headers = params.headers || null;
+      const expectedSize = Number(params.expectedByteSize || 0);
+
+      // Fast path: if cached in OPFS with matching byte size, mount locally without network I/O.
+      const cachedOpfs = await tryOpenCachedOpfsSyncHandle(params.opfsCachePath, expectedSize);
+      if (cachedOpfs) {
+        const handleId = registerChunkHandle({ kind: 'opfs', syncHandle: cachedOpfs.syncHandle, size: cachedOpfs.size });
+        try {
+          const opts = { ...(params.options || {}) };
+          if (!opts.fileName) {
+            opts.fileName = url.split('/').pop()?.split('?')[0] || 'remote.hep';
+          }
+          const res = JSON.parse(
+            exp.MountHepChunkHandle(
+              handleId,
+              cachedOpfs.size,
+              serializeOptions(opts),
+              params.pageSize || 0,
+              params.maxCachedPages || 0
+            )
+          );
+          return { result: { ...res, transport: 'opfs-cache', byteLength: cachedOpfs.size } };
+        } catch (err) {
+          closeChunkHandle(handleId);
+          throw err;
+        }
+      }
+
+      const probe = await probeRemoteHepUrl(url, credentials, headers);
+      let handleId;
+      let transport;
+      if (probe.fallbackBlob) {
+        handleId = registerChunkHandle({ kind: 'blob', blob: probe.fallbackBlob, size: probe.size });
+        transport = 'http-blob';
+      } else {
+        handleId = registerChunkHandle({
+          kind: 'http-range',
+          url,
+          size: probe.size,
+          credentials,
+          headers,
+          etag: params.etag || probe.etag || null,
+        });
+        transport = 'http-range';
+      }
+
+      try {
+        const opts = { ...(params.options || {}) };
+        if (!opts.fileName) {
+          opts.fileName = url.split('/').pop()?.split('?')[0] || 'remote.hep';
+        }
+        const res = JSON.parse(
+          exp.MountHepChunkHandle(
+            handleId,
+            probe.size,
+            serializeOptions(opts),
+            params.pageSize || 0,
+            params.maxCachedPages || 0
+          )
+        );
+        return { result: { ...res, transport, byteLength: probe.size, etag: probe.etag || params.etag || null } };
       } catch (err) {
         closeChunkHandle(handleId);
         throw err;

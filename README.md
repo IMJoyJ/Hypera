@@ -106,7 +106,7 @@
 | [`src/Hypera.Wasm`](src/Hypera.Wasm) | `net10.0` / `browser-wasm` (WebAssembly SDK) | Dedicated Web Worker 无头运行时（`[JSExport]`/`[JSImport]` + SkiaSharp/HarfBuzzSharp SIMD 链接）与零依赖 `@hypera/wasm` ES Module SDK（`hypera-wasm.js` / `hypera-wasm.d.ts` / `hypera-worker.js`） |
 | [`src/Hypera.Web.UI`](src/Hypera.Web.UI) | `net10.0` (Razor Class Library) | 共享 MudBlazor 界面库（Slate & Teal 主题、多语言即时切换、锁定逻辑视口 `PlayStage`、`hyperaInput.js` 统一输入、DOM 三语 OSK、键位设置页/弹窗、WebAudio 1+10 通道同步与存档管理器） |
 | [`src/Hypera.Web.Wasm`](src/Hypera.Web.Wasm) | `net10.0` / `browser-wasm` (Blazor WASM PWA) | 纯前端离线 PWA 客户端：100% 复用 `Hypera.Web.UI`，通过 IndexedDB 离线承载目录、存档、10 槽位 `.hss` 即时存档及浏览器内 `.zip` 编译 / `.hep` 直载 |
-| [`src/Hypera.Server`](src/Hypera.Server) | `net10.0` (ASP.NET Core Blazor Server) | 多用户联机与社区托管服务端，默认监听 `http://0.0.0.0:5080`，提供 Cookie 鉴权、后台审核与资源/存档流式下载端点 |
+| [`src/Hypera.Server`](src/Hypera.Server) | `net10.0` (ASP.NET Core Blazor Server + Cloud WASM) | 多用户联机与社区托管服务端，默认监听 `http://0.0.0.0:5080`，提供 Cookie 鉴权、后台审核、`.hep` HTTP `Range` 分片流式分发与云存档同步端点（`/api/wasm/*`），支持 `Hybrid` / `ClientWasm` / `Server` 三种执行模式（`/play-wasm/{appId}` 零服务器算力客户端 WASM 游玩） |
 | [`src/Hypera.Maui`](src/Hypera.Maui) | `net10.0-windows10.0.19041.0` / `net10.0-android` | 跨平台 `.NET MAUI Blazor Hybrid` 桌面与移动本地单人客户端（复用 `Hypera.Web.UI` 与 `Hypera.Platform`，免登录本地管理员模式，含 Android `BUTTON_B` / 返回键游玩态拦截） |
 | [`tests/Hypera.Input.Tests`](tests/Hypera.Input.Tests) | `net10.0` (xUnit) | `Hypera.Input` 键位解析/冲突校验、时间驱动重复器、径向死区、`SceneFocus` 状态机、三语 OSK、`.hime` 编解码与 C#/JS 焦点选择一致性测试 |
 | [`tests/Hypera.Tests`](tests/Hypera.Tests) | `net10.0` (xUnit) | 编译器、多语言诊断、VM 运行时、Skia/WebP/瓦片字体渲染、VFS/存档、音频、插件隔离与端到端集成测试 |

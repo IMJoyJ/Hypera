@@ -180,6 +180,44 @@ export class HyperaRuntime {
   }
 
   /**
+   * Opens a remote server-hosted `.hep` archive via HTTP `Range` (`206 Partial Content`)
+   * backed by `PagedReadOnlyStream` (bounded 16 MiB LRU cache), optional OPFS cache-through,
+   * and automatic fallback when range requests are unavailable.
+   */
+  async openHepFromUrl(url, options = {}) {
+    const {
+      initialSaveFiles,
+      pageSize,
+      maxCachedPages,
+      credentials = 'same-origin',
+      headers = null,
+      etag = null,
+      expectedByteSize = 0,
+      opfsCachePath = null,
+      ...mountOptions
+    } = options;
+
+    const saveEntries = normalizeInitialSaveEntries(initialSaveFiles);
+    const wantsAutoStart = mountOptions.autoStartSystemFlow !== false;
+    const effectiveMountOptions =
+      saveEntries.length > 0 ? { ...mountOptions, autoStartSystemFlow: false } : mountOptions;
+
+    const mountResult = await this._call('mountHepFromUrl', {
+      url,
+      credentials,
+      headers,
+      etag,
+      expectedByteSize,
+      opfsCachePath,
+      options: effectiveMountOptions,
+      pageSize,
+      maxCachedPages,
+    });
+
+    return this._hydrateAndWrapSession(mountResult, saveEntries, wantsAutoStart);
+  }
+
+  /**
    * Opens a `.zip` game package from a `Blob`, `File`, `Uint8Array`, or `ArrayBuffer`.
    */
   async openZip(source, options = {}) {
@@ -257,6 +295,8 @@ export class HyperaSession {
     this.gameTitle = mountResult.gameTitle;
     this.logicalWidth = mountResult.logicalWidth;
     this.logicalHeight = mountResult.logicalHeight;
+    this.transport = mountResult.transport || 'memory';
+    this.packageByteLength = mountResult.byteLength || 0;
     this.lastStatus = mountResult;
     this._closed = false;
   }
@@ -787,3 +827,143 @@ export const HyperaOpfsStore = {
     return true;
   },
 };
+
+/**
+ * Cloud integration helper connecting a client-side `HyperaRuntime` Web Worker directly
+ * to `Hypera.Server` (`/api/wasm/*`) for HTTP Range `.hep` streaming and cloud save sync.
+ */
+export class HyperaServerCloudClient {
+  constructor(options = {}) {
+    this._baseUrl = (options.baseUrl || '').replace(/\/+$/, '');
+    this._credentials = options.credentials || 'same-origin';
+  }
+
+  _url(path) {
+    return `${this._baseUrl}${path}`;
+  }
+
+  async fetchCapabilities() {
+    const resp = await fetch(this._url('/api/wasm/capabilities'), { credentials: this._credentials });
+    if (!resp.ok) {
+      throw new Error(`Failed to fetch server WASM capabilities (${resp.status}).`);
+    }
+    return resp.json();
+  }
+
+  async fetchLaunchManifest(appId, options = {}) {
+    const qs = new URLSearchParams();
+    if (options.versionId) qs.set('versionId', options.versionId);
+    if (options.languageCode) qs.set('languageCode', options.languageCode);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    const resp = await fetch(this._url(`/api/wasm/launch/${encodeURIComponent(appId)}${suffix}`), {
+      credentials: this._credentials,
+    });
+    if (!resp.ok) {
+      let detail = '';
+      try {
+        const body = await resp.json();
+        detail = body?.errorMessage || body?.title || '';
+      } catch {
+        // Ignore parse failures
+      }
+      throw new Error(detail || `Failed to resolve launch target (${resp.status}).`);
+    }
+    return resp.json();
+  }
+
+  async listCloudSaves(appId) {
+    const resp = await fetch(this._url(`/api/wasm/saves/${encodeURIComponent(appId)}`), {
+      credentials: this._credentials,
+    });
+    if (!resp.ok) {
+      throw new Error(`Failed to list cloud saves (${resp.status}).`);
+    }
+    return resp.json();
+  }
+
+  async downloadCloudSaves(appId) {
+    const entries = await this.listCloudSaves(appId);
+    const map = new Map();
+    for (const entry of entries || []) {
+      const resp = await fetch(
+        this._url(`/api/wasm/saves/${encodeURIComponent(appId)}/file?path=${encodeURIComponent(entry.relativePath)}`),
+        { credentials: this._credentials }
+      );
+      if (resp.ok) {
+        map.set(entry.relativePath, new Uint8Array(await resp.arrayBuffer()));
+      }
+    }
+    return map;
+  }
+
+  async syncDirtySaves(appId, dirtyChanges) {
+    if (!dirtyChanges || dirtyChanges.length === 0) {
+      return 0;
+    }
+    let synced = 0;
+    for (const change of dirtyChanges) {
+      const url = this._url(
+        `/api/wasm/saves/${encodeURIComponent(appId)}/file?path=${encodeURIComponent(change.relativePath)}`
+      );
+      if (change.deleted) {
+        const resp = await fetch(url, { method: 'DELETE', credentials: this._credentials });
+        if (!resp.ok && resp.status !== 404) {
+          throw new Error(`Cloud save delete failed (${resp.status}) for '${change.relativePath}'.`);
+        }
+      } else {
+        const bytes = normalizeBinary(change.data);
+        const resp = await fetch(url, {
+          method: 'PUT',
+          credentials: this._credentials,
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: bytes,
+        });
+        if (!resp.ok) {
+          throw new Error(`Cloud save upload failed (${resp.status}) for '${change.relativePath}'.`);
+        }
+      }
+      synced++;
+    }
+    return synced;
+  }
+
+  /**
+   * Resolves a server-hosted game, fetches the authenticated user's cloud saves,
+   * mounts the server's `.hep` via HTTP Range streaming in the browser Worker,
+   * and returns `{ session, launch, syncSaves() }`.
+   */
+  async openServerGame(runtime, appId, options = {}) {
+    const launch = await this.fetchLaunchManifest(appId, {
+      versionId: options.versionId,
+      languageCode: options.languageCode,
+    });
+    const cloudSaves = await this.downloadCloudSaves(appId);
+    const hepUrl = launch.hepUrl.startsWith('http://') || launch.hepUrl.startsWith('https://')
+      ? launch.hepUrl
+      : this._url(launch.hepUrl);
+
+    const session = await runtime.openHepFromUrl(hepUrl, {
+      fileName: `${launch.appTitle || 'game'}.hep`,
+      credentials: this._credentials,
+      etag: launch.etag || null,
+      expectedByteSize: launch.hepByteSize || 0,
+      opfsCachePath: options.cacheInOpfs ? `hypera-server-cache/${launch.submissionId}.hep` : null,
+      stepInstructionBudget: launch.stepInstructionBudget || undefined,
+      maxUndoSteps: launch.maxUndoSteps ?? undefined,
+      autoRollbackOnError: launch.autoRollbackOnError ?? true,
+      maxStorageQuotaBytes: launch.maxSaveQuotaBytes || undefined,
+      initialSaveFiles: cloudSaves,
+      ...options.mountOptions,
+    });
+
+    const syncSaves = async () => {
+      const dirty = await session.drainDirtySaveChanges();
+      if (dirty.length > 0) {
+        await this.syncDirtySaves(appId, dirty);
+      }
+      return dirty.length;
+    };
+
+    return { session, launch, syncSaves };
+  }
+}

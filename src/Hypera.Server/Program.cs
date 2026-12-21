@@ -7,9 +7,12 @@ using Hypera.Server.Endpoints;
 using Hypera.Server.Services;
 using Hypera.Web.UI;
 using Hypera.Web.UI.Localization;
+using Hypera.Web.UI.Services;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.StaticFiles;
+using Microsoft.Extensions.FileProviders;
 
 WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
 builder.WebHost.UseStaticWebAssets();
@@ -70,6 +73,9 @@ builder.Services.AddSingleton(sp =>
     localizer.LoadExternalDirectory(localesDir, enableWatcher: true);
     return localizer;
 });
+
+builder.Services.AddSingleton<ServerWasmHostOptions>();
+builder.Services.AddSingleton<IClientWasmPlayCapability>(sp => sp.GetRequiredService<ServerWasmHostOptions>());
 
 builder.Services.AddHyperaWebUi();
 
@@ -145,6 +151,41 @@ if (!string.IsNullOrWhiteSpace(app.Environment.WebRootPath) &&
     app.UseStaticFiles();
 }
 
+ServerWasmHostOptions wasmHostOptions = app.Services.GetRequiredService<ServerWasmHostOptions>();
+if (wasmHostOptions.IsAvailable && !string.IsNullOrWhiteSpace(wasmHostOptions.RuntimePhysicalDirectory))
+{
+    var wasmContentTypes = new FileExtensionContentTypeProvider();
+    wasmContentTypes.Mappings[".wasm"] = "application/wasm";
+    wasmContentTypes.Mappings[".dat"] = "application/octet-stream";
+    wasmContentTypes.Mappings[".blat"] = "application/octet-stream";
+    wasmContentTypes.Mappings[".pdb"] = "application/octet-stream";
+    wasmContentTypes.Mappings[".dll"] = "application/octet-stream";
+    wasmContentTypes.Mappings[".webcil"] = "application/octet-stream";
+    wasmContentTypes.Mappings[".symbols"] = "application/octet-stream";
+    wasmContentTypes.Mappings[".mjs"] = "text/javascript";
+    wasmContentTypes.Mappings[".ts"] = "text/plain";
+
+    app.UseStaticFiles(new StaticFileOptions
+    {
+        FileProvider = new PhysicalFileProvider(wasmHostOptions.RuntimePhysicalDirectory),
+        RequestPath = ServerWasmHostOptions.RuntimeRequestPath,
+        ContentTypeProvider = wasmContentTypes,
+        ServeUnknownFileTypes = false,
+    });
+
+    if (!string.IsNullOrWhiteSpace(wasmHostOptions.RuntimeFrameworkDirectory) &&
+        Directory.Exists(wasmHostOptions.RuntimeFrameworkDirectory))
+    {
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = new PhysicalFileProvider(wasmHostOptions.RuntimeFrameworkDirectory),
+            RequestPath = $"{ServerWasmHostOptions.RuntimeRequestPath}/_framework",
+            ContentTypeProvider = wasmContentTypes,
+            ServeUnknownFileTypes = false,
+        });
+    }
+}
+
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
@@ -161,6 +202,7 @@ app.MapAuthEndpoints();
 app.MapDownloadEndpoints();
 app.MapSaveStateEndpoints();
 app.MapReplayEndpoints();
+app.MapWasmEndpoints();
 
 app.MapRazorComponents<App>()
     .AddInteractiveServerRenderMode()

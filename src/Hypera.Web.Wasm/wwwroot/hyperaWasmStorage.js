@@ -68,8 +68,92 @@ export async function kvDelete(key) {
   await txDone(tx);
 }
 
+function normalizeOpfsKey(key) {
+  return String(key || '')
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter((s) => s && s !== '.' && s !== '..');
+}
+
+async function opfsGetParentDir(segments, create) {
+  if (!navigator.storage || typeof navigator.storage.getDirectory !== 'function') {
+    return null;
+  }
+  let dir = await navigator.storage.getDirectory();
+  dir = await dir.getDirectoryHandle('hypera-pwa-packages', { create });
+  for (let i = 0; i < segments.length - 1; i++) {
+    dir = await dir.getDirectoryHandle(segments[i], { create });
+  }
+  return dir;
+}
+
+async function tryOpfsPutStreamOrBytes(key, dataOrBlob) {
+  const segments = normalizeOpfsKey(key);
+  if (segments.length === 0) return null;
+  try {
+    const dir = await opfsGetParentDir(segments, true);
+    if (!dir) return null;
+    const handle = await dir.getFileHandle(segments[segments.length - 1], { create: true });
+    if (typeof handle.createWritable !== 'function') return null;
+    const writable = await handle.createWritable();
+    let written = 0;
+    try {
+      if (dataOrBlob instanceof Blob && typeof dataOrBlob.stream === 'function') {
+        const reader = dataOrBlob.stream().getReader();
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          await writable.write(value);
+          written += value.byteLength;
+        }
+      } else {
+        const u8 = dataOrBlob instanceof Uint8Array ? dataOrBlob : new Uint8Array(dataOrBlob);
+        await writable.write(u8);
+        written = u8.byteLength;
+      }
+      await writable.close();
+      return written;
+    } catch (err) {
+      await writable.abort().catch(() => {});
+      throw err;
+    }
+  } catch {
+    return null;
+  }
+}
+
+async function tryOpfsGetBytes(key) {
+  const segments = normalizeOpfsKey(key);
+  if (segments.length === 0) return null;
+  try {
+    const dir = await opfsGetParentDir(segments, false);
+    if (!dir) return null;
+    const handle = await dir.getFileHandle(segments[segments.length - 1], { create: false });
+    const file = await handle.getFile();
+    return new Uint8Array(await file.arrayBuffer());
+  } catch {
+    return null;
+  }
+}
+
+async function tryOpfsDelete(key) {
+  const segments = normalizeOpfsKey(key);
+  if (segments.length === 0) return;
+  try {
+    const dir = await opfsGetParentDir(segments, false);
+    if (!dir) return;
+    await dir.removeEntry(segments[segments.length - 1]);
+  } catch {
+    // Ignore missing entry
+  }
+}
+
 export async function putPackageBytes(key, fileName, bytes) {
   const u8 = bytes instanceof Uint8Array ? bytes : new Uint8Array(bytes);
+  const opfsWritten = await tryOpfsPutStreamOrBytes(key, u8);
+  if (opfsWritten !== null) {
+    return opfsWritten;
+  }
   const copy = u8.slice();
   const db = await openDb();
   const tx = db.transaction('packages', 'readwrite');
@@ -85,6 +169,10 @@ export async function putPackageBytes(key, fileName, bytes) {
 }
 
 export async function getPackageBytes(key) {
+  const opfsBytes = await tryOpfsGetBytes(key);
+  if (opfsBytes !== null) {
+    return opfsBytes;
+  }
   const db = await openDb();
   const tx = db.transaction('packages', 'readonly');
   const rec = await reqPromise(tx.objectStore('packages').get(key));
@@ -95,6 +183,7 @@ export async function getPackageBytes(key) {
 }
 
 export async function deletePackageBytes(key) {
+  await tryOpfsDelete(key);
   const db = await openDb();
   const tx = db.transaction('packages', 'readwrite');
   tx.objectStore('packages').delete(key);
@@ -146,21 +235,24 @@ export function pickLocalPackageFile() {
       }
       try {
         const key = `staged/${crypto.randomUUID()}/${file.name}`;
-        const buf = await file.arrayBuffer();
-        const db = await openDb();
-        const tx = db.transaction('packages', 'readwrite');
-        tx.objectStore('packages').put({
-          key,
-          fileName: file.name,
-          byteSize: buf.byteLength,
-          data: buf,
-          updatedAtUtc: new Date().toISOString(),
-        });
-        await txDone(tx);
+        const opfsWritten = await tryOpfsPutStreamOrBytes(key, file);
+        if (opfsWritten === null) {
+          const buf = await file.arrayBuffer();
+          const db = await openDb();
+          const tx = db.transaction('packages', 'readwrite');
+          tx.objectStore('packages').put({
+            key,
+            fileName: file.name,
+            byteSize: buf.byteLength,
+            data: buf,
+            updatedAtUtc: new Date().toISOString(),
+          });
+          await txDone(tx);
+        }
         resolve({
           fullPath: key,
           fileName: file.name,
-          byteSize: buf.byteLength,
+          byteSize: file.size,
         });
       } catch (err) {
         reject(err);

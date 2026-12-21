@@ -129,3 +129,31 @@ public sealed class NoOpLocalFilePickerService : ILocalFilePickerService
     public Task<string?> PickGameFolderAsync(CancellationToken cancellationToken = default) =>
         Task.FromResult<string?>(null);
 }
+
+/// <summary>
+/// Advertises whether the host supports client-side browser WebAssembly execution of server-hosted
+/// <c>.hep</c> packages (streaming via HTTP <c>Range</c> + cloud save sync) so <c>Hypera.Web.UI</c>
+/// can surface seamless WASM launch actions without coupling to server internals.
+/// </summary>
+public interface IClientWasmPlayCapability
+{
+    bool IsAvailable { get; }
+
+    bool PreferClientWasmByDefault { get; }
+
+    string BuildClientPlayUrl(Guid appId, Guid? versionId = null, string? languageCode = null);
+}
+
+/// <summary>
+/// Default <see cref="IClientWasmPlayCapability"/> used by hosts that already execute locally
+/// (<c>Hypera.Maui</c>, <c>Hypera.Web.Wasm</c>) or servers without a hosted WASM runtime bundle.
+/// </summary>
+public sealed class DisabledClientWasmPlayCapability : IClientWasmPlayCapability
+{
+    public bool IsAvailable => false;
+
+    public bool PreferClientWasmByDefault => false;
+
+    public string BuildClientPlayUrl(Guid appId, Guid? versionId = null, string? languageCode = null) =>
+        $"/play/{appId}";
+}

@@ -429,5 +429,7 @@
   "catalog.filterAll": "すべて",
   "catalog.filterPlayable": "プレイ可能",
   "appDetail.moreActions": "その他の操作",
-  "app.menu": "メニュー"
+  "app.menu": "メニュー",
+  "app.playWasm": "ブラウザ WASM",
+  "app.playWasmTooltip": "サーバー負荷ゼロでブラウザ WASM ワーカー上で実行（HTTP Range ストリーミング＋クラウドセーブ同期）"
 }

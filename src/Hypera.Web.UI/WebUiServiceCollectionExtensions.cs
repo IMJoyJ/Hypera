@@ -24,6 +24,7 @@ public static class WebUiServiceCollectionExtensions
         services.TryAddScoped<IPlayStageSaveStateClient, WebIndexedDbSaveStateClient>();
         services.TryAddSingleton<ILocalFilePickerService, NoOpLocalFilePickerService>();
         services.TryAddSingleton<IHostInputPlatformProvider, WebHostInputPlatformProvider>();
+        services.TryAddSingleton<IClientWasmPlayCapability, DisabledClientWasmPlayCapability>();
         services.AddMudServices(config =>
         {
             config.SnackbarConfiguration.PositionClass = Defaults.Classes.Position.BottomRight;

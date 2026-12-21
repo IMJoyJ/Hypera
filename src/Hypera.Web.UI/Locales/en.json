@@ -429,5 +429,7 @@
   "catalog.filterAll": "All",
   "catalog.filterPlayable": "Ready",
   "appDetail.moreActions": "More actions",
-  "app.menu": "Menu"
+  "app.menu": "Menu",
+  "app.playWasm": "Browser WASM",
+  "app.playWasmTooltip": "Run directly in your browser WebAssembly worker via HTTP Range streaming (zero server load, cloud saves synced)"
 }
