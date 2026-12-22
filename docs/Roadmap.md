@@ -68,7 +68,7 @@ flowchart LR
 
 ---
 
-### Phase C (`v5.0` — 核心交付完成) — 统一 WASM 运行时与多端 Web 渲染收敛（零 HEB 破坏性变更）
+### Phase C (`v5.0` — 已完成) — 统一 WASM 运行时与多端 Web 渲染收敛（零 HEB 破坏性变更）
 
 解决当前 Web 端（重服务端算力的 `Hypera.Server` Blazor Server）与实质 Web 端（重平台打包维护的 `Hypera.Maui` Blazor Hybrid）割裂与高维护成本问题，在**复用 `Hypera.Web.UI` 统一多端渲染**的前提下，构建一套独立、易调用、高性能的 `.NET 10` WASM 运行时体系：
 

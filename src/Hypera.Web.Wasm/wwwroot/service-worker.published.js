@@ -24,7 +24,7 @@ const offlineAssetsInclude = [
   /\.dat$/,
   /\.webmanifest$/
 ];
-const offlineAssetsExclude = [/^service-worker\.js$/];
+const offlineAssetsExclude = [/^service-worker\.js$/, /\.hime$/i];
 const base = '/';
 const baseUrl = new URL(base, self.origin);
 const manifestUrlList = self.assetsManifest.assets.map((asset) => new URL(asset.url, baseUrl).href);
@@ -59,6 +59,16 @@ async function onFetch(event) {
     const request = shouldServeIndexHtml ? 'index.html' : event.request;
     const cache = await caches.open(cacheName);
     cachedResponse = await cache.match(request);
+    if (!cachedResponse) {
+      const reqUrl = new URL(event.request.url);
+      if (reqUrl.origin === self.origin && /\.hime$/i.test(reqUrl.pathname)) {
+        const netResponse = await fetch(event.request);
+        if (netResponse && netResponse.ok) {
+          cache.put(event.request, netResponse.clone()).catch(() => {});
+        }
+        return netResponse;
+      }
+    }
   }
   return cachedResponse || fetch(event.request);
 }

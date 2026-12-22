@@ -27,6 +27,8 @@ public sealed class EmbeddedOskCandidateEngine : IOskCandidateEngine
     private readonly int _mruCapacity;
     private readonly Lazy<HimeDictionary?> _zhDict;
     private readonly Lazy<HimeDictionary?> _jaDict;
+    private HimeDictionary? _zhInjected;
+    private HimeDictionary? _jaInjected;
 
     private readonly Lock _mruLock = new();
     private readonly Dictionary<(OskLanguage Language, string Reading), LinkedListNode<MruEntry>> _mruMap = [];
@@ -76,9 +78,66 @@ public sealed class EmbeddedOskCandidateEngine : IOskCandidateEngine
 
     public static EmbeddedOskCandidateEngine Shared => SharedInstance.Value;
 
+    public static string? GetDictionaryFileName(OskLanguage language) => language switch
+    {
+        OskLanguage.ChinesePinyin => ZhPinyinFileName,
+        OskLanguage.JapaneseKana => JaKanaFileName,
+        _ => null,
+    };
+
     public bool HasDictionary(OskLanguage language) => GetDictionary(language) is not null;
 
     public int GetEntryCount(OskLanguage language) => GetDictionary(language)?.EntryCount ?? 0;
+
+    /// <summary>
+    /// Decodes and registers an in-memory <c>.hime</c> dictionary from raw bytes (used by WebAssembly hosts
+    /// that strip embedded resources via ILLink and fetch <c>ime/*.hime</c> on demand).
+    /// Returns <c>true</c> if the dictionary decoded cleanly and matched <paramref name="expectedLanguage"/>.
+    /// </summary>
+    public bool LoadDictionaryBytes(OskLanguage expectedLanguage, ReadOnlySpan<byte> himeBytes)
+    {
+        if (himeBytes.IsEmpty)
+        {
+            return false;
+        }
+
+        try
+        {
+            HimeDictionary loaded = HimeDictionaryCodec.Read(himeBytes);
+            if (loaded.Language != expectedLanguage)
+            {
+                return false;
+            }
+
+            switch (expectedLanguage)
+            {
+                case OskLanguage.ChinesePinyin:
+                    Volatile.Write(ref _zhInjected, loaded);
+                    return true;
+                case OskLanguage.JapaneseKana:
+                    Volatile.Write(ref _jaInjected, loaded);
+                    return true;
+                default:
+                    return false;
+            }
+        }
+        catch (InvalidDataException)
+        {
+            return false;
+        }
+        catch (IOException)
+        {
+            return false;
+        }
+        catch (ArgumentException)
+        {
+            return false;
+        }
+        catch (NotSupportedException)
+        {
+            return false;
+        }
+    }
 
     public OskCandidatePage Query(OskLanguage language, string reading, int page = 0, int pageSize = 8)
     {
@@ -241,8 +300,8 @@ public sealed class EmbeddedOskCandidateEngine : IOskCandidateEngine
 
     private HimeDictionary? GetDictionary(OskLanguage language) => language switch
     {
-        OskLanguage.ChinesePinyin => _zhDict.Value,
-        OskLanguage.JapaneseKana => _jaDict.Value,
+        OskLanguage.ChinesePinyin => Volatile.Read(ref _zhInjected) ?? _zhDict.Value,
+        OskLanguage.JapaneseKana => Volatile.Read(ref _jaInjected) ?? _jaDict.Value,
         _ => null,
     };
 

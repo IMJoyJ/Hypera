@@ -10,6 +10,46 @@ let sharedFileReaderSync = null;
 let wasmRuntime = null;
 let wasmExports = null;
 let initPromise = null;
+const oskDictLoadPromises = new Map();
+
+function normalizeOskLanguageInfo(language) {
+  const raw = String(language || 'zh').trim().toLowerCase();
+  if (raw === 'ja' || raw === 'ja-jp' || raw === 'japanesekana') {
+    return { key: 'ja', fileName: 'ja_kana.hime' };
+  }
+  return { key: 'zh', fileName: 'zh_pinyin.hime' };
+}
+
+async function ensureOskDictionaryLoaded(exp, language) {
+  const { key, fileName } = normalizeOskLanguageInfo(language);
+  if (exp.HasOskDictionary(key)) {
+    return true;
+  }
+
+  let pending = oskDictLoadPromises.get(key);
+  if (!pending) {
+    pending = (async () => {
+      try {
+        const url = new URL(`./ime/${fileName}`, import.meta.url).href;
+        const resp = await fetch(url, { credentials: 'same-origin' });
+        if (!resp.ok) {
+          return false;
+        }
+        const bytes = new Uint8Array(await resp.arrayBuffer());
+        return Boolean(exp.LoadOskDictionary(key, bytes));
+      } catch {
+        return false;
+      } finally {
+        if (!exp.HasOskDictionary(key)) {
+          oskDictLoadPromises.delete(key);
+        }
+      }
+    })();
+    oskDictLoadPromises.set(key, pending);
+  }
+
+  return await pending;
+}
 
 function ensureScratchBuffer(minBytes) {
   if (scratchChunkBuffer.byteLength < minBytes) {
@@ -691,17 +731,26 @@ async function dispatchRpc(method, params = {}) {
         ),
       };
 
-    case 'queryOskCandidates':
+    case 'preloadOskDictionary': {
+      const lang = String(params.language || 'zh');
+      const loaded = await ensureOskDictionaryLoaded(exp, lang);
+      return { result: loaded };
+    }
+
+    case 'queryOskCandidates': {
+      const lang = String(params.language || 'zh');
+      await ensureOskDictionaryLoaded(exp, lang);
       return {
         result: JSON.parse(
           exp.QueryOskCandidatesJson(
-            String(params.language || 'zh'),
+            lang,
             String(params.reading || ''),
             params.page ?? 0,
             params.pageSize ?? 8
           )
         ),
       };
+    }
 
     case 'recordOskSelection':
       exp.RecordOskSelection(

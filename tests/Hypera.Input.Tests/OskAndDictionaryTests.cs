@@ -182,6 +182,42 @@ public sealed class OskAndDictionaryTests
     }
 
     [Fact]
+    public void EmbeddedOskCandidateEngine_LoadDictionaryBytes_SupportsLazyInjectionAndRejectsInvalidPayloads()
+    {
+        // Use test assembly (no embedded .hime resources) to simulate ILLink-stripped WASM bundles.
+        var engine = new EmbeddedOskCandidateEngine(resourceAssembly: typeof(OskAndDictionaryTests).Assembly);
+
+        Assert.False(engine.HasDictionary(OskLanguage.ChinesePinyin));
+        Assert.False(engine.HasDictionary(OskLanguage.JapaneseKana));
+        Assert.Empty(engine.Query(OskLanguage.ChinesePinyin, "ni").Candidates);
+        Assert.Equal(EmbeddedOskCandidateEngine.ZhPinyinFileName, EmbeddedOskCandidateEngine.GetDictionaryFileName(OskLanguage.ChinesePinyin));
+        Assert.Equal(EmbeddedOskCandidateEngine.JaKanaFileName, EmbeddedOskCandidateEngine.GetDictionaryFileName(OskLanguage.JapaneseKana));
+
+        using var zhMs = new MemoryStream();
+        HimeDictionaryCodec.Write(zhMs, OskLanguage.ChinesePinyin, [new("ni", ["你", "泥"])]);
+        byte[] zhBytes = zhMs.ToArray();
+
+        using var jaMs = new MemoryStream();
+        HimeDictionaryCodec.Write(jaMs, OskLanguage.JapaneseKana, [new("さくら", ["桜"])]);
+        byte[] jaBytes = jaMs.ToArray();
+
+        // Reject empty, corrupt, and mismatched-language payloads cleanly without throwing
+        Assert.False(engine.LoadDictionaryBytes(OskLanguage.ChinesePinyin, ReadOnlySpan<byte>.Empty));
+        Assert.False(engine.LoadDictionaryBytes(OskLanguage.ChinesePinyin, "CORRUPT"u8));
+        Assert.False(engine.LoadDictionaryBytes(OskLanguage.ChinesePinyin, jaBytes));
+        Assert.False(engine.HasDictionary(OskLanguage.ChinesePinyin));
+
+        // Valid lazy injection activates lookup immediately
+        Assert.True(engine.LoadDictionaryBytes(OskLanguage.ChinesePinyin, zhBytes));
+        Assert.True(engine.HasDictionary(OskLanguage.ChinesePinyin));
+        Assert.Equal(["你", "泥"], engine.Query(OskLanguage.ChinesePinyin, "ni").Candidates);
+
+        Assert.True(engine.LoadDictionaryBytes(OskLanguage.JapaneseKana, jaBytes));
+        Assert.True(engine.HasDictionary(OskLanguage.JapaneseKana));
+        Assert.Equal(["桜"], engine.Query(OskLanguage.JapaneseKana, "さくら").Candidates);
+    }
+
+    [Fact]
     public void OskSession_TrilingualFlow_PinyinHiraganaRomajiVoicingAndPresets()
     {
         var session = new OskSession(EmbeddedOskCandidateEngine.Shared)

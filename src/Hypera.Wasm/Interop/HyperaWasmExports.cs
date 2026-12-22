@@ -315,6 +315,14 @@ public static partial class HyperaWasmExports
     // -------------------------------------------------------------------------
 
     [JSExport]
+    public static bool HasOskDictionary(string language) =>
+        s_registry.HasOskDictionary(language);
+
+    [JSExport]
+    public static bool LoadOskDictionary(string language, byte[] himeBytes) =>
+        s_registry.LoadOskDictionary(language, himeBytes);
+
+    [JSExport]
     public static string QueryOskCandidatesJson(string language, string reading, int page, int pageSize) =>
         WasmSessionRegistry.Serialize(s_registry.QueryOskCandidates(language, reading, page, pageSize));
 

@@ -14,6 +14,7 @@ namespace Hypera.Web.UI.Pages;
 public partial class PlayStage
 {
     private IDisposable? _playActiveScope;
+    private bool _lazyOskSubscribed;
     private InputPreferences _inputPreferences = new();
     private EffectiveInputBindings? _effectiveBindings;
     private OskSession? _oskSession;
@@ -86,6 +87,11 @@ public partial class PlayStage
             NativeImeAvailable = false,
             CandidatePageSize = 8,
         };
+        if (!_lazyOskSubscribed && OskCandidateEngine is ILazyOskCandidateEngine lazyOsk)
+        {
+            lazyOsk.DictionaryLoaded += OnLazyOskDictionaryLoaded;
+            _lazyOskSubscribed = true;
+        }
 
         _lastTextOskTab = SelectDefaultTextOskTab(Ui.UiLanguage);
 
@@ -432,6 +438,35 @@ public partial class PlayStage
             ? OskTab.Numpad
             : _lastTextOskTab;
         _oskSession.Open(initialTab);
+        WarmLazyOskDictionaryForActiveTab();
+    }
+
+    private void WarmLazyOskDictionaryForActiveTab()
+    {
+        if (OskCandidateEngine is ILazyOskCandidateEngine lazyOsk &&
+            _oskSession?.ActiveImeLanguage is OskLanguage lang)
+        {
+            _ = lazyOsk.EnsureDictionaryLoadedAsync(lang);
+        }
+    }
+
+    private void OnLazyOskDictionaryLoaded(OskLanguage language)
+    {
+        if (_disposed || _oskSession is not { IsOpen: true } session || session.ActiveImeLanguage != language)
+        {
+            return;
+        }
+
+        _ = InvokeAsync(() =>
+        {
+            if (_disposed || _oskSession is not { IsOpen: true } current || current.ActiveImeLanguage != language)
+            {
+                return;
+            }
+
+            current.RefreshCandidates(keepPageAndIndex: false);
+            StateHasChanged();
+        });
     }
 
     private void CloseOskCore()
@@ -459,6 +494,7 @@ public partial class PlayStage
                 _lastTextOskTab = tab;
             }
 
+            WarmLazyOskDictionaryForActiveTab();
             StateHasChanged();
         }
 
@@ -602,6 +638,7 @@ public partial class PlayStage
                     _lastTextOskTab = _oskSession.ActiveTab;
                 }
 
+                WarmLazyOskDictionaryForActiveTab();
                 break;
         }
 
@@ -663,6 +700,12 @@ public partial class PlayStage
 
     private async Task DisposeUnifiedInputAsync()
     {
+        if (_lazyOskSubscribed && OskCandidateEngine is ILazyOskCandidateEngine lazyOsk)
+        {
+            lazyOsk.DictionaryLoaded -= OnLazyOskDictionaryLoaded;
+            _lazyOskSubscribed = false;
+        }
+
         await SetMessageSkipSafeAsync(false);
         await TryJsVoidAsync("hyperaInput.detach");
         _inputJsAttached = false;

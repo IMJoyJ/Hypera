@@ -1,5 +1,6 @@
 using System.Text;
 using Hypera.Input.Models;
+using Hypera.Input.Osk;
 using Hypera.Localization;
 using Hypera.Platform;
 using Hypera.Platform.Domain;
@@ -52,6 +53,8 @@ builder.Services.AddScoped<IPlayStageSaveStateClient, BrowserLocalSaveStateClien
 builder.Services.AddScoped<ILocalFilePickerService, BrowserLocalFilePickerService>();
 builder.Services.AddSingleton<IHostInputPlatformProvider>(_ =>
     new FixedHostInputPlatformProvider(HostPlatformPreset.Web));
+builder.Services.AddSingleton<IOskCandidateEngine>(_ =>
+    new BrowserLazyOskCandidateEngine(new Uri(builder.HostEnvironment.BaseAddress)));
 
 builder.Services.AddHyperaWebUi();
 builder.Services.AddAuthorizationCore();

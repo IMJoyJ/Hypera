@@ -162,6 +162,7 @@ if (wasmHostOptions.IsAvailable && !string.IsNullOrWhiteSpace(wasmHostOptions.Ru
     wasmContentTypes.Mappings[".dll"] = "application/octet-stream";
     wasmContentTypes.Mappings[".webcil"] = "application/octet-stream";
     wasmContentTypes.Mappings[".symbols"] = "application/octet-stream";
+    wasmContentTypes.Mappings[".hime"] = "application/octet-stream";
     wasmContentTypes.Mappings[".mjs"] = "text/javascript";
     wasmContentTypes.Mappings[".ts"] = "text/plain";
 
@@ -180,6 +181,18 @@ if (wasmHostOptions.IsAvailable && !string.IsNullOrWhiteSpace(wasmHostOptions.Ru
         {
             FileProvider = new PhysicalFileProvider(wasmHostOptions.RuntimeFrameworkDirectory),
             RequestPath = $"{ServerWasmHostOptions.RuntimeRequestPath}/_framework",
+            ContentTypeProvider = wasmContentTypes,
+            ServeUnknownFileTypes = false,
+        });
+    }
+
+    if (!string.IsNullOrWhiteSpace(wasmHostOptions.RuntimeImeDirectory) &&
+        Directory.Exists(wasmHostOptions.RuntimeImeDirectory))
+    {
+        app.UseStaticFiles(new StaticFileOptions
+        {
+            FileProvider = new PhysicalFileProvider(wasmHostOptions.RuntimeImeDirectory),
+            RequestPath = $"{ServerWasmHostOptions.RuntimeRequestPath}/ime",
             ContentTypeProvider = wasmContentTypes,
             ServeUnknownFileTypes = false,
         });

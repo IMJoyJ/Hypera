@@ -23,9 +23,14 @@ public sealed class WasmSessionRegistry : IDisposable
     public const string ProtocolVersion = "1.0";
 
     private readonly Dictionary<int, WasmRuntimeSession> _sessions = [];
-    private readonly EmbeddedOskCandidateEngine _oskEngine = new();
+    private readonly EmbeddedOskCandidateEngine _oskEngine;
     private int _nextSessionId = 1;
     private bool _disposed;
+
+    public WasmSessionRegistry(EmbeddedOskCandidateEngine? oskEngine = null)
+    {
+        _oskEngine = oskEngine ?? new EmbeddedOskCandidateEngine();
+    }
 
     public int ActiveSessionCount => _sessions.Count;
 
@@ -577,6 +582,18 @@ public sealed class WasmSessionRegistry : IDisposable
             UndoCheckpointCaptured: res.UndoCheckpointCaptured,
             InterruptedByInteractiveOrFlow: res.InterruptedByInteractiveOrFlow,
             Diagnostics: res.Diagnostics);
+    }
+
+    public bool HasOskDictionary(string language)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _oskEngine.HasDictionary(ParseOskLanguage(language));
+    }
+
+    public bool LoadOskDictionary(string language, ReadOnlySpan<byte> himeBytes)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return _oskEngine.LoadDictionaryBytes(ParseOskLanguage(language), himeBytes);
     }
 
     public WasmOskCandidatePageDto QueryOskCandidates(string language, string reading, int page = 0, int pageSize = 8)

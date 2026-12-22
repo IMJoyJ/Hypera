@@ -28,7 +28,7 @@ public sealed class ServerWasmHostOptions : IClientWasmPlayCapability
             : ServerExecutionMode.Hybrid;
 
         string? configuredDir = configuration["Hypera:WasmRuntimeDirectory"];
-        (RuntimePhysicalDirectory, RuntimeFrameworkDirectory) = ResolveRuntimeDirectories(configuredDir, environment);
+        (RuntimePhysicalDirectory, RuntimeFrameworkDirectory, RuntimeImeDirectory) = ResolveRuntimeDirectories(configuredDir, environment);
     }
 
     public ServerExecutionMode ExecutionMode { get; }
@@ -36,6 +36,8 @@ public sealed class ServerWasmHostOptions : IClientWasmPlayCapability
     public string? RuntimePhysicalDirectory { get; }
 
     public string? RuntimeFrameworkDirectory { get; }
+
+    public string? RuntimeImeDirectory { get; }
 
     public bool IsAvailable =>
         ExecutionMode != ServerExecutionMode.Server &&
@@ -62,7 +64,7 @@ public sealed class ServerWasmHostOptions : IClientWasmPlayCapability
             : $"/play-wasm/{appId:D}?{string.Join('&', query)}";
     }
 
-    private static (string? RootDir, string? SeparateFrameworkDir) ResolveRuntimeDirectories(string? configuredDir, IWebHostEnvironment env)
+    private static (string? RootDir, string? SeparateFrameworkDir, string? SeparateImeDir) ResolveRuntimeDirectories(string? configuredDir, IWebHostEnvironment env)
     {
         var singleRootCandidates = new List<string>();
         if (!string.IsNullOrWhiteSpace(configuredDir))
@@ -82,7 +84,7 @@ public sealed class ServerWasmHostOptions : IClientWasmPlayCapability
         {
             if (HasSdkScripts(dir))
             {
-                return (dir, null);
+                return (dir, null, null);
             }
         }
 
@@ -95,16 +97,22 @@ public sealed class ServerWasmHostOptions : IClientWasmPlayCapability
                 Path.GetFullPath(Path.Combine(env.ContentRootPath, "..", "Hypera.Wasm", "bin", "Release", "net10.0", "wwwroot", "_framework")),
                 Path.GetFullPath(Path.Combine(env.ContentRootPath, "..", "Hypera.Wasm", "bin", "Debug", "net10.0", "wwwroot", "_framework")),
             ];
+            string? devImeDir = Path.GetFullPath(Path.Combine(env.ContentRootPath, "..", "Hypera.Input", "Resources", "ime"));
+            if (!Directory.Exists(devImeDir))
+            {
+                devImeDir = null;
+            }
+
             foreach (string fwDir in fwCandidates)
             {
                 if (Directory.Exists(fwDir) && File.Exists(Path.Combine(fwDir, "dotnet.js")))
                 {
-                    return (devWwwroot, fwDir);
+                    return (devWwwroot, fwDir, devImeDir);
                 }
             }
         }
 
-        return (null, null);
+        return (null, null, null);
     }
 
     private static bool HasSdkScripts(string dir) =>

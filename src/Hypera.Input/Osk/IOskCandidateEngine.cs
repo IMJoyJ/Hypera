@@ -35,3 +35,14 @@ public interface IOskCandidateEngine
 
     void RecordSelection(OskLanguage language, string reading, string candidate);
 }
+
+/// <summary>
+/// Optional extension implemented by browser/WebAssembly hosts whose <c>.hime</c> IME dictionaries are
+/// stripped from the initial WASM bundle and fetched asynchronously on first OSK use.
+/// </summary>
+public interface ILazyOskCandidateEngine : IOskCandidateEngine
+{
+    event Action<OskLanguage>? DictionaryLoaded;
+
+    Task<bool> EnsureDictionaryLoadedAsync(OskLanguage language, CancellationToken cancellationToken = default);
+}

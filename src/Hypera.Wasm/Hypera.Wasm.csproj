@@ -16,4 +16,12 @@
     <PackageReference Include="SkiaSharp.NativeAssets.WebAssembly" />
     <PackageReference Include="HarfBuzzSharp.NativeAssets.WebAssembly" />
   </ItemGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="Hypera.Input.EmbedOskDictionaries" Value="false" Trim="true" />
+    <Content Include="..\Hypera.Input\Resources\ime\*.hime"
+             Link="wwwroot\ime\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

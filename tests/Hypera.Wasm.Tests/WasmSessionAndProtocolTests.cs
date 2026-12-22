@@ -1,4 +1,6 @@
 using System.Text;
+using Hypera.Input.Models;
+using Hypera.Input.Osk;
 using Hypera.Platform.Services;
 using Hypera.Runtime.Inspection;
 using Hypera.Runtime.Replay;
@@ -312,6 +314,31 @@ public sealed class WasmSessionAndProtocolTests
         WasmOskCandidatePageDto ja = registry.QueryOskCandidates("ja", "さくら", page: 0, pageSize: 10);
         Assert.True(ja.TotalCount > 0);
         Assert.Contains("桜", ja.Candidates);
+    }
+
+    [Fact]
+    public void LazyOskDictionaryInjection_WorksWhenEmbeddedResourcesStripped()
+    {
+        var strippedEngine = new EmbeddedOskCandidateEngine(resourceAssembly: typeof(WasmSessionAndProtocolTests).Assembly);
+        using var registry = new WasmSessionRegistry(strippedEngine);
+
+        Assert.False(registry.HasOskDictionary("zh"));
+        Assert.False(registry.HasOskDictionary("ja"));
+        Assert.Equal(0, registry.QueryOskCandidates("zh", "ni").TotalCount);
+
+        using var zhMs = new MemoryStream();
+        HimeDictionaryCodec.Write(zhMs, OskLanguage.ChinesePinyin, [new("ni", ["你", "拟"])]);
+        using var jaMs = new MemoryStream();
+        HimeDictionaryCodec.Write(jaMs, OskLanguage.JapaneseKana, [new("さくら", ["桜", "佐倉"])]);
+
+        Assert.False(registry.LoadOskDictionary("zh", jaMs.ToArray()));
+        Assert.True(registry.LoadOskDictionary("zh", zhMs.ToArray()));
+        Assert.True(registry.HasOskDictionary("zh"));
+        Assert.Contains("你", registry.QueryOskCandidates("zh", "ni").Candidates);
+
+        Assert.True(registry.LoadOskDictionary("ja", jaMs.ToArray()));
+        Assert.True(registry.HasOskDictionary("ja"));
+        Assert.Contains("桜", registry.QueryOskCandidates("ja", "さくら").Candidates);
     }
 
     [Fact]

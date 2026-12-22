@@ -24,4 +24,12 @@
   <ItemGroup>
     <ServiceWorker Include="wwwroot\service-worker.js" PublishedContent="wwwroot\service-worker.published.js" />
   </ItemGroup>
+
+  <ItemGroup>
+    <RuntimeHostConfigurationOption Include="Hypera.Input.EmbedOskDictionaries" Value="false" Trim="true" />
+    <Content Include="..\Hypera.Input\Resources\ime\*.hime"
+             Link="wwwroot\ime\%(Filename)%(Extension)"
+             CopyToOutputDirectory="PreserveNewest"
+             CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

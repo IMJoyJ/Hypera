@@ -39,6 +39,10 @@ public sealed class ServerCloudWasmEndpointsTests
         Assert.Equal(HttpStatusCode.OK, pdbResp.StatusCode);
         Assert.Equal("mock-pdb-bytes", await pdbResp.Content.ReadAsStringAsync());
 
+        using HttpResponseMessage himeResp = await client.GetAsync("/wasm-runtime/ime/zh_pinyin.hime");
+        Assert.Equal(HttpStatusCode.OK, himeResp.StatusCode);
+        Assert.Equal("HIME_MOCK", await himeResp.Content.ReadAsStringAsync());
+
         // Also test split dev directory (no explicit WasmRuntimeDirectory) when sibling Hypera.Wasm exists
         await using var devFactory = new IsolatedCloudWasmServerFactory(executionMode: "Hybrid", createMockWasmRuntime: false);
         using HttpClient devClient = devFactory.CreateCookieClient();
@@ -58,6 +62,12 @@ public sealed class ServerCloudWasmEndpointsTests
                 byte[] pdbBytes = await devPdbResp.Content.ReadAsByteArrayAsync();
                 Assert.True(pdbBytes.Length > 1024, $"Expected non-empty .pdb bytes, got {pdbBytes.Length}");
             }
+
+            using HttpResponseMessage devHimeResp = await devClient.GetAsync("/wasm-runtime/ime/zh_pinyin.hime");
+            Assert.Equal(HttpStatusCode.OK, devHimeResp.StatusCode);
+            byte[] himeBytes = await devHimeResp.Content.ReadAsByteArrayAsync();
+            Assert.True(himeBytes.Length > 1024);
+            Assert.Equal("HIME", Encoding.ASCII.GetString(himeBytes, 0, 4));
         }
 
         // Register first user (auto-admin) and verify /play-wasm/{id} serves client WASM shell HTML
@@ -326,9 +336,11 @@ public sealed class ServerCloudWasmEndpointsTests
             {
                 MockRuntimeDir = Path.Combine(DataRoot, "mock-wasm-runtime");
                 Directory.CreateDirectory(Path.Combine(MockRuntimeDir, "_framework"));
+                Directory.CreateDirectory(Path.Combine(MockRuntimeDir, "ime"));
                 File.WriteAllText(Path.Combine(MockRuntimeDir, "hypera-wasm.js"), "// mock-sdk");
                 File.WriteAllText(Path.Combine(MockRuntimeDir, "hypera-worker.js"), "// mock-worker");
                 File.WriteAllText(Path.Combine(MockRuntimeDir, "_framework", "mock.pdb"), "mock-pdb-bytes");
+                File.WriteAllText(Path.Combine(MockRuntimeDir, "ime", "zh_pinyin.hime"), "HIME_MOCK");
             }
 
             builder.UseEnvironment("Testing");

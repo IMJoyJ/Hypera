@@ -741,7 +741,11 @@ public sealed class OskSession
         return FlushComposition();
     }
 
-    private void RefreshCandidates(bool keepPageAndIndex = false)
+    /// <summary>
+    /// Re-queries the candidate engine for the current composition buffer (useful when a lazy
+    /// WebAssembly host finishes fetching a <c>.hime</c> dictionary asynchronously).
+    /// </summary>
+    public void RefreshCandidates(bool keepPageAndIndex = false)
     {
         if (ActiveImeLanguage is not { } lang)
         {

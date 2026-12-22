@@ -1,0 +1,6 @@
+<linker>
+  <assembly fullname="Hypera.Input" feature="Hypera.Input.EmbedOskDictionaries" featurevalue="false">
+    <resource name="Hypera.Input.Resources.ime.zh_pinyin.hime" action="remove" />
+    <resource name="Hypera.Input.Resources.ime.ja_kana.hime" action="remove" />
+  </assembly>
+</linker>

@@ -427,7 +427,7 @@ jobs:
 
   build-server:
     name: Build Server (${{ matrix.rid }})
-    needs: [prepare, verify-windows]
+    needs: [prepare, verify-windows, build-wasm]
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -466,6 +466,44 @@ jobs:
           -p:DebugSymbols=false
           -p:Version=${{ needs.prepare.outputs.semver }}
           -o publish/server
+
+      - name: Download WASM runtime bundle
+        uses: actions/download-artifact@v4
+        with:
+          name: wasm-bundles
+          path: wasm-bundles
+
+      - name: Embed wasm-runtime into server bundle (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $wasmZip = "wasm-bundles/hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip"
+          $wasmDest = "publish/server/wasm-runtime"
+          New-Item -ItemType Directory -Path $wasmDest -Force | Out-Null
+          Expand-Archive -Path $wasmZip -DestinationPath $wasmDest -Force
+          Remove-Item -Path "$wasmDest/LICENSE", "$wasmDest/THIRD-PARTY-NOTICES.txt", "$wasmDest/README.md", "$wasmDest/README.ja.md" -ErrorAction SilentlyContinue
+          foreach ($req in @("hypera-wasm.js", "hypera-worker.js", "_framework/dotnet.js", "ime/zh_pinyin.hime", "ime/ja_kana.hime")) {
+            if (-not (Test-Path (Join-Path $wasmDest $req))) {
+              throw "Missing required WASM runtime file in server bundle: $req"
+            }
+          }
+
+      - name: Embed wasm-runtime into server bundle (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          set -euo pipefail
+          wasm_zip="wasm-bundles/hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip"
+          wasm_dest="publish/server/wasm-runtime"
+          mkdir -p "$wasm_dest"
+          unzip -q "$wasm_zip" -d "$wasm_dest"
+          rm -f "$wasm_dest/LICENSE" "$wasm_dest/THIRD-PARTY-NOTICES.txt" "$wasm_dest/README.md" "$wasm_dest/README.ja.md"
+          for req in hypera-wasm.js hypera-worker.js _framework/dotnet.js ime/zh_pinyin.hime ime/ja_kana.hime; do
+            if [ ! -f "$wasm_dest/$req" ]; then
+              echo "ERROR: Missing required WASM runtime file in server bundle: $req"
+              exit 1
+            fi
+          done
 
       - name: Package archive (Windows)
         if: runner.os == 'Windows'
@@ -716,10 +754,10 @@ jobs:
           - **HEP 打包工具 / パッケージャ (Windows x64)**: `hypera-packager-${{ needs.prepare.outputs.tag }}-win-x64.zip`（单文件自包含 WPF 桌面打包器，支持拖拽目录 / `%1` 自动编译打包与无头 `--cli-pack`）
           - **Libretro 核心 / コア (RetroArch, Windows x64, NativeAOT)**: `hypera-libretro-${{ needs.prepare.outputs.tag }}-win-x64.zip`（解压至 RetroArch 根目录即用，含 `cores/hypera_libretro.dll`、`cores/hypera/` 伴生库、`info/hypera_libretro.info` 与禁用回溯覆盖配置 `config/Hypera/Hypera.cfg`）
           - **CLI 编译器与工具链**: `hypera-cli-${{ needs.prepare.outputs.tag }}-{win-x64,win-arm64,linux-x64,linux-arm64,osx-arm64,osx-x64}.{zip,tar.gz}`
-          - **多用户 Web 托管服务端**: `hypera-server-${{ needs.prepare.outputs.tag }}-{win-x64,linux-x64,linux-arm64,osx-arm64}.{zip,tar.gz}`
+          - **多用户 Web 托管服务端**: `hypera-server-${{ needs.prepare.outputs.tag }}-{win-x64,linux-x64,linux-arm64,osx-arm64}.{zip,tar.gz}`（内置 `wasm-runtime/`，开箱支持客户端 WASM HTTP Range 流式挂载 `.hep` 与云存档增量同步，同时保留服务端渲染模式）
           - **MAUI 跨平台客户端**: `hypera-maui-${{ needs.prepare.outputs.tag }}-win-x64.zip`、`hypera-maui-${{ needs.prepare.outputs.tag }}-android.apk`
-          - **WebAssembly Headless Worker SDK**: `hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip`（`@hypera/wasm` ES Module SDK + `.d.ts` + Dedicated Worker 运行时，支持 OPFS/File 分页流式挂载 `.hep`）
-          - **WebAssembly 离线 PWA 客户端**: `hypera-web-pwa-${{ needs.prepare.outputs.tag }}.zip`（纯静态部署，复用统一 `Hypera.Web.UI`、浏览器内编译/运行与 IndexedDB 离线存档）
+          - **WebAssembly Headless Worker SDK**: `hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip`（`@hypera/wasm` ES Module SDK + `.d.ts` + Dedicated Worker 运行时，支持 OPFS/File/HTTP Range 分页流式挂载 `.hep` 与按需懒加载 `.hime` 词库）
+          - **WebAssembly 离线 PWA 客户端**: `hypera-web-pwa-${{ needs.prepare.outputs.tag }}.zip`（纯静态部署，复用统一 `Hypera.Web.UI`、浏览器内编译/运行、OPFS/IndexedDB 离线存储与按需懒加载 `.hime` 词库）
           - **校验和 / チェックサム**: `SHA256SUMS.txt`
 
           ### 许可证 / ライセンス

@@ -265,6 +265,10 @@ export class HyperaRuntime {
     }
   }
 
+  preloadOskDictionary(language) {
+    return this._call('preloadOskDictionary', { language });
+  }
+
   queryOskCandidates(language, reading, page = 0, pageSize = 8) {
     return this._call('queryOskCandidates', { language, reading, page, pageSize });
   }

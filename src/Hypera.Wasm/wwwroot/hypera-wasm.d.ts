@@ -348,6 +348,7 @@ export class HyperaRuntime {
   openHepFromOpfs(opfsPath: string, options?: WasmMountOptions): Promise<HyperaSession>;
   openHepFromUrl(url: string, options?: WasmUrlMountOptions): Promise<HyperaSession>;
   openZip(source: Blob | Uint8Array | ArrayBuffer, options?: WasmMountOptions): Promise<HyperaSession>;
+  preloadOskDictionary(language: string): Promise<boolean>;
   queryOskCandidates(language: string, reading: string, page?: number, pageSize?: number): Promise<WasmOskCandidatePage>;
   recordOskSelection(language: string, reading: string, candidate: string): Promise<boolean>;
   dispose(): void;
