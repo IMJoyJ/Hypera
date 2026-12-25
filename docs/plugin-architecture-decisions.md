@@ -128,8 +128,8 @@ SIF DISABLE_RESETCOLOR != 1
 | 仓库边界 | 职责范围 | 严禁包含的内容 |
 | :--- | :--- | :--- |
 | **公开仓 `Hypera.Core`** | `.hpx` 写入透传可选 `ML-DSA-87` 签名参数；读取暴露只读 `SignatureInfo`（算法、`KeyId`、整包 `SHA-512`）与离线 `VerifySignature(publicKey)` 纯方法 | 任何私钥、平台根公钥、服务端 URL、作者库格式或签发/鉴权业务逻辑 |
-| **公开仓 `Hypera`** | 中立抽象接口（如 `IPluginTrustProvider`）及 5 态信任分级展示（`Verified` / `Revoked` / `Tampered` / `UntrustedKey` / `Unsigned`） | 任何私钥、内部风控策略、私有签发 API 实现 |
-| **独立私有仓库（签发与信任中心）** | 注册作者账号体系、命名空间绑定（`author -> namespacePrefix`，防他人冒用 ID 签发）、服务端私钥托管与轮换、上传审核/构建签发、透明审计日志、受平台根公钥保护的公钥目录与吊销列表（CRL）服务 | — |
+| **公开仓 `Hypera`** | 中立抽象接口（`IPluginTrustProvider`）、5 态信任分级展示、以及全宿主可覆写的默认信任客户端（`PluginTrustClient`，默认对接 `https://era.duels.link/plugin-trust`，仅内嵌公开根公钥与签发基线文档，支持 `HYPERA_TRUST_URL` 切换自建或 `off` 离线模式） | 任何私钥、内部风控策略、私有签发 API 实现 |
+| **独立私有仓库（`Hypera.PluginCenter`）** | 注册作者账号体系、命名空间绑定与防抢注（`author -> namespacePrefix`）、分区 AES-256-GCM 加密私钥托管与轮换（`root/` 与 `authors/` 物理隔离）、提交审校签发、SHA-512 哈希链审计日志、DSSE 信任文档发布与静态缓存兜底（线上服务部署于 `https://era.duels.link/plugin-trust`） | — |
 
 ### 为什么这样设计
 - `Hypera` 与 `Hypera.Core` 为公开仓库，将私钥托管、作者鉴权、审核风控与吊销运维完全隔离至独立私有仓库，可最大限度压缩攻击面与信息泄露风险；
@@ -163,4 +163,5 @@ SIF DISABLE_RESETCOLOR != 1
 | 公开仓 `.hpx` `ML-DSA-87` 签名读写、离线验签与 DSSE `PluginTrustBundle`（对接独立私有签发仓契约） | `v6.1` | **已交付** |
 | 扩展指令 / 游戏用户函数 / `#EVENT` / 白名单内建洋葱覆写链 + `HPR_CALL_BASE` / `HPR_CALL_BASE_AS` 透明透传 | `v6.1` | **已交付** |
 | 全宿主（CLI / Packager / Standalone / Platform / Server / Web.UI / MAUI / WASM / Libretro / MCP）插件闭环与浏览器 `OffscreenCanvas` `IGlyphRasterizer` | `v6.1` | **已交付** |
+| 独立私有签发信任中心（`Hypera.PluginCenter` 部署于 `https://era.duels.link/plugin-trust`）与全宿主默认 `PluginTrustClient`（`If-None-Match`/304、防回滚标记、单调时钟、按需拉取公钥） | `v6.1` | **已交付** |
 | 无栈异步 VM（`WaitingAsync` / `AWAIT` / `HPR_TASK_*` / `HPR_HTTP_*` / `HPR_CFG_*`）与 Capability 沙盒 | `v6.1` | 开发中（见 [`Roadmap.md`](Roadmap.md)） |

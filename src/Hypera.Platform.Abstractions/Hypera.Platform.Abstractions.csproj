@@ -5,6 +5,10 @@
     <NoWarn>$(NoWarn);CS1591</NoWarn>
   </PropertyGroup>
   <ItemGroup>
+    <EmbeddedResource Include="Resources\official-root-key-1.pub" LogicalName="Hypera.Platform.Resources.official-root-key-1.pub" />
+    <EmbeddedResource Include="Resources\official-trust-floor-v1.json" LogicalName="Hypera.Platform.Resources.official-trust-floor-v1.json" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\Hypera.Input\Hypera.Input.csproj" />
   </ItemGroup>

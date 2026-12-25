@@ -8,6 +8,7 @@ using Hypera.Diagnostics;
 using Hypera.Localization;
 using Hypera.Persistence;
 using Hypera.Persistence.Replay;
+using Hypera.Platform.Plugins;
 using Hypera.Platform.Services;
 using Hypera.Plugins;
 using Hypera.Rendering;
@@ -603,7 +604,33 @@ public sealed partial class WasmRuntimeSession : IDisposable
         warning = null;
         if (opts.PluginTrustBundleBytes is not { Length: > 0 })
         {
-            return null;
+            if (!opts.UseOfficialTrustDefaults)
+            {
+                return null;
+            }
+
+            PluginTrustLoadResult floor = OfficialPluginTrustDefaults.OpenBundledFloorBundle();
+            if (floor.Bundle is null)
+            {
+                warning = floor.Problem is { } diag
+                    ? $"{diag.Code}: {diag.FormatMessage(HyperaLocalizer.Default)}"
+                    : "Failed to verify bundled official plugin trust document.";
+                return null;
+            }
+
+            PluginTrustBundle floorBundle = floor.Bundle;
+            if (opts.PluginAuthorKeys is { Count: > 0 })
+            {
+                foreach (byte[] authorKey in opts.PluginAuthorKeys)
+                {
+                    if (authorKey is { Length: > 0 })
+                    {
+                        floorBundle = floorBundle.WithPublicKey(authorKey);
+                    }
+                }
+            }
+
+            return floorBundle;
         }
 
         if (opts.PluginTrustRootKeys is not { Count: > 0 })

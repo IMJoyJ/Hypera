@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Hypera.Diagnostics;
 using Hypera.Localization;
+using Hypera.Platform.Plugins;
 using Hypera.Plugins;
 using Hypera.VirtualFs;
 
@@ -22,6 +23,8 @@ public sealed record StandalonePluginPreferences
     public bool DeclarePluginInstructions { get; init; }
     public bool RequireVerified { get; init; }
     public string? TrustBundlePath { get; init; }
+    public string? TrustServiceUrl { get; init; } = OfficialPluginTrustDefaults.DefaultServiceBaseUrl;
+    public bool UseOfficialTrustDefaults { get; init; } = true;
     public List<string> TrustRootKeyPaths { get; init; } = [];
     public List<string> AuthorKeyPaths { get; init; } = [];
 
@@ -312,7 +315,58 @@ public static class StandalonePluginManager
         error = null;
         if (string.IsNullOrWhiteSpace(prefs.TrustBundlePath))
         {
-            return null;
+            if (!prefs.UseOfficialTrustDefaults)
+            {
+                return null;
+            }
+
+            var extraAuthorKeys = new List<ReadOnlyMemory<byte>>();
+            if (prefs.AuthorKeyPaths is { Count: > 0 })
+            {
+                foreach (string authorPath in prefs.AuthorKeyPaths)
+                {
+                    if (File.Exists(authorPath))
+                    {
+                        try
+                        {
+                            extraAuthorKeys.Add(ReadKeyFileBytes(authorPath));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or FormatException)
+                        {
+                        }
+                    }
+                }
+            }
+
+            string? resolvedUrl = OfficialPluginTrustDefaults.ResolveConfiguredBaseUrl(prefs.TrustServiceUrl);
+            var clientOptions = new PluginTrustClientOptions
+            {
+                ServiceBaseUrl = resolvedUrl,
+                CacheDirectory = OfficialPluginTrustDefaults.ResolveDefaultCacheDirectory(),
+                AdditionalAuthorPublicKeys = extraAuthorKeys,
+            };
+
+            using var client = new PluginTrustClient(clientOptions);
+            PluginTrustLocalSnapshot local = client.LoadLocal();
+            error = local.Warning;
+
+            if (local.NeedsRefresh && !string.IsNullOrWhiteSpace(resolvedUrl))
+            {
+                _ = Task.Run(async () =>
+                {
+                    try
+                    {
+                        using var bgClient = new PluginTrustClient(clientOptions);
+                        await bgClient.RefreshAsync(force: false);
+                    }
+                    catch
+                    {
+                        // Background trust refresh is strictly best-effort and never interrupts offline play.
+                    }
+                });
+            }
+
+            return local.Bundle;
         }
 
         if (!File.Exists(prefs.TrustBundlePath))

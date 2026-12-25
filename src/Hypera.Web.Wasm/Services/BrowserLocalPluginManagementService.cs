@@ -2,6 +2,7 @@ using System.Collections.Immutable;
 using System.Text;
 using System.Text.Json;
 using Hypera.Localization;
+using Hypera.Platform.Plugins;
 using Hypera.Platform.Services;
 using Hypera.Plugins;
 using Hypera.Wasm.Session;
@@ -129,6 +130,7 @@ public sealed class BrowserLocalPluginManagementService(
                 AllowShipped = policy.AllowShipped,
                 AutoEnableNewPlugins = policy.AutoEnableNewPlugins,
                 Conflicts = policy.StrictConflicts ? PluginConflictPolicy.Refuse : PluginConflictPolicy.Override,
+                Trust = OfficialPluginTrustDefaults.OpenBundledFloorBundle().Bundle,
                 RequireVerified = policy.RequireVerified,
             };
             resolution = PluginSelection.Resolve(catalog.Plugins, settings, effPolicy);

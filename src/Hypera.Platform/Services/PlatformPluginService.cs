@@ -5,6 +5,7 @@ using System.Text.Json;
 using Hypera.Diagnostics;
 using Hypera.Localization;
 using Hypera.Platform.Domain;
+using Hypera.Platform.Plugins;
 using Hypera.Plugins;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
@@ -511,7 +512,44 @@ public sealed class PlatformPluginService : IPluginManagementService
         warning = null;
         if (string.IsNullOrWhiteSpace(_hostOptions.PluginTrustBundlePath))
         {
-            return null;
+            if (!_hostOptions.UseOfficialTrustDefaults)
+            {
+                return null;
+            }
+
+            PluginTrustClient? trustClient = _services?.GetService<PluginTrustClient>();
+            if (trustClient is not null)
+            {
+                PluginTrustLocalSnapshot snapshot = trustClient.LoadLocal();
+                warning = snapshot.Warning;
+                return snapshot.Bundle;
+            }
+
+            PluginTrustLoadResult floor = OfficialPluginTrustDefaults.OpenBundledFloorBundle();
+            if (floor.Bundle is null)
+            {
+                warning = floor.Problem is { } fp
+                    ? $"{fp.Code}: {fp.FormatMessage(HyperaLocalizer.Default)}"
+                    : "Failed to open bundled floor trust document.";
+                return null;
+            }
+
+            PluginTrustBundle floorBundle = floor.Bundle;
+            foreach (string authorPath in _hostOptions.PluginAuthorKeyPaths)
+            {
+                if (!string.IsNullOrWhiteSpace(authorPath) && File.Exists(authorPath))
+                {
+                    try
+                    {
+                        floorBundle = floorBundle.WithPublicKey(File.ReadAllBytes(authorPath));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+            }
+
+            return floorBundle;
         }
 
         if (!File.Exists(_hostOptions.PluginTrustBundlePath))

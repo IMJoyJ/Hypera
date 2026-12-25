@@ -105,6 +105,12 @@ public sealed class WasmSessionOptions
     public IReadOnlyList<byte[]>? PluginAuthorKeys { get; init; }
 
     /// <summary>
+    /// When <see langword="true"/> (default) and <see cref="PluginTrustBundleBytes"/> is not provided,
+    /// verifies plugins against the bundled official Hypera floor trust document pinned to the official ML-DSA-87 root public key.
+    /// </summary>
+    public bool UseOfficialTrustDefaults { get; init; } = true;
+
+    /// <summary>
     /// Optional host glyph rasterizer (such as browser Worker <c>OffscreenCanvas</c>) for characters
     /// missing from embedded and game fonts.
     /// </summary>

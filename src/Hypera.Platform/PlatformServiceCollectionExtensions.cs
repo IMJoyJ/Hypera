@@ -1,6 +1,7 @@
 using Hypera.Input.Osk;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
+using Hypera.Platform.Plugins;
 using Hypera.Platform.Services;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
@@ -91,6 +92,60 @@ public static class PlatformServiceCollectionExtensions
 
         services.TryAddSingleton<UserSaveService>();
         services.TryAddSingleton<IUserSaveService>(sp => sp.GetRequiredService<UserSaveService>());
+
+        services.TryAddSingleton<PluginTrustClient>(sp =>
+        {
+            PlatformHostOptions options = sp.GetRequiredService<PlatformHostOptions>();
+            var authorKeys = new List<ReadOnlyMemory<byte>>();
+            foreach (string authorPath in options.PluginAuthorKeyPaths)
+            {
+                if (!string.IsNullOrWhiteSpace(authorPath) && File.Exists(authorPath))
+                {
+                    try
+                    {
+                        authorKeys.Add(File.ReadAllBytes(authorPath));
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                    }
+                }
+            }
+
+            IReadOnlyList<ReadOnlyMemory<byte>> rootKeys = OfficialPluginTrustDefaults.GetPinnedRootPublicKeys();
+            if (options.PluginTrustRootKeyPaths is { Count: > 0 })
+            {
+                var customRoots = new List<ReadOnlyMemory<byte>>();
+                foreach (string rootPath in options.PluginTrustRootKeyPaths)
+                {
+                    if (!string.IsNullOrWhiteSpace(rootPath) && File.Exists(rootPath))
+                    {
+                        try
+                        {
+                            customRoots.Add(File.ReadAllBytes(rootPath));
+                        }
+                        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                        {
+                        }
+                    }
+                }
+
+                if (customRoots.Count > 0)
+                {
+                    rootKeys = customRoots;
+                }
+            }
+
+            return new PluginTrustClient(new PluginTrustClientOptions
+            {
+                ServiceBaseUrl = OfficialPluginTrustDefaults.ResolveConfiguredBaseUrl(options.PluginTrustServiceUrl),
+                CacheDirectory = options.GetTrustCacheDirectory(),
+                RootPublicKeys = rootKeys,
+                FloorTrustDocument = options.PluginTrustRootKeyPaths is { Count: > 0 }
+                    ? null
+                    : OfficialPluginTrustDefaults.GetBundledFloorTrustDocument(),
+                AdditionalAuthorPublicKeys = authorKeys,
+            });
+        });
 
         services.TryAddSingleton<PlatformPluginService>();
         services.TryAddSingleton<IPluginManagementService>(sp => sp.GetRequiredService<PlatformPluginService>());

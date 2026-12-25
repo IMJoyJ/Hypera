@@ -66,6 +66,9 @@ builder.Services.AddHyperaPlatformCore((sp, options) =>
     options.StrictPluginConflicts = config.GetValue("Hypera:StrictPluginConflicts", false);
     options.RequireVerifiedPlugins = config.GetValue("Hypera:RequireVerifiedPlugins", false);
     options.PluginTrustBundlePath = config["Hypera:PluginTrustBundlePath"];
+    options.PluginTrustServiceUrl = config["Hypera:PluginTrustServiceUrl"]
+        ?? Hypera.Platform.Plugins.OfficialPluginTrustDefaults.ResolveConfiguredBaseUrl();
+    options.UseOfficialTrustDefaults = config.GetValue("Hypera:UseOfficialTrustDefaults", true);
     string[]? rootKeys = config.GetSection("Hypera:PluginTrustRootKeyPaths").Get<string[]>();
     if (rootKeys is { Length: > 0 })
     {
@@ -157,6 +160,7 @@ builder.Services.AddRazorComponents()
     });
 
 builder.Services.AddHostedService<RuntimeSessionEvictionHostedService>();
+builder.Services.AddHostedService<PluginTrustRefreshHostedService>();
 
 WebApplication app = builder.Build();
 

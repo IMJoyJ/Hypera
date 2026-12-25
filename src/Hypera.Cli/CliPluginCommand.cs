@@ -5,6 +5,7 @@ using System.Text;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
 using Hypera.Localization;
+using Hypera.Platform.Plugins;
 using Hypera.Plugins;
 using Hypera.VirtualFs;
 
@@ -21,6 +22,10 @@ internal sealed class CliPluginRunOptions
     public List<string> PluginDirectories { get; } = [];
     public string? PluginSettingsPath { get; set; }
     public string? TrustBundlePath { get; set; }
+    public string? TrustServiceUrl { get; set; }
+    public string? TrustCacheDirectory { get; set; }
+    public bool SyncTrust { get; set; }
+    public bool DisableDefaultTrust { get; set; }
     public List<string> TrustRootKeyPaths { get; } = [];
     public List<string> AuthorKeyPaths { get; } = [];
 }
@@ -48,6 +53,7 @@ internal static class CliPluginCommand
             "keygen" => HandleKeygen(subArgs),
             "verify" => HandleVerify(subArgs),
             "list" => HandleList(subArgs),
+            "trust-sync" => HandleTrustSync(subArgs),
             _ => ReportUnknownSubcommand(sub),
         };
     }
@@ -159,6 +165,42 @@ internal static class CliPluginCommand
             return true;
         }
 
+        if (TryReadValueOption(args, ref index, "--trust-url", out string? trustUrl, out bool missingTrustUrl))
+        {
+            if (missingTrustUrl || string.IsNullOrWhiteSpace(trustUrl))
+            {
+                error = "Missing URL for '--trust-url'.";
+                return false;
+            }
+
+            options.TrustServiceUrl = trustUrl;
+            return true;
+        }
+
+        if (TryReadValueOption(args, ref index, "--trust-cache", out string? trustCache, out bool missingTrustCache))
+        {
+            if (missingTrustCache || string.IsNullOrWhiteSpace(trustCache))
+            {
+                error = "Missing directory path for '--trust-cache'.";
+                return false;
+            }
+
+            options.TrustCacheDirectory = trustCache;
+            return true;
+        }
+
+        if (arg.Equals("--sync-trust", StringComparison.OrdinalIgnoreCase))
+        {
+            options.SyncTrust = true;
+            return true;
+        }
+
+        if (arg.Equals("--no-default-trust", StringComparison.OrdinalIgnoreCase))
+        {
+            options.DisableDefaultTrust = true;
+            return true;
+        }
+
         return false;
     }
 
@@ -196,6 +238,44 @@ internal static class CliPluginCommand
             }
 
             trustProvider = bundle;
+        }
+        else if (!options.DisableDefaultTrust)
+        {
+            if (!TryCreateDefaultTrustClient(
+                    options.TrustServiceUrl,
+                    options.TrustCacheDirectory,
+                    options.TrustRootKeyPaths,
+                    options.AuthorKeyPaths,
+                    out PluginTrustClient? client,
+                    out error))
+            {
+                policy = PluginPolicy.Default;
+                return false;
+            }
+
+            using (client!)
+            {
+                if (options.SyncTrust)
+                {
+                    PluginTrustRefreshResult synced = client.RefreshAsync(force: true).GetAwaiter().GetResult();
+                    if (!string.IsNullOrWhiteSpace(synced.Warning))
+                    {
+                        Console.Error.WriteLine($"[hypera] warning: {synced.Warning}");
+                    }
+
+                    trustProvider = synced.Bundle;
+                }
+                else
+                {
+                    PluginTrustLocalSnapshot local = client.LoadLocal();
+                    if (!string.IsNullOrWhiteSpace(local.Warning))
+                    {
+                        Console.Error.WriteLine($"[hypera] warning: {local.Warning}");
+                    }
+
+                    trustProvider = local.Bundle;
+                }
+            }
         }
 
         policy = new PluginPolicy
@@ -685,9 +765,13 @@ internal static class CliPluginCommand
 
         string? publicKeyPath = null;
         string? trustBundlePath = null;
+        string? trustUrl = null;
+        string? trustCache = null;
         var rootKeyPaths = new List<string>();
         var authorKeyPaths = new List<string>();
         bool requireVerified = false;
+        bool syncTrust = false;
+        bool disableDefaultTrust = false;
 
         for (int i = 1; i < args.Length; i++)
         {
@@ -736,6 +820,42 @@ internal static class CliPluginCommand
                 }
 
                 authorKeyPaths.Add(authorVal);
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--trust-url", out string? urlVal, out bool missingUrl))
+            {
+                if (missingUrl || string.IsNullOrWhiteSpace(urlVal))
+                {
+                    Console.Error.WriteLine("[hypera] Missing URL for '--trust-url'.");
+                    return 2;
+                }
+
+                trustUrl = urlVal;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--trust-cache", out string? cacheVal, out bool missingCache))
+            {
+                if (missingCache || string.IsNullOrWhiteSpace(cacheVal))
+                {
+                    Console.Error.WriteLine("[hypera] Missing directory for '--trust-cache'.");
+                    return 2;
+                }
+
+                trustCache = cacheVal;
+                continue;
+            }
+
+            if (args[i].Equals("--sync-trust", StringComparison.OrdinalIgnoreCase))
+            {
+                syncTrust = true;
+                continue;
+            }
+
+            if (args[i].Equals("--no-default-trust", StringComparison.OrdinalIgnoreCase))
+            {
+                disableDefaultTrust = true;
                 continue;
             }
 
@@ -835,6 +955,76 @@ internal static class CliPluginCommand
 
         if (string.IsNullOrWhiteSpace(publicKeyPath))
         {
+            if (!disableDefaultTrust)
+            {
+                if (!TryCreateDefaultTrustClient(trustUrl, trustCache, rootKeyPaths, authorKeyPaths, out PluginTrustClient? client, out string? clientErr))
+                {
+                    Console.Error.WriteLine($"[hypera] {clientErr}");
+                    return 1;
+                }
+
+                using (client!)
+                {
+                    PluginTrustBundle? defaultBundle;
+                    string? trustWarning;
+                    if (syncTrust)
+                    {
+                        PluginTrustRefreshResult synced = client.RefreshAsync(force: true).GetAwaiter().GetResult();
+                        defaultBundle = synced.Bundle;
+                        trustWarning = synced.Warning;
+                    }
+                    else
+                    {
+                        PluginTrustLocalSnapshot local = client.LoadLocal();
+                        defaultBundle = local.Bundle;
+                        trustWarning = local.Warning;
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(trustWarning))
+                    {
+                        Console.Error.WriteLine($"[hypera] warning: {trustWarning}");
+                    }
+
+                    if (defaultBundle is not null)
+                    {
+                        if (syncTrust)
+                        {
+                            defaultBundle = client.HydrateMissingKeysAsync(defaultBundle, [pkg]).GetAwaiter().GetResult();
+                        }
+
+                        PluginTrust defaultTrust = defaultBundle.Evaluate(pkg);
+                        Console.WriteLine($"Trust Issuer:   {defaultBundle.Mark.Issuer} (v{defaultBundle.Mark.Version})");
+                        Console.WriteLine($"Trust State:    {defaultTrust.State}");
+                        if (defaultTrust.Author is { } author)
+                        {
+                            Console.WriteLine($"Author:         {author.Name} ({author.Id}) [{string.Join(", ", author.Namespaces)}]");
+                        }
+
+                        if (defaultTrust.Revocation is { } rev)
+                        {
+                            Console.WriteLine($"Revocation:     {rev.Kind} ({rev.Reason}){(rev.Note is not null ? ": " + rev.Note : string.Empty)}");
+                        }
+
+                        if (!defaultTrust.ForeignIds.IsDefaultOrEmpty)
+                        {
+                            Console.WriteLine($"Foreign IDs:    {string.Join(", ", defaultTrust.ForeignIds)}");
+                        }
+
+                        if (defaultTrust.Reason is { } reason)
+                        {
+                            Console.WriteLine($"Reason:         {reason.Code}: {reason.FormatMessage(HyperaLocalizer.Default)}");
+                        }
+
+                        if (defaultTrust.MustNotRun || (requireVerified && defaultTrust.State != PluginTrustState.Verified))
+                        {
+                            return 1;
+                        }
+
+                        return 0;
+                    }
+                }
+            }
+
             PluginTrust noData = PluginTrust.WithoutTrustData(pkg);
             Console.WriteLine($"Trust State:    {noData.State}");
             if (requireVerified)
@@ -844,6 +1034,160 @@ internal static class CliPluginCommand
         }
 
         return 0;
+    }
+
+    private static int HandleTrustSync(string[] args)
+    {
+        string? trustUrl = null;
+        string? trustCache = null;
+        var rootKeyPaths = new List<string>();
+        bool force = false;
+
+        for (int i = 0; i < args.Length; i++)
+        {
+            if (args[i] is "-h" or "--help")
+            {
+                Console.WriteLine("Usage: hypera plugin trust-sync [--trust-url <url>] [--trust-root-key <pub>...] [--trust-cache <dir>] [--force]");
+                return 0;
+            }
+
+            if (TryReadValueOption(args, ref i, "--trust-url", out string? urlVal, out bool missingUrl))
+            {
+                if (missingUrl || string.IsNullOrWhiteSpace(urlVal))
+                {
+                    Console.Error.WriteLine("[hypera] Missing URL for '--trust-url'.");
+                    return 2;
+                }
+
+                trustUrl = urlVal;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--trust-cache", out string? cacheVal, out bool missingCache))
+            {
+                if (missingCache || string.IsNullOrWhiteSpace(cacheVal))
+                {
+                    Console.Error.WriteLine("[hypera] Missing directory for '--trust-cache'.");
+                    return 2;
+                }
+
+                trustCache = cacheVal;
+                continue;
+            }
+
+            if (TryReadValueOption(args, ref i, "--trust-root-key", out string? rootVal, out bool missingRoot))
+            {
+                if (missingRoot || string.IsNullOrWhiteSpace(rootVal))
+                {
+                    Console.Error.WriteLine("[hypera] Missing path for '--trust-root-key'.");
+                    return 2;
+                }
+
+                rootKeyPaths.Add(rootVal);
+                continue;
+            }
+
+            if (args[i].Equals("--force", StringComparison.OrdinalIgnoreCase))
+            {
+                force = true;
+                continue;
+            }
+
+            Console.Error.WriteLine($"[hypera] Unknown option for 'plugin trust-sync': '{args[i]}'.");
+            return 2;
+        }
+
+        if (!TryCreateDefaultTrustClient(trustUrl, trustCache, rootKeyPaths, [], out PluginTrustClient? client, out string? error))
+        {
+            Console.Error.WriteLine($"[hypera] {error}");
+            return 1;
+        }
+
+        using (client!)
+        {
+            PluginTrustRefreshResult res = client.RefreshAsync(force: force).GetAwaiter().GetResult();
+            Console.WriteLine($"Trust Service:  {client.ServiceBaseUrl ?? "(offline)"}");
+            Console.WriteLine($"Status:         {(res.Updated ? "UPDATED" : res.NotModified ? "UP-TO-DATE (304)" : res.Skipped ? "CACHED" : "FALLBACK")}");
+            if (res.Bundle is { } bundle)
+            {
+                Console.WriteLine($"Issuer:         {bundle.Mark.Issuer}");
+                Console.WriteLine($"Version:        {bundle.Mark.Version}");
+                Console.WriteLine($"Issued At:      {bundle.Mark.IssuedAt:yyyy-MM-ddTHH:mm:ssZ}");
+                Console.WriteLine($"Expires At:     {bundle.ExpiresAt:yyyy-MM-ddTHH:mm:ssZ}");
+                Console.WriteLine($"Authors:        {bundle.Authors.Length}");
+                Console.WriteLine($"Revocations:    {bundle.Revocations.Count()}");
+                if (!string.IsNullOrWhiteSpace(res.ETag))
+                {
+                    Console.WriteLine($"ETag:           {res.ETag}");
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(res.Warning))
+            {
+                Console.Error.WriteLine($"[hypera] warning: {res.Warning}");
+            }
+
+            return res.Bundle is not null ? 0 : 1;
+        }
+    }
+
+    private static bool TryCreateDefaultTrustClient(
+        string? trustUrl,
+        string? trustCacheDir,
+        IReadOnlyList<string> rootKeyPaths,
+        IReadOnlyList<string> authorKeyPaths,
+        [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out PluginTrustClient? client,
+        out string? error)
+    {
+        client = null;
+        error = null;
+
+        IReadOnlyList<ReadOnlyMemory<byte>> rootKeys;
+        ReadOnlyMemory<byte>? floorDoc;
+        if (rootKeyPaths.Count > 0)
+        {
+            var customRoots = new List<ReadOnlyMemory<byte>>(rootKeyPaths.Count);
+            foreach (string rootPath in rootKeyPaths)
+            {
+                if (!TryLoadKeyBytes(rootPath, out byte[] keyBytes, out error))
+                {
+                    return false;
+                }
+
+                customRoots.Add(keyBytes);
+            }
+
+            rootKeys = customRoots;
+            floorDoc = null;
+        }
+        else
+        {
+            rootKeys = OfficialPluginTrustDefaults.GetPinnedRootPublicKeys();
+            floorDoc = OfficialPluginTrustDefaults.GetBundledFloorTrustDocument();
+        }
+
+        var extraAuthors = new List<ReadOnlyMemory<byte>>(authorKeyPaths.Count);
+        foreach (string authorPath in authorKeyPaths)
+        {
+            if (!TryLoadKeyBytes(authorPath, out byte[] authorBytes, out error))
+            {
+                return false;
+            }
+
+            extraAuthors.Add(authorBytes);
+        }
+
+        client = new PluginTrustClient(new PluginTrustClientOptions
+        {
+            ServiceBaseUrl = OfficialPluginTrustDefaults.ResolveConfiguredBaseUrl(trustUrl),
+            CacheDirectory = string.IsNullOrWhiteSpace(trustCacheDir)
+                ? OfficialPluginTrustDefaults.ResolveDefaultCacheDirectory()
+                : Path.GetFullPath(trustCacheDir),
+            RootPublicKeys = rootKeys,
+            FloorTrustDocument = floorDoc,
+            AdditionalAuthorPublicKeys = extraAuthors,
+        });
+        return true;
     }
 
     private static int HandleList(string[] args)
@@ -1306,7 +1650,8 @@ internal static class CliPluginCommand
         Console.WriteLine("  hypera plugin check <dir-or-hpx>                           Validate a plugin folder or .hpx archive");
         Console.WriteLine("  hypera plugin pack <dir-or-hpx> [-o <out.hpx>] [--sign-key <priv>]  Compile/pack a plugin into deterministic .hpx (optionally ML-DSA-87 signed)");
         Console.WriteLine("  hypera plugin keygen -o <private.key> [--public-key <pub>] [--pkcs8] [--spki]  Generate an ML-DSA-87 author signing key pair");
-        Console.WriteLine("  hypera plugin verify <file.hpx> [--public-key <pub>] [--trust-bundle <json> --trust-root-key <root>...] [--author-key <pub>...] [--require-verified]");
-        Console.WriteLine("  hypera plugin list <game-target> [--plugins-dir <dir>]... [--no-shipped] [--plugin-settings <plugins.json>] [--trust-bundle ...] [--require-verified]");
+        Console.WriteLine("  hypera plugin verify <file.hpx> [--public-key <pub>] [--trust-bundle <json> --trust-root-key <root>...] [--trust-url <url|off>] [--sync-trust] [--no-default-trust] [--author-key <pub>...] [--require-verified]");
+        Console.WriteLine("  hypera plugin list <game-target> [--plugins-dir <dir>]... [--no-shipped] [--plugin-settings <plugins.json>] [--trust-bundle ...] [--trust-url <url|off>] [--sync-trust] [--require-verified]");
+        Console.WriteLine("  hypera plugin trust-sync [--trust-url <url>] [--trust-root-key <pub>...] [--trust-cache <dir>] [--force]  Sync the signed DSSE plugin trust bundle from the trust center");
     }
 }

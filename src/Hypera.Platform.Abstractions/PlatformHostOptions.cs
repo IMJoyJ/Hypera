@@ -115,7 +115,21 @@ public sealed class PlatformHostOptions
     /// </summary>
     public List<string> PluginAuthorKeyPaths { get; set; } = [];
 
+    /// <summary>
+    /// Base URL of the plugin trust service (defaults to <c>https://era.duels.link/plugin-trust</c>,
+    /// overridable via <c>HYPERA_TRUST_URL</c> or set to <c>"off"</c> / <see langword="null"/> for offline mode).
+    /// </summary>
+    public string? PluginTrustServiceUrl { get; set; } = Plugins.OfficialPluginTrustDefaults.ResolveConfiguredBaseUrl();
+
+    /// <summary>
+    /// When <see langword="true"/> (default) and no explicit <see cref="PluginTrustBundlePath"/> is configured,
+    /// uses the cached/bundled official Hypera trust bundle verified against the pinned public ML-DSA-87 root key.
+    /// </summary>
+    public bool UseOfficialTrustDefaults { get; set; } = true;
+
     public string GetResolvedDataRoot() => Path.GetFullPath(DataRootDirectory);
+
+    public string GetTrustCacheDirectory() => Path.Combine(GetResolvedDataRoot(), "trust");
 
     public string GetDatabaseFilePath() => Path.Combine(GetResolvedDataRoot(), "hypera.db");
 
