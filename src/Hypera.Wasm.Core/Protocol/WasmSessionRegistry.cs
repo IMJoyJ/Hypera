@@ -41,7 +41,7 @@ public sealed class WasmSessionRegistry : IDisposable
             .GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion
             ?.Split('+')[0]
             ?? typeof(WasmSessionRegistry).Assembly.GetName().Version?.ToString(3)
-            ?? "5.0.0";
+            ?? "6.0.0";
 
         return new WasmRuntimeInfoDto(
             EngineVersion: version,
