@@ -13,11 +13,12 @@
 
 ## 主な特徴とアーキテクチャ
 
-- **グローバル可変状態の完全排除（Zero `GlobalStatic`）**：変数テーブル、キャラクター配列、コンソールバッファ、乱数生成器（SFMT-19937）、グラフィックハンドル、カスタムフォントおよびオーディオ状態はすべて個別の `EmueraEngine` インスタンスに厳密に閉じ込められています。同一プロセス内で複数インスタンスを干渉なく同時実行でき、イミュータブルな `.heb` v4 コンパイル成果物 `BytecodeModule`（内部 `SharedFunctionBindingPlan` および遅延構築の `StringComparison.Ordinal` `StringJumpTable` ハッシュテーブルを含む）をゼロコピー・ロックフリーで共有可能です。
-- **厳格なマルチパス静的コンパイラ（4-Pass Compiler）と 3 段階最適化**：Emuera / EM+EE / Emuera.NET の **304 命令**、**270 式中関数**、**171 組み込み変数**を網羅。3 段階の `BytecodeOptimizationProfile`（`debug-unoptimized` / 既定 `debug` / `release`）およびオプトインの高度な最適化フラグを内蔵。Shift-JIS / UTF-8 / GB18030 の混在自動文字コード判定、`*#*` 優先ディレクトリ、`#DIM`/`#DIMS`（`CONST`/`SAVEDATA`/`CHARADATA`/`GLOBAL`/`DYNAMIC`/`REF`）、`_Rename.csv` / `_Replace.csv` / `*.erd` / `*.als` / `VarExt*.csv`、さらに `;!;`、`CompatiCALLNAME`、`CompatiRAND`、`SIF` 空行などの eramaker 互換スイッチをサポートします。
-- **高速フラット 16 バイト・レジスタ仮想マシン（`.heb` v4）**：
-  - 実行時は固定 16 バイトの blittable な `Instruction` 構造体（有効 OpCode 177 種）と `long[]` / `string[]` の型分離レジスタファイルによりボクシングゼロで実行します。バイナリ格納形式は既定で `AoS-Compact PC-rel` 圧縮エンコーディング、独立した位置非依存 `JumpTables`（密整数／昇順疎整数／遅延共有 `Ordinal` 文字列テーブル）、`MetaV4NoDup` 重複排除メタデータ、順序保持 `StringConstants` SoA Blob、および SoA delta+ZigZag `SourceMap` を採用しています。
-  - `ForInit`/`ForStep`、`RepeatInit`/`RepeatStep` などのループスーパー命令と `Span<T>` / `Vector<long>` SIMD 配列演算を内蔵し、**100 万回のタイトループを Release ビルドで約 ~25 ms** で処理します。
+- **グローバル可変状態の完全排除（Zero `GlobalStatic`）**：変数テーブル、キャラクター配列、コンソールバッファ、乱数生成器（SFMT-19937）、グラフィックハンドル、カスタムフォントおよびオーディオ状態はすべて個別の `EmueraEngine` インスタンスに厳密に閉じ込められています。同一プロセス内で複数インスタンスを干渉なく同時実行でき、イミュータブルな `.heb` v5 コンパイル成果物 `BytecodeModule`（内部 `SharedFunctionBindingPlan` および遅延構築の `StringComparison.Ordinal` `StringJumpTable` ハッシュテーブルを含む）をゼロコピー・ロックフリーで共有可能です。
+- **厳格なマルチパス静的コンパイラ（4-Pass Compiler）と 3 段階最適化**：Emuera / EM+EE / Emuera.NET の **304 命令**、**270 式中関数**、**171 組み込み変数**を網羅。3 段階の `BytecodeOptimizationProfile`（`debug-unoptimized` / 既定 `debug` / `release`）およびオプトインの高度な最適化フラグを内蔵。Shift-JIS / UTF-8 / GB18030 の混在自動文字コード判定、`*#*` 優先ディレクトリ、`#DIM`/`#DIMS`（`CONST`/`SAVEDATA`/`CHARADATA`/`GLOBAL`/`DYNAMIC`/`REF`）、`_Rename.csv` / `_Replace.csv` / `*.erd` / `*.als` / `VarExt*.csv`、さらに `;!;`、`CompatiCALLNAME`、`CompatiRAND`、`SIF` 空行などの eramaker 互換スイッチをサポートします。オプトインの内容アドレス型コンパイルキャッシュ（`ICompileCache` / `DirectoryCompileCache`）により、展開済みフォルダの 2 回目以降の起動を大幅に高速化できます。
+- **高速フラット 16 バイト・レジスタ仮想マシン（`.heb` v5）**：
+  - 実行時は固定 16 バイトの blittable な `Instruction` 構造体と `long[]` / `string[]` の型分離レジスタファイルによりボクシングゼロで実行します。バイナリ格納形式は最終拡張ベースライン `.heb` v5（`FEAT` / `EXTI` / `FNAT` 拡張セクション、`AoS-Compact PC-rel` 圧縮エンコーディング、位置非依存 `JumpTables`、`MetaV4NoDup` 重複排除メタデータ、順序保持 `StringConstants` SoA Blob、SoA delta+ZigZag `SourceMap`）を採用しています。
+  - `ForInit`/`ForStep`、`RepeatInit`/`RepeatStep` などのループスーパー命令、`Span<T>` / `Vector<long>` SIMD 配列演算、JIT インライン最適化および `PCLMULQDQ` ハードウェア CRC-32 により、タイトループと `.hss` シリアライズを高速処理します。
+  - **クロスプラットフォーム `.hpx` ネイティブプラグインと `HPR_*` 画面・音声プリミティブ**：宣言型純 ERB プラグイン（`#HPR_INSTR`/`#HPR_FUNC`/`#HPR_FUNCS`/`#HPR_EXPORT` およびホスト側 `DeclarePluginInstructions`）、完全分離されたプラグイン変数・キャンバス・スプライト・コンテナ空間、ホスト側欠字ラスタライザ `IGlyphRasterizer`、さらに `HPR_OVERLAY` / `HPR_TEXT_OUTLINE` / `HPR_TEXT_BGCOLOR` / `HPR_LAYER_TRANSFORM` / `HPR_AUDIO_FADE` / `HPR_AUDIO_STATE` / `HPR_ENV_*` を全ホストで統一サポートします。
   - **スタックレス・コルーチン中断**：`INPUT` / `ONEINPUT` / `TINPUT` / `BINPUT` / `INPUTMOUSEKEY` / `WAIT` / `AWAIT` 実行時に OS スレッドを一切ブロックせず、即座に `EngineStepStatus.WaitingInput` または `Yielded` を返却。世代 ID（`GenerationId`）による検証で遅延・期限切れ入力を安全に破棄します。
   - **遅延メモリ確保（Lazy Materialization）と CoW アンドゥ**：変数ストア、キャラクター配列、シンボルテーブル、スプライトデコードを必要時まで遅延確保し、有界 LRU キャッシュと組み合わせて大規模スクリプトのメモリ使用量と起動時間を大幅に削減。ターン単位のコピーオンライト（CoW）巻き戻し（`TryUndo()`）にも対応します。
 - **論理ビューポート基準の Skia + HarfBuzz 合成レンダリング**：
@@ -38,10 +39,10 @@
 
 ---
 
-## v4.0.0 アップグレード注意と HEB v4 最適化プロファイル
+## v6.0.0 アップグレード注意と HEB v5 最終拡張フォーマット
 
 > [!IMPORTANT]
-> **破壊的変更（`.heb` v3 → v4）**：Hypera `v4.0.0` では `.heb` バイトコード形式を v3 から **v4** へ刷新しました。旧 v3 の `.heb` ファイル、およびビルド済み v3 `game.heb` を内包する `.hep` パッケージは明確な案内とともに拒否されるため、**再コンパイル／再パックが必要**です。元の `.erb` / `.csv` スクリプトおよび従来の `.sav` セーブデータは引き続き互換です。`.hss` ステートセーブの SHA-256 モジュール指紋はバージョンおよび最適化プロファイル単位で分離されます。
+> **バイトコード形式の刷新（`.heb` v5 最終安定ベースライン）**：Hypera `v6.0.0` では `.heb` バイトコード形式を最終拡張ベースライン **v5**（`BytecodeModuleHeader.LowestReadableVersion = 5`、以後のエンジンは拡張セクション `FEAT` / `EXTI` / `FNAT` により永続的に v5 を読み取り可能）へ更新しました。ソースを含まない旧 `.heb`（v3/v4）やビルド済み専用 `.hep` は再コンパイル／再パックが必要ですが、**`.hep` に `.erb` ソースが含まれている場合は自動的にソースから再コンパイルしてそのまま起動します**。従来の `.sav` セーブデータは引き続き互換です。
 
 ### 3 段階最適化プロファイル（`BytecodeOptimizationProfile`）
 

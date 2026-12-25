@@ -180,7 +180,7 @@ public static class Program
 
             totalSw.Stop();
             IReadOnlyList<string> allLines = engine.ConsoleBuffer.GetAllPlainTextLines();
-            Console.WriteLine($"SMOKE_OK TargetKind={options.Target.Kind} Prebuilt={session.Host.LoadedFromPrebuiltBytecode} LoadMs={session.LoadElapsedMs} TotalMs={totalSw.ElapsedMilliseconds}");
+            Console.WriteLine($"SMOKE_OK TargetKind={options.Target.Kind} Prebuilt={session.Host.LoadedFromPrebuiltBytecode} CompileCache={session.Host.LoadedFromCompileCache} LoadMs={session.LoadElapsedMs} TotalMs={totalSw.ElapsedMilliseconds}");
             Console.WriteLine($"TITLE={session.GetEffectiveWindowTitle()}");
             Console.WriteLine($"STATUS={engine.Status} PendingKind={engine.PendingInputRequest?.Kind.ToString() ?? "None"} Steps={steps} TimedWaits={timedWaitsAdvanced}");
             Console.WriteLine($"MODULE Functions={session.Host.Module.Functions.Length} Instructions={session.Host.Module.Instructions.Length} CustomFonts={engine.Fonts.CustomFontCount} Sprites={engine.Sprites.Count} IconLoaded={hasIcon}");

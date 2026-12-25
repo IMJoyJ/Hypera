@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Hypera.VirtualFs;
 using Xunit;
 
@@ -220,5 +221,75 @@ public sealed class StandaloneHostTests
 
         Assert.True(keySets["en"].SetEquals(keySets["ja"]), "Standalone en.json and ja.json keys differ.");
         Assert.True(keySets["en"].SetEquals(keySets["zh-CN"]), "Standalone en.json and zh-CN.json keys differ.");
+    }
+
+    [Fact]
+    public void HyperaStandalone_DirectoryTarget_HitsCompileCacheAcrossLaunches()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string standaloneBinDir = SuiteTestProcessHelper.LocateProjectBinDirectory("Hypera.Standalone", "Hypera.Standalone.exe");
+        string standaloneExe = Path.Combine(standaloneBinDir, "Hypera.Standalone.exe");
+        string workDir = Path.Combine(Path.GetTempPath(), $"hypera_standalone_cache_{Guid.NewGuid():N}");
+        string gameDir = Path.Combine(workDir, "Game");
+        string cacheDir = Path.Combine(workDir, "Cache");
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(gameDir, "ERB"));
+            Directory.CreateDirectory(Path.Combine(gameDir, "CSV"));
+            File.WriteAllText(
+                Path.Combine(gameDir, "CSV", "GameBase.csv"),
+                "コード,8801\nバージョン,1000\nタイトル,Standalone Cache Test\n");
+            File.WriteAllText(
+                Path.Combine(gameDir, "ERB", "Title.erb"),
+                """
+                @SYSTEM_TITLE
+                PRINTL CACHE_HELLO_42
+                QUIT
+                """);
+
+            string RunSmoke(string pngName)
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = standaloneExe,
+                    WorkingDirectory = workDir,
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                    CreateNoWindow = true,
+                };
+                psi.ArgumentList.Add(gameDir);
+                psi.ArgumentList.Add("--headless-smoke");
+                psi.ArgumentList.Add(Path.Combine(workDir, pngName));
+                psi.Environment["HYPERA_COMPILE_CACHE_DIR"] = cacheDir;
+
+                using Process proc = Process.Start(psi)
+                    ?? throw new InvalidOperationException("Failed to launch Hypera.Standalone.exe");
+                string stdout = proc.StandardOutput.ReadToEnd();
+                string stderr = proc.StandardError.ReadToEnd();
+                Assert.True(proc.WaitForExit(30_000), "Hypera.Standalone.exe timed out.");
+                Assert.True(proc.ExitCode == 0, $"Exit={proc.ExitCode}\nSTDOUT:\n{stdout}\nSTDERR:\n{stderr}");
+                return stdout;
+            }
+
+            string firstOut = RunSmoke("smoke1.png");
+            Assert.Contains("SMOKE_OK", firstOut, StringComparison.Ordinal);
+            Assert.Contains("CompileCache=False", firstOut, StringComparison.Ordinal);
+            Assert.Contains("CACHE_HELLO_42", firstOut, StringComparison.Ordinal);
+            Assert.Equal(2, Directory.GetFiles(cacheDir, "*.hycc").Length);
+
+            string secondOut = RunSmoke("smoke2.png");
+            Assert.Contains("SMOKE_OK", secondOut, StringComparison.Ordinal);
+            Assert.Contains("CompileCache=True", secondOut, StringComparison.Ordinal);
+            Assert.Contains("CACHE_HELLO_42", secondOut, StringComparison.Ordinal);
+        }
+        finally
+        {
+            SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
+        }
     }
 }

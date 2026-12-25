@@ -101,7 +101,7 @@ flowchart LR
 
 ---
 
-### Phase D (`v6.0` — 内核已落地，外层宿主持续补齐) — `.heb` v5 最终稳定格式、`HPR_*` 画面/音频原语、`.hpx` 声明式原生插件平台与核心性能优化
+### Phase D (`v6.0` — 已交付) — `.heb` v5 最终稳定格式、`HPR_*` 画面/音频原语、`.hpx` 声明式原生插件平台与核心性能优化
 
 将 `Hypera.Core` 演进为长期稳定的最终字节码 ABI 与全平台零本地代码插件底座，同时完成核心渲染、持久化与 VM 性能代际提升：
 
@@ -121,6 +121,7 @@ flowchart LR
 - **纯 ERB 跨平台插件**：插件无需 C# 或本地二进制，仅包含 `plugin.json` Manifest 与 ERB 处理函数，同一插件包可在桌面、WASM、移动端与 Libretro 全端一致运行。
 - **编译期声明与导出**：游戏通过 ERH 中的 `#HPR_INSTR` / `#HPR_FUNC` / `#HPR_FUNCS` 声明扩展指令与函数（支持 `INT`/`STR`/`REF`/`REFS`/`FORM`/可选参 `?`/变长 `...` 与指令分组 `"group"`），通过 `#HPR_EXPORT` 保留仅由插件 `TRYCALL` 调用的导出函数。
 - **链接器、策略与完全对象隔离**：内核提供 `PluginCatalog` / `PluginSelection` / `PluginPolicy`（支持 `AllowShipped` 服务端开关）/ `PluginPackageWriter`；插件与主游戏拥有完全隔离的变量、函数、画布（Graphics）、精灵（Sprite）、Map、XML 与 DataTable 空间，并具备资源上限与失败降级隔离（坏插件单独跳过不影响游戏启动）。
+- **免声明兼容（`DeclarePluginInstructions`）与增量编译缓存（`CompileCache`）**：宿主可通过 `DeclarePluginInstructions = true` 让魔改 Emuera 老游戏在不修改 ERH 的前提下使用 `.hpx` 插件指令（按完整标识符边界过滤，无关插件零污染 `.heb` 指纹）；引入可选双层内容寻址 `ICompileCache` / `DirectoryCompileCache`（已接入 `Hypera.Standalone` 散装目录加载，大型工程二次启动实测提速 **8.3×** 且 `.hss`/`.hrp`/诊断 100% 一致）。
 
 #### 4. `IGlyphRasterizer` 宿主缺字光栅化与全栈性能优化
 - 引入 `IGlyphRasterizer` 接口（16 MiB LRU `Alpha8` 掩码缓存、与 `STRLENS` 严格一致的半/全角宽度表、失败自动回退与非轴对齐矩阵安全绘制），允许任意宿主（含浏览器 WASM Canvas）按需渲染系统字体缺失的字符/Emoji。
@@ -145,9 +146,12 @@ flowchart LR
   - 对于 LLM / TTS 等由玩家自备 API Key 的扩展场景，优先通过**浏览器侧直连 / 代理转发（Client-Side Fetch Relay，WASM 端原生天然具备）**由当前玩家浏览器直接发起请求（零服务端出口流量、零服务端内网 SSRF 风险、密钥无需托管在服务器）；
   - 对于联机等确需服务端出网的场景，仅开放管理员显式配置的域名白名单，并在 DNS 解析后对目标 IP 执行严格 SSRF 校验（硬拒绝回环、私网、Link-Local、云元数据地址、重定向二次校验及速率/字节数上限）。
 
-#### 3. 运行期函数 Hook（Monkey Patch）与自定义 Config Schema
-- 在装载/链接期通过 Overlay 字节码模块支持对目标函数 `@TARGET` 注册 `before` / `after` / `around` / `override` 钩子，并通过 `HPR_CALL_BASE(...)` / `HPR_CALLF_BASE(...)` 链式调用上一层插件或原始实现（完整支持 `#FUNCTION`/`#FUNCTIONS` 与 `#DIM REF`）。
-- 支持插件自定义 Config Schema（`int` / `bool` / `string` / `color` / `enum` / `secret`），宿主 UI 自动渲染配置面板，`secret` 隔离存储且不随存档/日志泄露。
+#### 3. 插件平台演进（详见 [`docs/plugin-architecture-decisions.md`](plugin-architecture-decisions.md)）
+- **Last-Wins 正序 Load Order**：统一为正序加载（`shipped 基底 → 基础 A → 覆写 B`），支持可选 `after` / `requires` 依赖约束；客户端层自由切换「默认覆写模式」或「冲突警告/拒绝模式」。
+- **`id` 与 `state` 状态域解耦**：默认 `state = id` 保持严格隔离；可选声明共享/接管 `state` 域以支撑同生态协作、补丁局部覆写与投毒替换无缝继承存档（链接期强校验类型/维度一致，跨作者访问显式审计授权，不兼容存档坚持 *let it crash*）。
+- **洋葱覆写链（`HPR_CALL_BASE` / `HPR_CALLF_BASE`）**：从扩展指令延伸至游戏用户函数（`@TARGET`）与白名单引擎内建指令（链接期按需字节码改写保证零性能退化；`TRYCALLFORM`/`CALLFORM` 采用透明实参帧透传保留任意 `INT`/`STR`/`REF` 与 `CATCH` 语义）。
+- **中立签名原语与独立私有签发中心**：公开仓 `Hypera.Core` 复用 `.hep` v2 原生 FIPS 204 `ML-DSA-87` + `SHA-512` 暴露纯离线签名读写/验签接口；作者注册、命名空间绑定、服务端私钥签发、公钥目录与吊销列表（CRL）完全隔离至独立私有仓库。
+- **自定义 Config Schema**：支持 `int` / `bool` / `string` / `color` / `enum` / `secret`，宿主 UI 自动渲染配置面板，`secret` 隔离存储不随存档/日志泄露。
 
 #### 4. 外层宿主 `.hpx` 插件生态闭环与浏览器 `IGlyphRasterizer`
 - 在 `Hypera.Cli`、`Hypera.Packager`、`Hypera.Standalone`、`Hypera.Web.UI`（Server / MAUI / PWA）与 `Hypera.Wasm` 接入完整的 `.hpx` 插件发现、启用/排序持久化、内嵌打包（`plugins/`）与同名覆盖 UI/CLI 工作流。
@@ -169,5 +173,6 @@ flowchart LR
 ## 4. 配套文档
 
 - 引擎内部架构、二进制格式（`.heb` / `.hep` / `.hss` / `.hime` / `.hrp`）与渲染管线：[`docs/architecture.md`](architecture.md)
+- 原生插件（`.hpx`）与编译缓存架构决策记录（ADR）：[`docs/plugin-architecture-decisions.md`](plugin-architecture-decisions.md)
 - 官方 Emuera 配置项对齐收口清单：[`docs/config-loader-todo.md`](config-loader-todo.md)
 - 上游指令与特性覆盖目录：[`docs/upstream-catalog.md`](upstream-catalog.md)

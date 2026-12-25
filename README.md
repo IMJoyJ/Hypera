@@ -13,11 +13,12 @@
 
 ## 核心特性与架构亮点
 
-- **零全局可变状态（Zero `GlobalStatic`）**：所有变量表、角色表、控制台缓冲、随机数生成器（SFMT-19937）、图形句柄、自定义字体与音频状态严格隶属于单个 `EmueraEngine` 实例；同一进程可并发运行多个互不干扰的引擎实例，并零拷贝共享不可变的 `.heb` v4 编译产物 `BytecodeModule`（内部 `SharedFunctionBindingPlan` 与惰性 `StringComparison.Ordinal` `StringJumpTable` 哈希表均无锁共享）。
-- **严格多遍静态编译（4-Pass Compiler）与三档优化**：完整覆盖 Emuera / EM+EE / Emuera.NET 的 **304 条指令**、**270 个内置方法**与 **171 个内置变量**；内置三档 `BytecodeOptimizationProfile`（`debug-unoptimized` / 默认 `debug` / `release`）与显式高级开关；支持混合 Shift-JIS / UTF-8 / GB18030 自动编码识别、`*#*` 优先目录、`#DIM`/`#DIMS`（`CONST`/`SAVEDATA`/`CHARADATA`/`GLOBAL`/`DYNAMIC`/`REF`）、`_Rename.csv` / `_Replace.csv` / `*.erd` / `*.als` / `VarExt*.csv`，以及 `;!;`、`CompatiCALLNAME`、`CompatiRAND`、`SIF` 空行等 eramaker 兼容开关。
-- **高性能平坦 16 字节寄存器虚拟机（`.heb` v4）**：
-  - 运行期采用固定 16 字节 blittable `Instruction` 布局（177 个活跃操作码）与 `long[]` / `string[]` 双类型分离寄存器组实现零装箱执行；磁盘线格式默认采用 `AoS-Compact PC-rel` 紧凑编码、独立位置无关 `JumpTables`（稠密整数 / 有序稀疏整数 / 惰性 `Ordinal` 字符串表）、`MetaV4NoDup` 去重元数据、保序 `StringConstants` SoA Blob 与 SoA delta+ZigZag `SourceMap`。
-  - 内置 `ForInit`/`ForStep`、`RepeatInit`/`RepeatStep` 循环超指令与 `Span<T>` / `Vector<long>` SIMD 数组运算：**1,000,000 次紧密循环在 Release 下约 ~25 ms**。
+- **零全局可变状态（Zero `GlobalStatic`）**：所有变量表、角色表、控制台缓冲、随机数生成器（SFMT-19937）、图形句柄、自定义字体与音频状态严格隶属于单个 `EmueraEngine` 实例；同一进程可并发运行多个互不干扰的引擎实例，并零拷贝共享不可变的 `.heb` v5 编译产物 `BytecodeModule`（内部 `SharedFunctionBindingPlan` 与惰性 `StringComparison.Ordinal` `StringJumpTable` 哈希表均无锁共享）。
+- **严格多遍静态编译（4-Pass Compiler）与三档优化**：完整覆盖 Emuera / EM+EE / Emuera.NET 的 **304 条指令**、**270 个内置方法**与 **171 个内置变量**；内置三档 `BytecodeOptimizationProfile`（`debug-unoptimized` / 默认 `debug` / `release`）与显式高级开关；支持混合 Shift-JIS / UTF-8 / GB18030 自动编码识别、`*#*` 优先目录、`#DIM`/`#DIMS`（`CONST`/`SAVEDATA`/`CHARADATA`/`GLOBAL`/`DYNAMIC`/`REF`）、`_Rename.csv` / `_Replace.csv` / `*.erd` / `*.als` / `VarExt*.csv`，以及 `;!;`、`CompatiCALLNAME`、`CompatiRAND`、`SIF` 空行等 eramaker 兼容开关；支持可选内容寻址编译缓存（`ICompileCache` / `DirectoryCompileCache`）显著加速散装目录二次启动。
+- **高性能平坦 16 字节寄存器虚拟机（`.heb` v5）**：
+  - 运行期采用固定 16 字节 blittable `Instruction` 布局与 `long[]` / `string[]` 双类型分离寄存器组实现零装箱执行；磁盘线格式采用 `.heb` v5 最终可扩展格式（`FEAT`/`EXTI`/`FNAT` 扩展区段、`AoS-Compact PC-rel` 紧凑编码、独立位置无关 `JumpTables`、`MetaV4NoDup` 去重元数据、保序 `StringConstants` SoA Blob 与 SoA delta+ZigZag `SourceMap`）。
+  - 内置 `ForInit`/`ForStep`、`RepeatInit`/`RepeatStep` 循环超指令与 `Span<T>` / `Vector<long>` SIMD 数组运算，并经 JIT 内联优化与 `PCLMULQDQ` 硬件 CRC-32 加速，热循环与 `.hss` 快照序列化大幅提速。
+  - **跨平台原生 `.hpx` 插件与 `HPR_*` 画面/音频原语**：支持声明式纯 ERB 插件（`#HPR_INSTR`/`#HPR_FUNC`/`#HPR_FUNCS`/`#HPR_EXPORT` 及宿主 `DeclarePluginInstructions` 免声明兼容）、完全隔离的插件变量/画布/精灵/容器空间、`IGlyphRasterizer` 宿主缺字光栅化接口，以及 `HPR_OVERLAY` / `HPR_TEXT_OUTLINE` / `HPR_TEXT_BGCOLOR` / `HPR_LAYER_TRANSFORM` / `HPR_AUDIO_FADE` / `HPR_AUDIO_STATE` / `HPR_ENV_*` 全端特效原语。
   - **无栈协程挂起**：执行 `INPUT` / `ONEINPUT` / `TINPUT` / `BINPUT` / `INPUTMOUSEKEY` / `WAIT` / `AWAIT` 时零阻塞 OS 线程，立即返回 `EngineStepStatus.WaitingInput` 或 `Yielded`，并通过代数校验（`GenerationId`）安全过滤过期输入。
   - **惰性内存分配与写时复制撤销（CoW Undo）**：变量表、角色数组、符号表与精灵解码均按需惰性物化，配合有界 LRU 缓存降低大型工程内存占用与冷启动耗时；支持回合级写时复制快照回退（`TryUndo()`）。
 - **权威逻辑视口与 Skia + HarfBuzz 合成渲染**：
@@ -38,10 +39,10 @@
 
 ---
 
-## v4.0.0 升级提示与 HEB v4 编译优化
+## v6.0.0 升级提示与 HEB v5 最终稳定格式
 
 > [!IMPORTANT]
-> **破坏性升级说明（`.heb` v3 → v4）**：Hypera `v4.0.0` 将 `.heb` 字节码格式升级至 **v4**。旧版 v3 `.heb` 文件以及内含预编译 v3 `game.heb` 的 `.hep` 资源包在加载时会被清晰拒绝，**需要重新编译/重新打包**。原始 `.erb` / `.csv` 脚本与传统 `.sav` 存档保持兼容；`.hss` 即时存档的 SHA-256 模块指纹按字节码版本与优化档位隔离。
+> **字节码格式升级（`.heb` v5 最终扩展基线）**：Hypera `v6.0.0` 将 `.heb` 字节码格式升级至最终可扩展基线 **v5**（`BytecodeModuleHeader.LowestReadableVersion = 5`，未来引擎永久向前兼容所有 v5 文件，仅通过 `FEAT` / `EXTI` / `FNAT` 等扩展区段演进）。旧版无源码的预编译 `.heb`（v3/v4）或纯编译 `.hep` 需重新编译/打包；**若 `.hep` 内仍包含原始 `.erb` 源码，引擎会自动回退从源码重编并正常运行**。传统 `.sav` 存档保持兼容；`.hss` v1 即时存档及以之起点的 `.hrp` 回放需重新生成。
 
 ### 三档优化配置（`BytecodeOptimizationProfile`）
 
@@ -116,7 +117,7 @@
 | [`tests/Hypera.Libretro.Tests`](tests/Hypera.Libretro.Tests) | `net10.0` (xUnit) | `Hypera.Libretro` 帧渲染、手柄导航/虚拟鼠标、B 键长按跳过、三语 OSK/IME 弹窗、音频与 `.hss` 序列化回归测试 |
 | [`tests/Hypera.Wasm.Tests`](tests/Hypera.Wasm.Tests) | `net10.0` (xUnit) | `PagedReadOnlyStream` LRU/分页边界、`WasmRuntimeSession` / `WasmSessionRegistry` 挂载、Skia PNG/RGBA、增量存档、`.hss`/`.hrp`、修改器/Side Console/OSK 与二进制封包协议测试 |
 
-详细内部格式（`.heb` / `.hep` v1-v2 / `.hss` / `.hrp` 字节布局、指令编码与 Z-order 渲染管线）请参阅 [`docs/architecture.md`](docs/architecture.md)；未来版本规划与原生插件/标准库路线图请参阅 [`docs/Roadmap.md`](docs/Roadmap.md)。
+详细内部格式（`.heb` / `.hep` v1-v2 / `.hss` / `.hrp` 字节布局、指令编码与 Z-order 渲染管线）请参阅 [`docs/architecture.md`](docs/architecture.md)；原生插件与编译缓存架构决策请参阅 [`docs/plugin-architecture-decisions.md`](docs/plugin-architecture-decisions.md)；未来版本规划与路线图请参阅 [`docs/Roadmap.md`](docs/Roadmap.md)。
 
 ---
 

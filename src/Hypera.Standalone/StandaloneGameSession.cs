@@ -62,7 +62,8 @@ public sealed class StandaloneGameSession : IDisposable
         IProgress<GameLoadProgress>? progress = null,
         CancellationToken cancellationToken = default,
         HepReadOptions? hepReadOptions = null,
-        BytecodeReadOptions? bytecodeReadOptions = null)
+        BytecodeReadOptions? bytecodeReadOptions = null,
+        ICompileCache? compileCache = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (target.Kind == StandaloneTargetKind.None)
@@ -187,12 +188,18 @@ public sealed class StandaloneGameSession : IDisposable
             var audioMixer = new CrossPlatformAudioMixer(vfs, sampleRate: 48_000);
             owned.Add(audioMixer);
 
+            ICompileCache? effectiveCompileCache = compileCache
+                ?? (target.Kind is StandaloneTargetKind.Directory or StandaloneTargetKind.ZipArchive
+                    ? ResolveDefaultCompileCache()
+                    : null);
+
             var loadOptions = new HyperaGameLoadOptions
             {
                 SaveDirectory = target.SaveDirectory,
                 AudioBackend = audioMixer,
                 DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
                 UsePrebuiltBytecode = true,
+                CompileCache = effectiveCompileCache,
                 AutoStartSystemFlow = true,
                 IsDebugMode = isDebugMode,
                 Progress = progress,
@@ -214,7 +221,7 @@ public sealed class StandaloneGameSession : IDisposable
             host.Engine.AlwaysCaptureDebugPrint = true;
             host.Engine.RecordDiagnostic(
                 "INIT",
-                $"Session mounted: kind={target.Kind}, prebuilt={host.LoadedFromPrebuiltBytecode}, target='{target.Path}', overlay='{target.OverlayDirectory ?? "(none)"}', saveDir='{target.SaveDirectory}'",
+                $"Session mounted: kind={target.Kind}, prebuilt={host.LoadedFromPrebuiltBytecode}, compileCache={host.LoadedFromCompileCache}, target='{target.Path}', overlay='{target.OverlayDirectory ?? "(none)"}', saveDir='{target.SaveDirectory}'",
                 includeCallerLocation: false);
 
             PluginManager? pluginManager = null;
@@ -699,6 +706,38 @@ public sealed class StandaloneGameSession : IDisposable
     [DllImport("user32.dll", SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool DestroyIcon(IntPtr hIcon);
+
+    private static ICompileCache? ResolveDefaultCompileCache()
+    {
+        try
+        {
+            string? envOverride = Environment.GetEnvironmentVariable("HYPERA_COMPILE_CACHE_DIR");
+            if (!string.IsNullOrWhiteSpace(envOverride))
+            {
+                string trimmed = envOverride.Trim();
+                if (trimmed.Equals("off", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed.Equals("none", StringComparison.OrdinalIgnoreCase) ||
+                    trimmed == "0")
+                {
+                    return null;
+                }
+
+                return new DirectoryCompileCache(trimmed);
+            }
+
+            string localAppData = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+            if (string.IsNullOrWhiteSpace(localAppData))
+            {
+                return null;
+            }
+
+            return new DirectoryCompileCache(Path.Combine(localAppData, "Hypera", "compile-cache"));
+        }
+        catch
+        {
+            return null;
+        }
+    }
 
     public void Dispose()
     {
