@@ -1,4 +1,6 @@
 using System.Globalization;
+using System.Net;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.Json.Nodes;
 using Hypera.Plugins;
@@ -360,5 +362,168 @@ public sealed class CliPluginTests
         string path = Path.Combine(root, relativePath);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         File.WriteAllText(path, content);
+    }
+
+    [Fact]
+    public async Task PluginSubmitAndDownload_SendsIdempotencyKey_And_VerifiesPackageDigest()
+    {
+        string tempRoot = Path.Combine(Path.GetTempPath(), $"hypera-cli-submit-{Guid.NewGuid():N}");
+        Directory.CreateDirectory(tempRoot);
+        string hyperaDll = Path.Combine(SuiteTestProcessHelper.LocateHyperaCliOutputDirectory(), "hypera.dll");
+
+        // Pick an ephemeral localhost port
+        int port;
+        using (var probe = new TcpListener(IPAddress.Loopback, 0))
+        {
+            probe.Start();
+            port = ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
+
+        using var listener = new HttpListener();
+        string prefix = $"http://127.0.0.1:{port}/plugin-trust/";
+        listener.Prefixes.Add(prefix);
+        listener.Start();
+
+        try
+        {
+            string pluginDir = Path.Combine(tempRoot, "alice-demo");
+            WriteFile(pluginDir, "plugin.json", """
+                {
+                  "schema": 1,
+                  "id": "alice.submit.demo",
+                  "version": "1.0.0",
+                  "name": "Submit Demo",
+                  "engine": "6.0",
+                  "instructions": [
+                    { "name": "ALICE_SUB", "kind": "int", "handler": "ALICE_SUB" }
+                  ]
+                }
+                """);
+            WriteFile(pluginDir, "ERB/main.erb", "@ALICE_SUB\nRETURN 1\n");
+
+            PluginPackage unsignedPkg = PluginPackage.Open(pluginDir).Package!;
+            HepPqcKeyPair authorKey = HepPqcSigner.GenerateKeyPair();
+            byte[] signedBytes = PluginPackageWriter.ToSignedBytes(unsignedPkg, PluginSigner.FromKey(authorKey));
+            string digest = unsignedPkg.PackageDigest;
+
+            string? capturedAuth = null;
+            string? capturedIdem = null;
+            using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+
+            Task serverLoop = Task.Run(async () =>
+            {
+                while (!cts.IsCancellationRequested && listener.IsListening)
+                {
+                    HttpListenerContext ctx;
+                    try
+                    {
+                        ctx = await listener.GetContextAsync();
+                    }
+                    catch
+                    {
+                        break;
+                    }
+
+                    string path = ctx.Request.Url?.AbsolutePath ?? string.Empty;
+                    if (ctx.Request.HttpMethod == "POST" && path.EndsWith("/v1/submissions", StringComparison.Ordinal))
+                    {
+                        capturedAuth = ctx.Request.Headers["Authorization"];
+                        capturedIdem = ctx.Request.Headers["Idempotency-Key"];
+                        string json = $$"""
+                            {
+                              "submissionId": "SUB12345",
+                              "state": "signed",
+                              "pluginId": "alice.submit.demo",
+                              "version": "1.0.0",
+                              "packageDigest": "{{digest}}",
+                              "codeFingerprint": "{{unsignedPkg.Fingerprint}}",
+                              "problems": []
+                            }
+                            """;
+                        byte[] respBytes = Encoding.UTF8.GetBytes(json);
+                        ctx.Response.StatusCode = 202;
+                        ctx.Response.ContentType = "application/json";
+                        ctx.Response.ContentLength64 = respBytes.Length;
+                        await ctx.Response.OutputStream.WriteAsync(respBytes);
+                        ctx.Response.Close();
+                        continue;
+                    }
+
+                    if (ctx.Request.HttpMethod == "GET" && path.EndsWith("/v1/submissions/SUB12345", StringComparison.Ordinal))
+                    {
+                        string json = $$"""
+                            {
+                              "submissionId": "SUB12345",
+                              "state": "signed",
+                              "pluginId": "alice.submit.demo",
+                              "version": "1.0.0",
+                              "packageDigest": "{{digest}}",
+                              "codeFingerprint": "{{unsignedPkg.Fingerprint}}",
+                              "problems": []
+                            }
+                            """;
+                        byte[] respBytes = Encoding.UTF8.GetBytes(json);
+                        ctx.Response.StatusCode = 200;
+                        ctx.Response.ContentType = "application/json";
+                        ctx.Response.ContentLength64 = respBytes.Length;
+                        await ctx.Response.OutputStream.WriteAsync(respBytes);
+                        ctx.Response.Close();
+                        continue;
+                    }
+
+                    if (ctx.Request.HttpMethod == "GET" && path.EndsWith($"/v1/packages/{digest}", StringComparison.Ordinal))
+                    {
+                        ctx.Response.StatusCode = 200;
+                        ctx.Response.ContentType = "application/octet-stream";
+                        ctx.Response.ContentLength64 = signedBytes.Length;
+                        await ctx.Response.OutputStream.WriteAsync(signedBytes);
+                        ctx.Response.Close();
+                        continue;
+                    }
+
+                    ctx.Response.StatusCode = 404;
+                    ctx.Response.Close();
+                }
+            }, cts.Token);
+
+            string baseUrl = $"http://127.0.0.1:{port}/plugin-trust";
+            string outSigned = Path.Combine(tempRoot, "downloaded-signed.hpx");
+            string submitOut = SuiteTestProcessHelper.RunProcess(
+                "dotnet",
+                [hyperaDll, "plugin", "submit", pluginDir, "--trust-url", baseUrl, "--token", "hpc_author_test_token_123456", "-o", outSigned],
+                tempRoot);
+
+            Assert.Contains("Submission ID:  SUB12345", submitOut);
+            Assert.Equal("Bearer hpc_author_test_token_123456", capturedAuth);
+            Assert.False(string.IsNullOrWhiteSpace(capturedIdem));
+            Assert.True(File.Exists(outSigned));
+
+            PluginPackage downloaded = PluginPackage.Open(outSigned).Package!;
+            Assert.Equal(digest, downloaded.PackageDigest);
+            Assert.True(downloaded.VerifySignature(authorKey.PublicKey));
+
+            string statusOut = SuiteTestProcessHelper.RunProcess(
+                "dotnet",
+                [hyperaDll, "plugin", "submission", "SUB12345", "--trust-url", baseUrl, "--token", "hpc_author_test_token_123456"],
+                tempRoot);
+            Assert.Contains("State:          signed", statusOut);
+
+            string outDirect = Path.Combine(tempRoot, "direct-download.hpx");
+            string dlOut = SuiteTestProcessHelper.RunProcess(
+                "dotnet",
+                [hyperaDll, "plugin", "download", digest, "-o", outDirect, "--trust-url", baseUrl],
+                tempRoot);
+            Assert.Contains("Downloaded verified signed plugin", dlOut);
+            Assert.True(File.Exists(outDirect));
+
+            cts.Cancel();
+            listener.Stop();
+            await serverLoop;
+        }
+        finally
+        {
+            listener.Close();
+            SuiteTestProcessHelper.ForceDeleteDirectory(tempRoot);
+        }
     }
 }

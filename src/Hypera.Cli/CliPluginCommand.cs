@@ -54,6 +54,9 @@ internal static class CliPluginCommand
             "verify" => HandleVerify(subArgs),
             "list" => HandleList(subArgs),
             "trust-sync" => HandleTrustSync(subArgs),
+            "submit" => CliPluginTrustCommands.HandleSubmit(subArgs),
+            "submission" => CliPluginTrustCommands.HandleSubmissionStatus(subArgs),
+            "download" => CliPluginTrustCommands.HandleDownload(subArgs),
             _ => ReportUnknownSubcommand(sub),
         };
     }
@@ -1653,5 +1656,8 @@ internal static class CliPluginCommand
         Console.WriteLine("  hypera plugin verify <file.hpx> [--public-key <pub>] [--trust-bundle <json> --trust-root-key <root>...] [--trust-url <url|off>] [--sync-trust] [--no-default-trust] [--author-key <pub>...] [--require-verified]");
         Console.WriteLine("  hypera plugin list <game-target> [--plugins-dir <dir>]... [--no-shipped] [--plugin-settings <plugins.json>] [--trust-bundle ...] [--trust-url <url|off>] [--sync-trust] [--require-verified]");
         Console.WriteLine("  hypera plugin trust-sync [--trust-url <url>] [--trust-root-key <pub>...] [--trust-cache <dir>] [--force]  Sync the signed DSSE plugin trust bundle from the trust center");
+        Console.WriteLine("  hypera plugin submit <dir-or-hpx> [--trust-url <url>] [--token <bearer>] [--idempotency-key <key>] [-o <signed.hpx>] [--wait]  Submit a plugin package for signing");
+        Console.WriteLine("  hypera plugin submission <submissionId> [--trust-url <url>] [--token <bearer>]  Query a plugin submission's review/signing state");
+        Console.WriteLine("  hypera plugin download <packageDigest> -o <out.hpx> [--trust-url <url>]  Download and digest-verify a signed .hpx package");
     }
 }
