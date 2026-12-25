@@ -310,6 +310,9 @@ public partial class PlayStage
         _lastScaledW = 0;
         _lastScaledH = 0;
         _animationClock.Restart();
+        _sceneSnapshotLocalMs = 0;
+        _lastAnimatedAssetFetchMs = 0;
+        _wasOverlayTransitionActive = false;
 
         await TryJsVoidAsync("hyperaPlayer.stopAllAudio");
         await TryJsVoidAsync("hyperaPlayer.revokeAllAssets");
@@ -347,7 +350,7 @@ public partial class PlayStage
             RuntimeSessionRenderState? state = await SessionManager.GetSessionRenderStateAsync(
                 sessionId,
                 userId,
-                elapsedAnimationMs: _animationClock.ElapsedMilliseconds,
+                elapsedAnimationMs: 0,
                 afterAudioEventSequence: _audioSyncedSessionId == sessionId ? _lastAudioEventSeq : 0,
                 acknowledgeFrame: false);
 
@@ -372,6 +375,8 @@ public partial class PlayStage
             }
 
             _renderState = state;
+            _sceneSnapshotLocalMs = _animationClock.ElapsedMilliseconds;
+            _wasOverlayTransitionActive = state.Scene.HasActiveTransition(state.Scene.ElapsedAnimationMs);
             _activeSessionId = state.Summary.SessionId;
             _activeVersionId = state.Summary.VersionId;
             _activeLanguageCode = state.Summary.LanguageCode;

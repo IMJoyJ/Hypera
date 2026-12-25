@@ -141,6 +141,10 @@ public sealed partial class RuntimeSessionManager
                     MaxSpriteCacheBytes = 16L * 1024 * 1024,
                     HepReadOptions = hepReadOptions,
                     BytecodeReadOptions = bytecodeReadOptions,
+                    HostEnvironment = new HyperaEnvironment(
+                        _hostOptions.HostMode == PlatformHostMode.SingleUserLocalAdmin
+                            ? (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? "mobile" : "desktop")
+                            : "server"),
                 };
 
                 host = HyperaGameHost.LoadFromVfs(

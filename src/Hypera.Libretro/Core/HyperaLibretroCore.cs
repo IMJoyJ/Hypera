@@ -228,6 +228,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
                 MaxSpriteCacheBytes = (long)_options.SpriteCacheBudgetMb * 1024L * 1024L,
                 HepReadOptions = hepReadOptions,
                 BytecodeReadOptions = bytecodeReadOptions,
+                HostEnvironment = new HyperaEnvironment("libretro"),
             };
 
             HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(

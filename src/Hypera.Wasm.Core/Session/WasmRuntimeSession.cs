@@ -28,6 +28,7 @@ public sealed partial class WasmRuntimeSession : IDisposable
     private readonly InMemoryWritableStorage _writableStorage;
     private readonly IReadOnlyList<SessionFontDescriptor> _customFonts;
     private readonly VariableScanSession _scanner = new();
+    private readonly Stopwatch _animationClock = Stopwatch.StartNew();
     private readonly DateTime _createdAtUtc = DateTime.UtcNow;
 
     private long _frameSequence;
@@ -158,6 +159,7 @@ public sealed partial class WasmRuntimeSession : IDisposable
                 MaxSpriteCacheBytes = Math.Max(4L * 1024 * 1024, opts.MaxSpriteCacheBytes),
                 HepReadOptions = BuildHepReadOptions(opts),
                 BytecodeReadOptions = BuildBytecodeReadOptions(opts),
+                HostEnvironment = new HyperaEnvironment("browser"),
             };
 
             HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, ownsVfs, loadOptions);
@@ -407,6 +409,7 @@ public sealed partial class WasmRuntimeSession : IDisposable
         while (remaining > 0)
         {
             int slice = Math.Min(WasmSessionOptions.DefaultStepSliceInstructions, remaining);
+            engine.ElapsedAnimationMs = _animationClock.ElapsedMilliseconds;
             EngineStepStatus status = engine.Step(slice);
             int executed = Math.Max(1, engine.LastStepInstructionCount);
 

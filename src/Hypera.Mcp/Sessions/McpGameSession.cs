@@ -195,6 +195,7 @@ public sealed partial class McpGameSession : IDisposable
                 AutoStartSystemFlow = true,
                 HepReadOptions = packageCache.CreateHepReadOptions(effectiveAllowLarge),
                 BytecodeReadOptions = packageCache.CreateBytecodeReadOptions(effectiveAllowLarge),
+                HostEnvironment = new HyperaEnvironment("tool"),
             };
 
             host = HyperaGameHost.LoadFromVfs(

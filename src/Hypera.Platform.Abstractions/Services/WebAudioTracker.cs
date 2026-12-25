@@ -21,7 +21,8 @@ public sealed record WebAudioEvent(
     string? VirtualPath,
     int Volume,
     bool IsLooping,
-    AudioContainerFormat Format);
+    AudioContainerFormat Format,
+    int DurationMs = 0);
 
 public sealed record WebAudioStateSnapshot(
     AudioChannelSnapshot Bgm,
@@ -97,10 +98,14 @@ public sealed class WebAudioTracker : IAudioBackend
         }
     }
 
-    public void SetSoundEffectVolume(int channelIndex, int volume)
+    public void SetSoundEffectVolume(int channelIndex, int volume) =>
+        FadeSoundEffectVolume(channelIndex, volume, durationMs: 0);
+
+    public void FadeSoundEffectVolume(int channelIndex, int volume, int durationMs)
     {
         ValidateChannel(channelIndex);
         int clamped = NullAudioBackend.ClampVolume(volume);
+        int clampedDuration = Math.Max(0, durationMs);
 
         lock (_sync)
         {
@@ -113,7 +118,8 @@ public sealed class WebAudioTracker : IAudioBackend
                 current.VirtualPath,
                 clamped,
                 current.IsLooping,
-                NullAudioBackend.DetectFormatFromPath(current.VirtualPath));
+                NullAudioBackend.DetectFormatFromPath(current.VirtualPath),
+                clampedDuration);
         }
     }
 
@@ -153,9 +159,13 @@ public sealed class WebAudioTracker : IAudioBackend
         }
     }
 
-    public void SetBgmVolume(int volume)
+    public void SetBgmVolume(int volume) =>
+        FadeBgmVolume(volume, durationMs: 0);
+
+    public void FadeBgmVolume(int volume, int durationMs)
     {
         int clamped = NullAudioBackend.ClampVolume(volume);
+        int clampedDuration = Math.Max(0, durationMs);
         lock (_sync)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
@@ -166,7 +176,8 @@ public sealed class WebAudioTracker : IAudioBackend
                 _bgm.VirtualPath,
                 clamped,
                 _bgm.IsLooping,
-                NullAudioBackend.DetectFormatFromPath(_bgm.VirtualPath));
+                NullAudioBackend.DetectFormatFromPath(_bgm.VirtualPath),
+                clampedDuration);
         }
     }
 
@@ -211,10 +222,11 @@ public sealed class WebAudioTracker : IAudioBackend
         string? virtualPath,
         int volume,
         bool isLooping,
-        AudioContainerFormat format)
+        AudioContainerFormat format,
+        int durationMs = 0)
     {
         long seq = ++_sequence;
-        _events.Add(new WebAudioEvent(seq, kind, channelIndex, virtualPath, volume, isLooping, format));
+        _events.Add(new WebAudioEvent(seq, kind, channelIndex, virtualPath, volume, isLooping, format, durationMs));
         if (_events.Count > MaxRetainedEvents)
         {
             _events.RemoveRange(0, _events.Count - MaxRetainedEvents);

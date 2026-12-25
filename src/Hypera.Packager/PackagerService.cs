@@ -128,7 +128,9 @@ public static class PackagerService
             long uncompressedHebBytes = 0L;
             if (hasBytecode)
             {
-                byte[] raw = BytecodeSerializer.Serialize(compileResult.Module);
+                byte[] raw = BytecodeSerializer.Serialize(
+                    compileResult.Module,
+                    options: new BytecodeReadOptions { SoftLimitApprovalCallback = static _ => true });
                 if (raw.Length > 0)
                 {
                     prebuiltBytes = raw;

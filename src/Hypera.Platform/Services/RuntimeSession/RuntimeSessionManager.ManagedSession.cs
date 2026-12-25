@@ -17,6 +17,7 @@ public sealed partial class RuntimeSessionManager
         private readonly PluginManager? _pluginManager;
         private readonly string? _extractedPluginsDir;
         private readonly TimeSpan _stepWallClockTimeout;
+        private readonly Stopwatch _animationClock = Stopwatch.StartNew();
         private readonly object _signalSync = new();
         private readonly List<SessionFrameSubscription> _subscriptions = [];
 
@@ -99,6 +100,7 @@ public sealed partial class RuntimeSessionManager
         public TurnYieldDetector YieldDetector { get; }
         public IReadOnlyList<SessionFontDescriptor> CustomFonts { get; }
         public DateTime CreatedAtUtc { get; }
+        public long ElapsedAnimationMs => _animationClock.ElapsedMilliseconds;
         public bool AutoRollbackOnError { get; }
         public int MaxStepInstructionsPerTurn { get; set; }
         public SemaphoreSlim Gate { get; } = new(1, 1);

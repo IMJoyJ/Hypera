@@ -138,30 +138,44 @@ public sealed class PackageLimitsAndV4Tests
         string legacyHebPath = tmp.Combine("legacy_v3.heb");
         File.WriteAllBytes(legacyHebPath, legacyV3Bytes);
 
-        // 2. .hep embedding legacy .heb v3
+        // 2. Compiled-only .hep embedding legacy .heb v3 (no ERB source to fall back to)
         string gameDir = SyntheticGameBuilder.CreateGameDirectory(tmp, "legacy_src", MinimalTitleErb);
-        string legacyHepPath = tmp.Combine("legacy_v3.hep");
-        HepPackageWriter.PackDirectory(gameDir, legacyHepPath, prebuiltBytecode: legacyV3Bytes);
+        string legacyHepCompiledOnlyPath = tmp.Combine("legacy_v3_compiled_only.hep");
+        HepPackageWriter.PackDirectory(
+            gameDir,
+            legacyHepCompiledOnlyPath,
+            prebuiltBytecode: legacyV3Bytes,
+            includeFileFilter: static rel => !rel.EndsWith(".erb", StringComparison.OrdinalIgnoreCase) &&
+                                             !rel.EndsWith(".erh", StringComparison.OrdinalIgnoreCase));
+
+        // 3. Source-bearing .hep embedding legacy .heb v3 (v6 auto-recompiles from source)
+        string legacyHepWithSourcePath = tmp.Combine("legacy_v3_with_src.hep");
+        HepPackageWriter.PackDirectory(gameDir, legacyHepWithSourcePath, prebuiltBytecode: legacyV3Bytes);
 
         await using var manager = new McpSessionManager();
         var tools = new GameSessionTools(manager);
 
+        string expectedVer = $"expected=v{BytecodeModuleHeader.CurrentVersion}";
         CallToolResult hebResult = await tools.LoadHepAsync(legacyHebPath);
         Assert.True(hebResult.IsError);
         string hebText = ExtractToolText(hebResult);
         Assert.Contains($"[ERROR code={McpErrorCodes.LegacyBytecodeVersion}]", hebText, StringComparison.Ordinal);
         Assert.Contains("found=v3", hebText, StringComparison.Ordinal);
-        Assert.Contains("expected=v4", hebText, StringComparison.Ordinal);
+        Assert.Contains(expectedVer, hebText, StringComparison.Ordinal);
         Assert.Contains("Recompile", hebText, StringComparison.OrdinalIgnoreCase);
 
-        CallToolResult hepResult = await tools.LoadHepAsync(legacyHepPath);
+        CallToolResult hepResult = await tools.LoadHepAsync(legacyHepCompiledOnlyPath);
         Assert.True(hepResult.IsError);
         string hepText = ExtractToolText(hepResult);
         Assert.Contains($"[ERROR code={McpErrorCodes.LegacyBytecodeVersion}]", hepText, StringComparison.Ordinal);
         Assert.Contains("found=v3", hepText, StringComparison.Ordinal);
-        Assert.Contains("expected=v4", hepText, StringComparison.Ordinal);
+        Assert.Contains(expectedVer, hepText, StringComparison.Ordinal);
         Assert.Contains("Recompile", hepText, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(0, manager.ActiveSessionCount);
+
+        CallToolResult fallbackResult = await tools.LoadHepAsync(legacyHepWithSourcePath);
+        Assert.False(fallbackResult.IsError);
+        Assert.Equal(1, manager.ActiveSessionCount);
     }
 
     private static byte[] CreateSyntheticLegacyHebV3Header()

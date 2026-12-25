@@ -3,6 +3,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Hypera.Bytecode;
+using Hypera.Persistence;
 using Hypera.Platform.Domain;
 using Hypera.VirtualFs;
 
@@ -489,6 +490,13 @@ public static class ResourceLimitMessageFormatter
             return false;
         }
 
+        if (message.Contains("needs a newer Hypera", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("newer Hypera is required", StringComparison.OrdinalIgnoreCase) ||
+            message.Contains("Update to a newer version of Hypera", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
         return (message.Contains("HEB", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains(".heb", StringComparison.OrdinalIgnoreCase) ||
                 message.Contains("bytecode", StringComparison.OrdinalIgnoreCase)) &&
@@ -500,6 +508,12 @@ public static class ResourceLimitMessageFormatter
     public static string FormatInvalidDataMessage(InvalidDataException exception)
     {
         ArgumentNullException.ThrowIfNull(exception);
+        if (BytecodeCompatibilityException.Find(exception) is { } compat &&
+            compat.Reason != BytecodeIncompatibility.VersionTooOld)
+        {
+            return exception.Message;
+        }
+
         if (IsLegacyBytecodeVersionMessage(exception.Message) &&
             !exception.Message.Contains("recompile", StringComparison.OrdinalIgnoreCase))
         {
@@ -511,7 +525,7 @@ public static class ResourceLimitMessageFormatter
 
     /// <summary>
     /// Sequentially inspects the first 28 bytes of embedded prebuilt bytecode (no seeking) to fail fast
-    /// with an actionable HEB v4 upgrade message when importing a prebuilt legacy v3 <c>.hep</c> package.
+    /// with an actionable upgrade message when importing a prebuilt incompatible <c>.hep</c> package.
     /// </summary>
     public static void ValidatePrebuiltBytecodeHeader(IVirtualFileSystem hepVfs, string bytecodeVirtualPath)
     {
@@ -549,10 +563,16 @@ public static class ResourceLimitMessageFormatter
                 $"Prebuilt bytecode '{bytecodeVirtualPath}' has an invalid magic header (0x{magic:X8}). Recompile or repack this package.");
         }
 
-        if (version != BytecodeModuleHeader.CurrentVersion)
+        if (version < BytecodeModuleHeader.LowestReadableVersion || version > BytecodeModuleHeader.CurrentVersion)
         {
+            string supportedRange = BytecodeModuleHeader.LowestReadableVersion == BytecodeModuleHeader.CurrentVersion
+                ? $"HEB v{BytecodeModuleHeader.CurrentVersion}"
+                : $"HEB v{BytecodeModuleHeader.LowestReadableVersion}–v{BytecodeModuleHeader.CurrentVersion}";
+            string hint = version < BytecodeModuleHeader.LowestReadableVersion
+                ? $"Recompile or repack the package for HEB v{BytecodeModuleHeader.CurrentVersion}."
+                : "Update to a newer version of Hypera to open this package.";
             throw new InvalidDataException(
-                $"Prebuilt bytecode '{bytecodeVirtualPath}' uses unsupported HEB v{version} (this runtime requires HEB v{BytecodeModuleHeader.CurrentVersion}). Recompile or repack the package with Hypera v4.");
+                $"Prebuilt bytecode '{bytecodeVirtualPath}' uses unsupported HEB v{version} (this runtime reads {supportedRange}). {hint}");
         }
 
         if ((flags & ~(ushort)BytecodeModuleFlags.KnownMask) != 0)

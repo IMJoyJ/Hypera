@@ -15,16 +15,55 @@
         audio: null,
         volume: 100,
         objectUrl: null,
-        ownedUrl: false
+        ownedUrl: false,
+        fadeRaf: 0
     }));
     const bgmChannel = {
         audio: null,
         volume: 100,
         objectUrl: null,
-        ownedUrl: false
+        ownedUrl: false,
+        fadeRaf: 0
     };
     let masterMuted = false;
     let masterVolume = 100;
+
+    function cancelChannelFade(ch) {
+        if (ch.fadeRaf) {
+            cancelAnimationFrame(ch.fadeRaf);
+            ch.fadeRaf = 0;
+        }
+    }
+
+    function setChannelVolume(ch, targetVolume, durationMs) {
+        cancelChannelFade(ch);
+        const target = Math.max(0, Math.min(100, typeof targetVolume === "number" ? targetVolume : 100));
+        const dur = typeof durationMs === "number" && durationMs > 0 ? durationMs : 0;
+        if (dur <= 0 || !ch.audio) {
+            ch.volume = target;
+            applyVolumes();
+            return;
+        }
+
+        const startVol = ch.volume;
+        const startTime = performance.now();
+        const step = (now) => {
+            if (!ch.audio) {
+                ch.fadeRaf = 0;
+                return;
+            }
+            const t = Math.max(0, Math.min(1, (now - startTime) / dur));
+            ch.volume = startVol + (target - startVol) * t;
+            ch.audio.volume = effectiveGain(ch.volume);
+            if (t < 1) {
+                ch.fadeRaf = requestAnimationFrame(step);
+            } else {
+                ch.volume = target;
+                ch.fadeRaf = 0;
+            }
+        };
+        ch.fadeRaf = requestAnimationFrame(step);
+    }
 
     function effectiveGain(channelVolume) {
         if (masterMuted) {
@@ -48,6 +87,7 @@
     }
 
     function stopChannelState(ch) {
+        cancelChannelFade(ch);
         if (ch.audio) {
             try {
                 ch.audio.pause();
@@ -418,12 +458,11 @@
             }
         },
 
-        setSeVolume(channelIndex, volume) {
+        setSeVolume(channelIndex, volume, durationMs) {
             if (channelIndex < 0 || channelIndex >= seChannels.length) {
                 return;
             }
-            seChannels[channelIndex].volume = volume;
-            applyVolumes();
+            setChannelVolume(seChannels[channelIndex], volume, durationMs);
         },
 
         async playBgmFromStream(mimeType, streamRef, volume, loop) {
@@ -444,9 +483,8 @@
             stopChannelState(bgmChannel);
         },
 
-        setBgmVolume(volume) {
-            bgmChannel.volume = volume;
-            applyVolumes();
+        setBgmVolume(volume, durationMs) {
+            setChannelVolume(bgmChannel, volume, durationMs);
         },
 
         setMasterMuted(muted) {

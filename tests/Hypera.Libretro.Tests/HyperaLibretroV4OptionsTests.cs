@@ -164,32 +164,40 @@ public sealed class HyperaLibretroV4OptionsTests
         using var core = new HyperaLibretroCore(host);
         core.Initialize();
 
+        string expectedHeb = $"HEB v{BytecodeModuleHeader.CurrentVersion}";
         Assert.False(core.LoadGame(legacyHebPath));
         Assert.False(core.IsGameLoaded);
         Assert.Contains(
             host.Logs,
-            static entry => entry.Level == LibretroAbi.LogError &&
+            entry => entry.Level == LibretroAbi.LogError &&
                 entry.Message.Contains("v3", StringComparison.OrdinalIgnoreCase) &&
-                entry.Message.Contains("HEB v4", StringComparison.OrdinalIgnoreCase) &&
+                entry.Message.Contains(expectedHeb, StringComparison.OrdinalIgnoreCase) &&
                 entry.Message.Contains("recompile", StringComparison.OrdinalIgnoreCase));
         Assert.Contains(
             host.OsdMessages,
-            static osd => osd.Level == LibretroAbi.LogError &&
+            osd => osd.Level == LibretroAbi.LogError &&
                 osd.Message.Contains("HEB v3", StringComparison.OrdinalIgnoreCase) &&
-                osd.Message.Contains("HEB v4", StringComparison.OrdinalIgnoreCase));
+                osd.Message.Contains(expectedHeb, StringComparison.OrdinalIgnoreCase));
 
-        // 2. .hep archive embedding legacy .heb v3
-        string legacyHepPath = ws.CreateHepWithCustomPrebuilt("legacy_embedded_v3", legacyV3Bytes);
+        // 2. Compiled-only .hep archive embedding legacy .heb v3 (no ERB source to recompile)
+        string legacyHepCompiledOnlyPath = ws.CreateHepWithCustomPrebuilt("legacy_embedded_v3_compiled_only", legacyV3Bytes, includeErbSource: false);
         host.Logs.Clear();
         host.OsdMessages.Clear();
 
-        Assert.False(core.LoadGame(legacyHepPath));
+        Assert.False(core.LoadGame(legacyHepCompiledOnlyPath));
         Assert.False(core.IsGameLoaded);
         Assert.Contains(
             host.Logs,
-            static entry => entry.Level == LibretroAbi.LogError &&
+            entry => entry.Level == LibretroAbi.LogError &&
                 entry.Message.Contains("v3", StringComparison.OrdinalIgnoreCase) &&
-                entry.Message.Contains("HEB v4", StringComparison.OrdinalIgnoreCase));
+                entry.Message.Contains(expectedHeb, StringComparison.OrdinalIgnoreCase));
+
+        // 3. Source-bearing .hep embedding legacy .heb v3 falls back to compiling ERB source cleanly in v6
+        string legacyHepWithSourcePath = ws.CreateHepWithCustomPrebuilt("legacy_embedded_v3_with_src", legacyV3Bytes, includeErbSource: true);
+        host.Logs.Clear();
+        host.OsdMessages.Clear();
+        Assert.True(core.LoadGame(legacyHepWithSourcePath));
+        Assert.True(core.IsGameLoaded);
     }
 
     private static byte[] CreateSyntheticLegacyHebV3Header()
@@ -233,11 +241,15 @@ public sealed class HyperaLibretroV4OptionsTests
             return hepPath;
         }
 
-        public string CreateHepWithCustomPrebuilt(string name, byte[] prebuiltBytes)
+        public string CreateHepWithCustomPrebuilt(string name, byte[] prebuiltBytes, bool includeErbSource = true)
         {
             string gameDir = CreateSourceDir(name);
             string hepPath = Path.Combine(RootDir, $"{name}.hep");
-            HepPackageWriter.PackDirectory(gameDir, hepPath, prebuiltBytecode: prebuiltBytes);
+            Func<string, bool>? filter = includeErbSource
+                ? null
+                : static rel => !rel.EndsWith(".erb", StringComparison.OrdinalIgnoreCase) &&
+                                !rel.EndsWith(".erh", StringComparison.OrdinalIgnoreCase);
+            HepPackageWriter.PackDirectory(gameDir, hepPath, prebuiltBytecode: prebuiltBytes, includeFileFilter: filter);
             return hepPath;
         }
 

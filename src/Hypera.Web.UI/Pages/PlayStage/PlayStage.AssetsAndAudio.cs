@@ -92,7 +92,7 @@ public partial class PlayStage
             }
         }
 
-        long elapsedMs = _animationClock.ElapsedMilliseconds;
+        long elapsedMs = GetCurrentSceneElapsedMs();
         foreach (string key in keysToLoad)
         {
             bool isDirectGraphics = key.StartsWith("g:", StringComparison.OrdinalIgnoreCase)
@@ -232,7 +232,7 @@ public partial class PlayStage
                 break;
 
             case WebAudioEventKind.SetBgmVolume:
-                await TryJsVoidAsync("hyperaPlayer.setBgmVolume", ev.Volume);
+                await TryJsVoidAsync("hyperaPlayer.setBgmVolume", ev.Volume, ev.DurationMs);
                 break;
 
             case WebAudioEventKind.PlaySoundEffect when !string.IsNullOrWhiteSpace(ev.VirtualPath):
@@ -255,7 +255,7 @@ public partial class PlayStage
                 break;
 
             case WebAudioEventKind.SetSoundEffectVolume:
-                await TryJsVoidAsync("hyperaPlayer.setSeVolume", ev.ChannelIndex, ev.Volume);
+                await TryJsVoidAsync("hyperaPlayer.setSeVolume", ev.ChannelIndex, ev.Volume, ev.DurationMs);
                 break;
         }
     }
@@ -326,9 +326,22 @@ public partial class PlayStage
         return false;
     }
 
+    private long GetCurrentSceneElapsedMs() =>
+        _renderState is null
+            ? _animationClock.ElapsedMilliseconds
+            : _renderState.Scene.ElapsedAnimationMs + Math.Max(0L, _animationClock.ElapsedMilliseconds - _sceneSnapshotLocalMs);
+
+    private string? GetActiveOverlayCss() =>
+        _renderState is null ? null : FormatOverlayCss(_renderState.Scene, GetCurrentSceneElapsedMs());
+
+    private bool HasActiveOverlayTransition() =>
+        _renderState?.Scene.HasActiveTransition(GetCurrentSceneElapsedMs()) == true;
+
     private void UpdateAnimationLoop()
     {
-        if (!HasVisibleAnimatedAssets())
+        bool hasAnimated = HasVisibleAnimatedAssets();
+        bool hasTransition = HasActiveOverlayTransition();
+        if (!hasAnimated && !hasTransition && !_wasOverlayTransitionActive)
         {
             StopAnimationLoop();
             return;
@@ -345,7 +358,7 @@ public partial class PlayStage
         {
             try
             {
-                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(100));
+                using var timer = new PeriodicTimer(TimeSpan.FromMilliseconds(33));
                 while (await timer.WaitForNextTickAsync(ct))
                 {
                     await InvokeAsync(RefreshAnimatedAssetsAsync);
@@ -397,22 +410,40 @@ public partial class PlayStage
             }
         }
 
-        if (animatedKeys.Count == 0)
+        bool hasTransition = HasActiveOverlayTransition();
+        if (animatedKeys.Count == 0 && !hasTransition && !_wasOverlayTransitionActive)
         {
             StopAnimationLoop();
             return;
         }
 
-        Guid sid = _renderState.Summary.SessionId;
-        Guid uid = Ui.CurrentUser!.Id;
-        long elapsedMs = _animationClock.ElapsedMilliseconds;
-
-        foreach (string key in animatedKeys)
+        bool needsRender = hasTransition || _wasOverlayTransitionActive;
+        long localNow = _animationClock.ElapsedMilliseconds;
+        if (animatedKeys.Count > 0 && localNow - _lastAnimatedAssetFetchMs >= 100)
         {
-            await FetchAndRegisterAssetAsync(sid, uid, key, elapsedMs);
+            _lastAnimatedAssetFetchMs = localNow;
+            Guid sid = _renderState.Summary.SessionId;
+            Guid uid = Ui.CurrentUser!.Id;
+            long elapsedMs = GetCurrentSceneElapsedMs();
+
+            foreach (string key in animatedKeys)
+            {
+                await FetchAndRegisterAssetAsync(sid, uid, key, elapsedMs);
+            }
+
+            needsRender = true;
         }
 
-        StateHasChanged();
+        _wasOverlayTransitionActive = hasTransition;
+        if (needsRender)
+        {
+            StateHasChanged();
+        }
+
+        if (animatedKeys.Count == 0 && !hasTransition)
+        {
+            StopAnimationLoop();
+        }
     }
 
     private void StopAnimationLoop()

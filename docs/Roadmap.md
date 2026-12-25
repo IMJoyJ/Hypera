@@ -23,12 +23,12 @@ Hypera 的目标不仅是“更快的 Emuera 兼容实现”，而是面向文�
 flowchart LR
     A["Phase A (v4.1)<br/>修改器 / Side Console / SkSL 滤镜"] --> B["Phase B (v4.2–v4.3)<br/>Replay 事件流 / ConfigLoader 全对齐"]
     B --> C["Phase C (v5.0)<br/>统一 WASM 运行时与 Web.UI 多端收敛"]
-    C --> D["Phase D (v6.0)<br/>VM 异步 / Capability 沙盒 / HPR_* 标准库"]
-    D --> E["Phase E (v6.1)<br/>原生插件平台 (Hook + 语法扩展 + Config)"]
+    C --> D["Phase D (v6.0)<br/>HEB v5 最终格式 / HPR_* 原语 / .hpx 声明式插件与提速"]
+    D --> E["Phase E (v6.1)<br/>VM 异步 / Capability 沙盒 / 运行期 Hook / 宿主插件 UI"]
     E --> F["Phase F (v6.2+)<br/>兼容插件与 LLM / TTS / 联机示范生态"]
 ```
 
-> **ABI 节奏原则**：Phase A、Phase B（含 `v4.3` `ConfigLoader` 收口）以及 **Phase C（`v5.0` WASM 统一方向）** 均保持 `.heb` v4 字节码格式 100% 兼容，现有 `.hep` v2 / `.heb` v4 / `.hss` / `.hrp` 可零重编译直接跨桌面与浏览器 WASM 端运行；破坏性 VM 状态与字节码演进（`.heb` v5）整体收束到 **`v6.0`（Phase D）**，避免连续多个大版本碎片化。
+> **ABI 节奏原则**：Phase A、Phase B（含 `v4.3` `ConfigLoader` 收口）以及 **Phase C（`v5.0` WASM 统一方向）** 均保持 `.heb` v4 字节码格式 100% 兼容；**Phase D（`v6.0`）** 落地最终稳定版 **`.heb` v5** 可扩展格式（`BytecodeModuleHeader.LowestReadableVersion = 5`，未来引擎永久向前兼容所有 v5 文件，仅通过可选/必选扩展区段 `FEAT` / `EXTI` / `FNAT`、枚举追加与特性名演进，不再破坏旧包），同时 `.hep` 若仍附带 ERB 源码则在遇到旧版字节码时自动重编回退。
 
 ---
 
@@ -101,28 +101,43 @@ flowchart LR
 
 ---
 
-### Phase D (`v6.0`) — VM 异步原语、Capability 安全沙盒与 `HPR_*` 标准库（`.heb` v5）
+### Phase D (`v6.0` — 内核已落地，外层宿主持续补齐) — `.heb` v5 最终稳定格式、`HPR_*` 画面/音频原语、`.hpx` 声明式原生插件平台与核心性能优化
 
-将 Hypera VM 从封闭单机脚本机升级为**可异步挂起、具备最小权限沙盒与现代标准库原语的可编程运行时**（集中承载 `.heb` v5 升级）：
+将 `Hypera.Core` 演进为长期稳定的最终字节码 ABI 与全平台零本地代码插件底座，同时完成核心渲染、持久化与 VM 性能代际提升：
 
-#### 1. 命名空间约定
-- 所有 Hypera 独有内置指令、表达式方法与系统符号统一以 **`HPR_`** 开头，彻底避免与官方 Emuera / EM+EE 或社区魔改指令冲突。
-- 二级功能前缀规划：
-  - `HPR_TASK_*`：异步任务句柄、等待、轮询、取消与超时
-  - `HPR_HTTP_*` / `HPR_WS_*`：HTTP 请求、SSE 流式读取与 WebSocket 双工通信
-  - `HPR_JSON_*` / `HPR_B64_*` / `HPR_HASH_*` / `HPR_URL_*`：现代数据编码与序列化
-  - `HPR_FS_*` / `HPR_KV_*`：插件隔离沙盒存储与键值持久化
-  - `HPR_CFG_*`：插件自定义配置读取与状态查询
-  - `HPR_PRINT_STREAM_*`：流式增量文本输出与局部刷新
-  - `HPR_TEXT_*` / `HPR_LAYER_*` / `HPR_OVERLAY_*` / `HPR_AUDIO_*`：正交渲染、图层特效与音频控制原语
-  - `HPR_CALL_BASE` / `HPR_CALLF_BASE`：运行期 Hook 链式基类调用
+#### 1. `.heb` v5 最终可扩展字节码格式与 ABI 冻结
+- 冻结 `.heb` 核心枚举并引入可扩展区段区（`FEAT` 所需特性名、`EXTI` 扩展指令导入签名、`FNAT` 导出/体省略函数属性），新增 `CallExtension` / `LoadByRefTarget` 指令码。
+- `BytecodeModuleHeader.LowestReadableVersion = 5` 作为永久基线；无法读取时抛出包装 `BytecodeCompatibilityException` 的 `InvalidDataException`，明确区分过旧版本（需重打）、过新版本、缺失特性或未知必选区段。
+- 内置样本语料库（`HebCorpus` / `MasterSaves`）固化回归基线；线性时间完整字节码校验器与 `.sav`/`.hss` 损坏预检确保失败前零污染运行态。
 
-#### 2. 无栈异步状态机
+#### 2. `HPR_*` 正交屏幕、音频与环境标准原语
+- 所有 Hypera 独有内置指令、表达式函数与系统变量统一以 **`HPR_`** 开头，彻底避免与官方 Emuera / EM+EE 或社区魔改指令冲突：
+  - **屏幕与文字特效**：`HPR_OVERLAY color, opacity, ms`（基于 `ConsoleScene.ElapsedAnimationMs` 时钟的平滑全屏遮罩淡变）、`HPR_TEXT_OUTLINE color, width`（0–16 px 字体描边，不改变字宽）、`HPR_TEXT_BGCOLOR color, opacity`（文字背景底色）、`HPR_LAYER_TRANSFORM depth, x, y, scale, degrees, opacity`（背景图层平移/缩放/旋转/透明度变换）；
+  - **音频控制**：`HPR_AUDIO_FADE channel, volume, ms`（BGM/SE 通道平滑淡变）、`HPR_AUDIO_STATE(channel)`（回放状态查询，接入确定性边界）；
+  - **插件与宿主探测**：`HPR_HASINSTR("NAME")`、`HPR_ARGCOUNT()`、`HPR_ENV_HOST`（`desktop`/`server`/`browser`/`libretro`/`mobile`/`cli`/`tool`）、`HPR_ENV_PLUGINS`、`HPR_ENV_NETWORK`。
+- 外层多端渲染同步落地：Skia 桌面宿主（WinForms / WPF）、`Hypera.Web.UI` DOM 舞台（含 CSS 变换/描边/底色、本地无 RPC 遮罩渐变与 WebAudio 淡变）以及 `Hypera.Wasm.Core` / `@hypera/wasm` SDK 全链路打通。
+
+#### 3. `.hpx` 声明式原生插件平台（编译期声明 + 链接期解析 + 对象隔离）
+- **纯 ERB 跨平台插件**：插件无需 C# 或本地二进制，仅包含 `plugin.json` Manifest 与 ERB 处理函数，同一插件包可在桌面、WASM、移动端与 Libretro 全端一致运行。
+- **编译期声明与导出**：游戏通过 ERH 中的 `#HPR_INSTR` / `#HPR_FUNC` / `#HPR_FUNCS` 声明扩展指令与函数（支持 `INT`/`STR`/`REF`/`REFS`/`FORM`/可选参 `?`/变长 `...` 与指令分组 `"group"`），通过 `#HPR_EXPORT` 保留仅由插件 `TRYCALL` 调用的导出函数。
+- **链接器、策略与完全对象隔离**：内核提供 `PluginCatalog` / `PluginSelection` / `PluginPolicy`（支持 `AllowShipped` 服务端开关）/ `PluginPackageWriter`；插件与主游戏拥有完全隔离的变量、函数、画布（Graphics）、精灵（Sprite）、Map、XML 与 DataTable 空间，并具备资源上限与失败降级隔离（坏插件单独跳过不影响游戏启动）。
+
+#### 4. `IGlyphRasterizer` 宿主缺字光栅化与全栈性能优化
+- 引入 `IGlyphRasterizer` 接口（16 MiB LRU `Alpha8` 掩码缓存、与 `STRLENS` 严格一致的半/全角宽度表、失败自动回退与非轴对齐矩阵安全绘制），允许任意宿主（含浏览器 WASM Canvas）按需渲染系统字体缺失的字符/Emoji。
+- 核心性能与内存硬化：拆分 VM 主分发循环重新吃满 .NET JIT 内联（热循环最高提速 **3.4x**、较旧版快 **2.1x**）、编译期词法分析复用 token 列表（大型游戏加载提速约 **1.4x**）、按字体缓存换行 run width、`.hss` 池化 Span 缓冲与 x86 `PCLMULQDQ` 硬件 CRC-32（序列化提速约 **3.1x**、反序列化约 **2.3x**）、生命周期显式内存回收与 WASM 端低峰值内存序列化。
+
+---
+
+### Phase E (`v6.1`) — 无栈异步 VM、Capability 权限沙盒、运行期 Hook 与宿主插件 UI
+
+在 `.heb` v5 稳定扩展格式与 `.hpx` 声明式插件底座之上，以非破坏性扩展区段/特性名的方式补齐异步网络、运行期 Monkey Patch 与全宿主插件交互闭环：
+
+#### 1. 无栈异步状态机与外部扩展原语
 - 新增 `EngineStepStatus.WaitingAsync`，挂起时释放宿主机线程（天然兼容浏览器 WASM Worker 与服务端异步循环），绝不阻塞 UI 线程或服务端线程池。
-- 双层原语：协作式协程 `AWAIT`（插件脚本保持直观顺序写法）+ 非阻塞整数句柄 `HPR_TASK_*`（支持并发拉取音频/网络与流式分块读取）。
+- 双层原语：协作式协程 `AWAIT` + 非阻塞整数句柄 `HPR_TASK_*`，配合 `HPR_HTTP_*` / `HPR_WS_*` / `HPR_JSON_*` / `HPR_B64_*` / `HPR_HASH_*` / `HPR_URL_*` / `HPR_FS_*` / `HPR_KV_*` / `HPR_CFG_*` / `HPR_PRINT_STREAM_*`。
 - 明确定义异步挂起期间及存在外部句柄时的 SaveState / Undo / Replay（`0x80..0x82` 事件桩）契约。
 
-#### 3. Capability 权限沙盒与多租户安全边界
+#### 2. Capability 权限沙盒与多租户安全边界
 - `Hypera.Core` 保持**零直接网络/零直接磁盘访问**，全部经由宿主注入的能力接口（`IHyperaNetworkCapability`、`IHyperaStorageCapability`、`IHyperaPluginConfigStore`）执行。
 - **桌面端 / 本地单人端 / WASM 离线端**：插件在 Manifest 中声明所需权限（域名模式、私有存储空间、配置访问），首次加载时由用户确认授权并按包记忆。
 - **`Hypera.Server` 多租户 Web 端安全模型（已冻结）**：
@@ -130,35 +145,13 @@ flowchart LR
   - 对于 LLM / TTS 等由玩家自备 API Key 的扩展场景，优先通过**浏览器侧直连 / 代理转发（Client-Side Fetch Relay，WASM 端原生天然具备）**由当前玩家浏览器直接发起请求（零服务端出口流量、零服务端内网 SSRF 风险、密钥无需托管在服务器）；
   - 对于联机等确需服务端出网的场景，仅开放管理员显式配置的域名白名单，并在 DNS 解析后对目标 IP 执行严格 SSRF 校验（硬拒绝回环、私网、Link-Local、云元数据地址、重定向二次校验及速率/字节数上限）。
 
-#### 4. 正交渲染与音频原语（打通脚本插件与屏幕/音频的最后一公里）
-- 不将特定第三方社区分支的私有指令硬编码进核心，而是提炼极简正交原语：
-  - 文本扩展：字体描边（`HPR_TEXT_OUTLINE`）、文字背景色（`HPR_TEXT_BGCOLOR`）；
-  - 画面与图层扩展：屏幕遮罩淡入淡出（`HPR_OVERLAY_FADE`）、分组图层 2D 变换（位移/震动/透明度/翻转/层级，`HPR_LAYER_*`）、与 SkSL 后处理着色器联动；
-  - 音频扩展：通道状态查询、平滑淡入淡出、内存解码音频流直接送播（`HPR_AUDIO_*`，原生适配 TTS 语音片段）。
+#### 3. 运行期函数 Hook（Monkey Patch）与自定义 Config Schema
+- 在装载/链接期通过 Overlay 字节码模块支持对目标函数 `@TARGET` 注册 `before` / `after` / `around` / `override` 钩子，并通过 `HPR_CALL_BASE(...)` / `HPR_CALLF_BASE(...)` 链式调用上一层插件或原始实现（完整支持 `#FUNCTION`/`#FUNCTIONS` 与 `#DIM REF`）。
+- 支持插件自定义 Config Schema（`int` / `bool` / `string` / `color` / `enum` / `secret`），宿主 UI 自动渲染配置面板，`secret` 隔离存储且不随存档/日志泄露。
 
----
-
-### Phase E (`v6.1`) — 原生插件平台（双层扩展 + 打包与覆盖机制）
-
-让社区创作者无需学习 C#、无需重新编译引擎，仅使用 ERB + `HPR_*` 标准库 + 声明式 `plugin.json` 即可构建全平台（含桌面、WASM/PWA、移动与 RetroArch）通用的 Mod 与扩展：
-
-#### 1. 统一插件包与声明式配置
-- 标准化插件包格式（目录或 `.hpx` 归档），包含 `plugin.json` Manifest：
-  - 标识与版本、作用域（全局引擎插件 / 针对特定游戏指纹的 Mod）、依赖与加载优先级；
-  - Capability 权限声明；
-  - **自定义 Config Schema**：字段键名、类型（`int` / `bool` / `string` / `color` / `enum` / `secret`）、默认值、范围与多语言说明。编译期自动识别游戏配置中的自定义键；所有宿主 UI 根据 Schema 自动渲染配置面板；`secret` 类型（如 API Key）隔离存储，绝不写入普通日志或随存档泄露。
-
-#### 2. 运行期函数 Hook 机制（Monkey Patch / Advice Chain）
-- 在装载/链接期通过 Overlay 字节码模块重写函数分发表，支持对目标函数 `@TARGET` 注册 `before` / `after` / `around` / `override` 钩子。
-- 支持多插件按优先级嵌套串联，在钩子函数内通过 `HPR_CALL_BASE(...)` / `HPR_CALLF_BASE(...)` 链式调用上一层插件或原始实现（完整支持普通指令函数、`#FUNCTION`/`#FUNCTIONS` 与 `#DIM REF` 参数透传）。
-- 明确语义边界：函数级入口与回调完整可 Hook，函数体内部局部 `IF`/循环控制流不提供指令级插桩（保持字节码校验安全性与高性能）。
-- Release 兼容保证：面向外部可见函数的签名元数据保留与适配桥，确保 Release 档位编译的 `.hep` 同样可稳定加载运行期 Mod。
-
-#### 3. 编译期声明式新指令与打包/覆盖策略（已冻结）
-- **编译期文法扩展**：插件可声明新的语句指令名、表达式函数名、扩展 HTML 属性映射及自定义 Config 键，编译器在前端解析与绑定阶段校验参数并保留扩展调用引用。
-- **`.hep` 打包内嵌 + 运行期同名覆盖（已冻结）**：
-  - 使用 Packager / CLI 编译打包依赖编译期扩展的项目时，字节码中**保留扩展引用**，同时将参与编译的初版扩展自动打包进 `.hep` 内部的 `plugins/` 目录，实现**单文件分发、零外部依赖、开箱即用**；
-  - 运行期支持在外部 `plugins/` 目录（用户存档目录、OPFS 插件目录或引擎覆盖目录）放置**同名插件走覆盖机制（Override）**，优先级高于 `.hep` 内嵌版本，方便玩家与开发者随时热升级兼容插件实现、修复缺陷或替换扩展行为，而无需重新打包主游戏 `.hep`。
+#### 4. 外层宿主 `.hpx` 插件生态闭环与浏览器 `IGlyphRasterizer`
+- 在 `Hypera.Cli`、`Hypera.Packager`、`Hypera.Standalone`、`Hypera.Web.UI`（Server / MAUI / PWA）与 `Hypera.Wasm` 接入完整的 `.hpx` 插件发现、启用/排序持久化、内嵌打包（`plugins/`）与同名覆盖 UI/CLI 工作流。
+- 在 `Hypera.Wasm` 接入基于浏览器 `OffscreenCanvas` 的 `IGlyphRasterizer` 实现，让 WASM Skia 像素渲染模式同样支持任意系统 CJK / Emoji 字体。
 
 ---
 

@@ -71,6 +71,9 @@ public partial class PlayStage
     private readonly HashSet<string> _customCrispFonts = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<string> _cachedAudioKeys = new(StringComparer.OrdinalIgnoreCase);
     private readonly Stopwatch _animationClock = Stopwatch.StartNew();
+    private long _sceneSnapshotLocalMs;
+    private long _lastAnimatedAssetFetchMs;
+    private bool _wasOverlayTransitionActive;
 
     private Guid _audioSyncedSessionId;
     private long _lastAudioEventSeq;
@@ -507,7 +510,14 @@ public partial class PlayStage
         HtmlButtonContext? Button = null,
         DivBoxStyle? DivStyle = null,
         string? Tooltip = null,
-        LogicalRect? ClipRect = null);
+        LogicalRect? ClipRect = null,
+        uint BackgroundRgba = 0u,
+        uint OutlineColorRgba = 0u,
+        int OutlineWidth = 0,
+        float OffsetX = 0f,
+        float OffsetY = 0f,
+        float Scale = 1f,
+        float RotationDegrees = 0f);
 
     private sealed record LogicalCoordsResult(int X, int Y, bool Inside, bool HasSelection);
 }

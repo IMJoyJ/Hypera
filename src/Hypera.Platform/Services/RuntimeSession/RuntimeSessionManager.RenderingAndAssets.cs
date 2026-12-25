@@ -36,8 +36,10 @@ public sealed partial class RuntimeSessionManager
 
             session.Touch();
             EmueraEngine engine = session.Host.Engine;
+            long effectiveElapsedMs = elapsedAnimationMs > 0 ? elapsedAnimationMs : session.ElapsedAnimationMs;
+            engine.ElapsedAnimationMs = effectiveElapsedMs;
             ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(
-                elapsedAnimationMs: elapsedAnimationMs,
+                elapsedAnimationMs: effectiveElapsedMs,
                 includeDynamicAssetVersions: true);
             float[] lineTops = ConsoleHitTester.ComputeVisibleLineTops(scene);
             WebAudioStateSnapshot audio = session.AudioTracker.CaptureState(afterAudioEventSequence);
@@ -157,7 +159,9 @@ public sealed partial class RuntimeSessionManager
             session.Touch();
 
             EmueraEngine engine = session.Host.Engine;
-            ConsoleScene scene = engine.ConsoleBuffer.CaptureScene();
+            long effectiveElapsedMs = session.ElapsedAnimationMs;
+            engine.ElapsedAnimationMs = effectiveElapsedMs;
+            ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(elapsedAnimationMs: effectiveElapsedMs);
             int width = Math.Max(1, physicalWidth ?? scene.Viewport.LogicalWidth);
             int height = Math.Max(1, physicalHeight ?? scene.Viewport.LogicalHeight);
 

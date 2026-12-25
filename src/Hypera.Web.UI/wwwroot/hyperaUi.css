@@ -1667,6 +1667,11 @@ body {
     pointer-events: auto;
 }
 
+.hypera-op-overlay {
+    inset: 0;
+    pointer-events: none;
+}
+
 /* ==========================================================================
    Unified Input Overlay: Focus Ring, Virtual Cursor & Mode Telemetry
    ========================================================================== */

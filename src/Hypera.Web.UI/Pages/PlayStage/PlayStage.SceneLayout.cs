@@ -20,6 +20,7 @@ public partial class PlayStage
 
         foreach (BackgroundImageLayer bg in scene.BackgroundImages)
         {
+            float effectiveOpacity = bg.Opacity * (bg.TransformOpacity / 255f);
             items.Add(new StageRenderItem(
                 Key: $"bg_{seq++}",
                 Kind: StageItemKind.Image,
@@ -31,8 +32,12 @@ public partial class PlayStage
                 Width: scene.Viewport.LogicalWidth,
                 Height: scene.Viewport.LogicalHeight,
                 AssetKey: NormalizeVisualAssetKey(bg.SpriteName),
-                Opacity: bg.Opacity,
-                SamplingMode: PixelSamplingMode.SmoothAntialiased));
+                Opacity: effectiveOpacity,
+                SamplingMode: PixelSamplingMode.SmoothAntialiased,
+                OffsetX: bg.OffsetX,
+                OffsetY: bg.OffsetY,
+                Scale: bg.ScalePercent / 100f,
+                RotationDegrees: bg.RotationDegrees));
         }
 
         foreach (CbgLayer cbg in scene.CbgLayers)
@@ -159,7 +164,10 @@ public partial class PlayStage
                         SamplingMode: sampling,
                         Button: isActiveButton ? part.Button : null,
                         Tooltip: part.Button?.Title,
-                        ClipRect: clipRect));
+                        ClipRect: clipRect,
+                        BackgroundRgba: part.BackgroundRgba,
+                        OutlineColorRgba: part.OutlineColorRgba,
+                        OutlineWidth: part.OutlineWidth));
                     break;
                 }
 
@@ -441,8 +449,43 @@ public partial class PlayStage
             sb.Append(';');
         }
 
+        if ((item.BackgroundRgba & 0xFFu) != 0)
+        {
+            sb.Append("background-color:").Append(FormatHelpers.FormatRgbaCss(item.BackgroundRgba)).Append(';');
+            if (item.Width > 0f)
+            {
+                sb.Append("min-width:").Append(item.Width.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
+            }
+
+            if (item.Height > 0f)
+            {
+                sb.Append("min-height:").Append(item.Height.ToString("0.##", CultureInfo.InvariantCulture)).Append("px;");
+            }
+        }
+
+        if (item.OutlineWidth > 0 && (item.OutlineColorRgba & 0xFFu) != 0)
+        {
+            int strokePx = item.OutlineWidth * 2;
+            sb.Append("paint-order:stroke fill;-webkit-text-stroke:")
+              .Append(strokePx.ToString(CultureInfo.InvariantCulture))
+              .Append("px ")
+              .Append(FormatHelpers.FormatRgbaCss(item.OutlineColorRgba))
+              .Append(';');
+        }
+
         AppendClipPathStyle(sb, item.X, item.Y, item.Width, item.Height, item.ClipRect);
         return sb.ToString();
+    }
+
+    internal static string? FormatOverlayCss(ConsoleScene scene, long nowMs)
+    {
+        if (scene.Overlay is not { } overlay)
+        {
+            return null;
+        }
+
+        uint rgba = overlay.Evaluate(nowMs);
+        return (rgba & 0xFFu) == 0 ? null : FormatHelpers.FormatRgbaCss(rgba);
     }
 
     private static string BuildImageClass(StageRenderItem item)
@@ -472,13 +515,52 @@ public partial class PlayStage
             sb.Append("opacity:").Append(Math.Clamp(item.Opacity, 0f, 1f).ToString("0.###", CultureInfo.InvariantCulture)).Append(';');
         }
 
-        if (item.FlipX || item.FlipY)
+        bool hasOffset = MathF.Abs(item.OffsetX) > 0.001f || MathF.Abs(item.OffsetY) > 0.001f;
+        float rotMod = item.RotationDegrees % 360f;
+        bool hasRotation = MathF.Abs(rotMod) > 0.001f;
+        float sx = item.Scale * (item.FlipX ? -1f : 1f);
+        float sy = item.Scale * (item.FlipY ? -1f : 1f);
+        bool hasScale = MathF.Abs(sx - 1f) > 0.0001f || MathF.Abs(sy - 1f) > 0.0001f;
+        if (hasOffset || hasRotation || hasScale)
         {
-            sb.Append("transform:scale(")
-              .Append(item.FlipX ? "-1" : "1")
-              .Append(',')
-              .Append(item.FlipY ? "-1" : "1")
-              .Append(");");
+            sb.Append("transform:");
+            bool first = true;
+            if (hasOffset)
+            {
+                sb.Append("translate(")
+                  .Append(item.OffsetX.ToString("0.##", CultureInfo.InvariantCulture)).Append("px,")
+                  .Append(item.OffsetY.ToString("0.##", CultureInfo.InvariantCulture)).Append("px)");
+                first = false;
+            }
+
+            if (hasRotation)
+            {
+                if (!first)
+                {
+                    sb.Append(' ');
+                }
+
+                sb.Append("rotate(")
+                  .Append(rotMod.ToString("0.##", CultureInfo.InvariantCulture))
+                  .Append("deg)");
+                first = false;
+            }
+
+            if (hasScale)
+            {
+                if (!first)
+                {
+                    sb.Append(' ');
+                }
+
+                sb.Append("scale(")
+                  .Append(sx.ToString("0.####", CultureInfo.InvariantCulture))
+                  .Append(',')
+                  .Append(sy.ToString("0.####", CultureInfo.InvariantCulture))
+                  .Append(')');
+            }
+
+            sb.Append(';');
         }
 
         AppendClipPathStyle(sb, item.X, top, w, h, item.ClipRect);

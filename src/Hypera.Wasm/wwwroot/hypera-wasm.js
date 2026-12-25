@@ -554,6 +554,7 @@ export class HyperaWebAudioController {
     this._bgm = null;
     this._bgmAssetKey = null;
     this._seChannels = new Map();
+    this._fadeTimers = new Map();
     this._urlCache = new Map();
     this._muted = Boolean(options.muted);
     this._bgmVolume = options.bgmVolume ?? 0.8;
@@ -607,6 +608,7 @@ export class HyperaWebAudioController {
     const bgmState = audioSnapshot.bgm;
     const desiredBgm = bgmState?.isPlaying && bgmState.virtualPath ? bgmState.virtualPath : null;
     if (!desiredBgm) {
+      this._cancelFade('bgm');
       if (this._bgm) {
         this._bgm.pause();
         this._bgm.currentTime = 0;
@@ -614,6 +616,7 @@ export class HyperaWebAudioController {
         this._bgmAssetKey = null;
       }
     } else if (desiredBgm !== this._bgmAssetKey) {
+      this._cancelFade('bgm');
       if (this._bgm) {
         this._bgm.pause();
         this._bgm = null;
@@ -630,19 +633,23 @@ export class HyperaWebAudioController {
         audio.play().catch(() => {});
       }
     } else if (this._bgm && typeof bgmState.volume === 'number') {
-      const gameVol = Math.max(0, Math.min(1, bgmState.volume / 100));
-      this._bgm.volume = this._bgmVolume * gameVol;
+      const bgmFadeEvent = (audioSnapshot.recentEvents || []).findLast?.((ev) => String(ev.kind || '') === 'SetBgmVolume');
+      const durationMs = typeof bgmFadeEvent?.durationMs === 'number' ? bgmFadeEvent.durationMs : 0;
+      const targetVol = this._bgmVolume * Math.max(0, Math.min(1, bgmState.volume / 100));
+      this._applyChannelVolume('bgm', this._bgm, targetVol, durationMs);
     }
 
     const events = audioSnapshot.recentEvents || [];
     for (const ev of events) {
       const kind = String(ev.kind || '');
       if (kind === 'StopAllSoundEffects') {
-        for (const ch of this._seChannels.values()) {
+        for (const [idx, ch] of this._seChannels.entries()) {
+          this._cancelFade(`se:${idx}`);
           ch.pause();
         }
         this._seChannels.clear();
       } else if (kind === 'StopSoundEffect') {
+        this._cancelFade(`se:${ev.channelIndex}`);
         const ch = this._seChannels.get(ev.channelIndex);
         if (ch) {
           ch.pause();
@@ -651,11 +658,14 @@ export class HyperaWebAudioController {
       } else if (kind === 'SetSoundEffectVolume') {
         const ch = this._seChannels.get(ev.channelIndex);
         if (ch && typeof ev.volume === 'number') {
-          ch.volume = this._seVolume * Math.max(0, Math.min(1, ev.volume / 100));
+          const targetVol = this._seVolume * Math.max(0, Math.min(1, ev.volume / 100));
+          const durationMs = typeof ev.durationMs === 'number' ? ev.durationMs : 0;
+          this._applyChannelVolume(`se:${ev.channelIndex}`, ch, targetVol, durationMs);
         }
       } else if (kind === 'PlaySoundEffect' && ev.virtualPath) {
         const url = await this._getAssetUrl(ev.virtualPath);
         if (url) {
+          this._cancelFade(`se:${ev.channelIndex}`);
           const prev = this._seChannels.get(ev.channelIndex);
           if (prev) {
             prev.pause();
@@ -672,7 +682,48 @@ export class HyperaWebAudioController {
     }
   }
 
+  _cancelFade(key) {
+    const rafId = this._fadeTimers.get(key);
+    if (rafId != null) {
+      if (typeof cancelAnimationFrame === 'function') {
+        cancelAnimationFrame(rafId);
+      } else {
+        clearTimeout(rafId);
+      }
+      this._fadeTimers.delete(key);
+    }
+  }
+
+  _applyChannelVolume(key, audio, targetVol, durationMs) {
+    this._cancelFade(key);
+    const clampedTarget = Math.max(0, Math.min(1, targetVol));
+    if (!durationMs || durationMs <= 0) {
+      audio.volume = clampedTarget;
+      return;
+    }
+
+    const startVol = audio.volume;
+    const startMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const tick = () => {
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      const t = Math.max(0, Math.min(1, (now - startMs) / durationMs));
+      audio.volume = Math.max(0, Math.min(1, startVol + (clampedTarget - startVol) * t));
+      if (t < 1) {
+        const id = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(tick) : setTimeout(tick, 16);
+        this._fadeTimers.set(key, id);
+      } else {
+        audio.volume = clampedTarget;
+        this._fadeTimers.delete(key);
+      }
+    };
+    const id = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(tick) : setTimeout(tick, 16);
+    this._fadeTimers.set(key, id);
+  }
+
   dispose() {
+    for (const key of Array.from(this._fadeTimers.keys())) {
+      this._cancelFade(key);
+    }
     if (this._bgm) {
       this._bgm.pause();
       this._bgm = null;

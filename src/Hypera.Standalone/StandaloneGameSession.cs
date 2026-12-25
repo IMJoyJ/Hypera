@@ -199,6 +199,7 @@ public sealed class StandaloneGameSession : IDisposable
                 CancellationToken = cancellationToken,
                 HepReadOptions = effectiveHepOptions,
                 BytecodeReadOptions = effectiveBytecodeOptions,
+                HostEnvironment = new HyperaEnvironment("desktop"),
             };
 
             HyperaGameHost host = HyperaGameHost.LoadFromVfs(

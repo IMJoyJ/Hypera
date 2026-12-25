@@ -85,6 +85,7 @@ public sealed class AnsiConsoleHost : IDisposable
             {
                 RuntimeOptionsOverride = options,
                 DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
+                HostEnvironment = new HyperaEnvironment("cli"),
             },
             preloadedModule: module);
         return RunEngine(gameHost.Engine);

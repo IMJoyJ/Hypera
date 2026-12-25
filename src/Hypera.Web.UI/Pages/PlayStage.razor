@@ -520,6 +520,13 @@
                         }
                     }
 
+                    @if (GetActiveOverlayCss() is { } overlayCss)
+                    {
+                        <div class="hypera-op hypera-op-overlay"
+                             style="@($"background-color:{overlayCss};")"
+                             aria-hidden="true"></div>
+                    }
+
                     @* Zero-latency JS-positioned focus ring (#14b8a6) & software virtual cursor *@
                     <div class="hypera-focus-ring" @ref="_focusRingRef" style="display:none;" aria-hidden="true"></div>
                     <div class="hypera-virtual-cursor" @ref="_cursorRef" style="display:none;" aria-hidden="true">

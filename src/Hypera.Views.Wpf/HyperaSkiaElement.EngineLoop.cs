@@ -228,6 +228,16 @@ public partial class HyperaSkiaElement
                 needsRepaint = true;
             }
 
+            bool overlayTransitionActive = HasActiveOverlayTransition(engine, elapsedMs);
+            if (!needsRepaint &&
+                engine.CurrentRedrawMode != 0 &&
+                (overlayTransitionActive || _wasOverlayTransitionActive))
+            {
+                needsRepaint = true;
+            }
+
+            _wasOverlayTransitionActive = overlayTransitionActive;
+
             if (needsRepaint)
             {
                 _lastAnimationRedrawMs = elapsedMs;
@@ -403,6 +413,13 @@ public partial class HyperaSkiaElement
             desiredMs = Math.Min(desiredMs, animeInterval);
         }
 
+        if (engine.CurrentRedrawMode != 0 &&
+            (HasActiveOverlayTransition(engine, _animationStopwatch.ElapsedMilliseconds) || _wasOverlayTransitionActive))
+        {
+            long frameMs = Math.Max(1L, (long)Math.Round(_activeFrameInterval.TotalMilliseconds));
+            desiredMs = Math.Min(desiredMs, frameMs);
+        }
+
         long gamepadInterval = ComputeDesiredGamepadTimerIntervalMs();
         if (gamepadInterval > 0L)
         {
@@ -463,5 +480,12 @@ public partial class HyperaSkiaElement
 
         ConsoleScene scene = _lastRenderedScene ?? _frozenRedrawScene ?? engine.ConsoleBuffer.CaptureScene();
         return scene.ContainsAnimatedSprites(engine.Sprites);
+    }
+
+    private bool HasActiveOverlayTransition(EmueraEngine engine, long elapsedMs)
+    {
+        ConsoleScene? scene = _lastRenderedScene ?? _frozenRedrawScene;
+        return scene?.HasActiveTransition(elapsedMs) == true ||
+               engine.ConsoleBuffer.Overlay?.IsActive(elapsedMs) == true;
     }
 }

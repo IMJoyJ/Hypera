@@ -243,11 +243,38 @@ public sealed class WasmSessionRegistry : IDisposable
                     ButtonIntValue: part.Button?.IntValue ?? 0L,
                     ButtonStrValue: part.Button?.StringValue,
                     Tooltip: part.Button?.Title,
-                    IsActiveButton: isActive));
+                    IsActiveButton: isActive,
+                    OutlineColorRgba: part.OutlineColorRgba,
+                    OutlineWidth: part.OutlineWidth,
+                    BackgroundRgba: part.BackgroundRgba));
             }
 
             lines[i] = new WasmConsoleLineDto(topY, line.LineHeight, line.PlainText, parts);
         }
+
+        WasmBackgroundImageDto[]? bgImages = scene.BackgroundImages.Count > 0
+            ? scene.BackgroundImages
+                .Select(static bg => new WasmBackgroundImageDto(
+                    bg.SpriteName,
+                    bg.Depth,
+                    bg.Opacity,
+                    bg.OffsetX,
+                    bg.OffsetY,
+                    bg.ScalePercent,
+                    bg.RotationDegrees,
+                    bg.TransformOpacity))
+                .ToArray()
+            : null;
+
+        WasmColorTransitionDto? overlayDto = scene.Overlay is { } overlay
+            ? new WasmColorTransitionDto(
+                FromRgba: overlay.FromRgba,
+                ToRgba: overlay.ToRgba,
+                StartMs: overlay.StartMs,
+                DurationMs: overlay.DurationMs,
+                CurrentRgba: overlay.Evaluate(scene.ElapsedAnimationMs),
+                IsActive: overlay.IsActive(scene.ElapsedAnimationMs))
+            : null;
 
         return new WasmRenderStateDto(
             SessionId: sessionId,
@@ -276,7 +303,11 @@ public sealed class WasmSessionRegistry : IDisposable
             FocusableTargets: state.FocusableTargets,
             CustomFonts: state.CustomFonts,
             Audio: state.Audio,
-            DynamicAssetVersions: state.DynamicAssetVersions);
+            DynamicAssetVersions: state.DynamicAssetVersions,
+            ElapsedAnimationMs: scene.ElapsedAnimationMs,
+            BackgroundImages: bgImages,
+            Overlay: overlayDto,
+            HasActiveTransition: scene.HasActiveTransition(scene.ElapsedAnimationMs));
     }
 
     public (WasmAssetMetaDto Meta, byte[] Bytes) ReadAsset(int sessionId, string assetKey, long elapsedAnimationMs = 0)

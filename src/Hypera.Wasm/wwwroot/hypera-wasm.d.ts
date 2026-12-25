@@ -117,6 +117,29 @@ export interface WasmTextPart {
   buttonStrValue?: string;
   tooltip?: string;
   isActiveButton: boolean;
+  outlineColorRgba?: number;
+  outlineWidth?: number;
+  backgroundRgba?: number;
+}
+
+export interface WasmBackgroundImage {
+  spriteName: string;
+  depth: number;
+  opacity: number;
+  offsetX: number;
+  offsetY: number;
+  scalePercent: number;
+  rotationDegrees: number;
+  transformOpacity: number;
+}
+
+export interface WasmColorTransition {
+  fromRgba: number;
+  toRgba: number;
+  startMs: number;
+  durationMs: number;
+  currentRgba: number;
+  isActive: boolean;
 }
 
 export interface WasmConsoleLine {
@@ -170,6 +193,7 @@ export interface WebAudioEvent {
   volume: number;
   isLooping: boolean;
   format: string;
+  durationMs?: number;
 }
 
 export interface WebAudioStateSnapshot {
@@ -214,6 +238,10 @@ export interface WasmRenderState {
   }>;
   audio: WebAudioStateSnapshot;
   dynamicAssetVersions?: Record<string, number>;
+  elapsedAnimationMs?: number;
+  backgroundImages?: WasmBackgroundImage[];
+  overlay?: WasmColorTransition;
+  hasActiveTransition?: boolean;
 }
 
 export interface WasmAssetMeta {

@@ -394,7 +394,14 @@ public sealed class BrowserLocalPackagePipelineService(
             ? SubmissionDiagnosticsSerializer.Serialize(compilation.Diagnostics)
             : null;
 
-        byte[] prebuiltHeb = BytecodeSerializer.Serialize(compilation.Module);
+        byte[] prebuiltHeb = BytecodeSerializer.Serialize(
+            compilation.Module,
+            options: new BytecodeReadOptions
+            {
+                MaxDecodeParallelism = 1,
+                SoftLimitApprovalCallback = static _ => true,
+            },
+            roundTripVerify: false);
         ReadOnlyMemory<byte>? prebuiltBytes = prebuiltHeb.Length > 0 ? new ReadOnlyMemory<byte>(prebuiltHeb) : null;
 
         using var outMs = new MemoryStream();

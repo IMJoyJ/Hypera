@@ -47,7 +47,9 @@ public static class HepPackageCodec
         prebuiltBytecodeUncompressedBytes = 0L;
         if (prebuiltModule is not null)
         {
-            byte[] raw = BytecodeSerializer.Serialize(prebuiltModule);
+            byte[] raw = BytecodeSerializer.Serialize(
+                prebuiltModule,
+                options: new BytecodeReadOptions { SoftLimitApprovalCallback = static _ => true });
             if (raw.Length > 0)
             {
                 prebuiltBytes = raw;

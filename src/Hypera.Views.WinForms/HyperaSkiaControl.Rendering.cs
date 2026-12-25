@@ -185,8 +185,14 @@ public partial class HyperaSkiaControl
                 engine.Graphics,
                 engine.Sprites);
             RenderInputOverlays(e.Surface.Canvas, e.Info.Width, e.Info.Height, scene.Viewport, engine);
+            bool hasActiveTransition = scene.HasActiveTransition(elapsedMs);
+            if (hasActiveTransition)
+            {
+                _wasOverlayTransitionActive = true;
+            }
+
             if (_loopRequested && !_isTicking && engine.CurrentRedrawMode != 0 && !_frameTimer.Enabled &&
-                scene.ContainsAnimatedSprites(engine.Sprites))
+                (scene.ContainsAnimatedSprites(engine.Sprites) || hasActiveTransition))
             {
                 UpdateFrameTimerState();
             }

@@ -51,6 +51,7 @@ public partial class HyperaSkiaControl : SKControl
     private bool _hasTimeoutDeadline;
     private long _awaitResumeTimestamp;
     private long _lastAnimationRedrawMs;
+    private bool _wasOverlayTransitionActive;
     private long _lastTimeoutCountdownMs;
     private long _lastPaintElapsedMs;
     private bool _autoSubmitEngineInput = true;
@@ -109,6 +110,7 @@ public partial class HyperaSkiaControl : SKControl
             _hasTimeoutDeadline = false;
             _awaitResumeTimestamp = 0;
             _lastPaintElapsedMs = 0;
+            _wasOverlayTransitionActive = false;
             _faultRaised = false;
             _completionRaised = false;
             _pendingHoverRefresh = false;
@@ -131,6 +133,7 @@ public partial class HyperaSkiaControl : SKControl
                 _engine.ExecutionResumed += OnEngineExecutionResumed;
                 _animationStopwatch.Restart();
                 _lastAnimationRedrawMs = 0;
+                _wasOverlayTransitionActive = false;
                 _lastTimeoutCountdownMs = 0;
                 SyncWaitingInputDeadline(_engine, out _);
                 if (_engine.Status == EngineStepStatus.Yielded &&

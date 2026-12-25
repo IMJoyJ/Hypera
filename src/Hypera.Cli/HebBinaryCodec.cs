@@ -8,8 +8,13 @@ namespace Hypera.Cli;
 /// </summary>
 public static class HebBinaryCodec
 {
+    private static readonly BytecodeReadOptions AuthorSerializeOptions = new()
+    {
+        SoftLimitApprovalCallback = static _ => true,
+    };
+
     public static void Write(Stream destination, BytecodeModule module) =>
-        BytecodeSerializer.Serialize(module, destination);
+        BytecodeSerializer.Serialize(module, destination, AuthorSerializeOptions);
 
     public static BytecodeModule Read(Stream source) =>
         BytecodeSerializer.Deserialize(source);

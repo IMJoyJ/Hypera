@@ -137,6 +137,7 @@ public static class Program
         HepReadOptions = hepReadOptions,
         BytecodeReadOptions = bytecodeReadOptions,
         RandomSeed = randomSeed,
+        HostEnvironment = new HyperaEnvironment("cli"),
     };
 
     private static int HandleRun(string[] args)
@@ -1391,7 +1392,7 @@ public static class Program
         Console.WriteLine("Usage:");
         Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrp>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>]  Run a game directory, .heb, .hep, or .zip");
         Console.WriteLine("  hypera replay <info|verify|play|trim> ...              Inspect, verify, play, or trim deterministic .hrp replay tapes");
-        Console.WriteLine("  hypera compile <dir> [-o <out.heb>] [compile-options]  Compile scripts to HEB v4 bytecode (.heb)");
+        Console.WriteLine($"  hypera compile <dir> [-o <out.heb>] [compile-options]  Compile scripts to HEB v{BytecodeModuleHeader.CurrentVersion} bytecode (.heb)");
         Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--no-compress] [--compiled-only] [compile-options] [--exclude <p>]  Pack into a .hep archive (Zstd)");
         Console.WriteLine("  hypera bundle <heb-or-hep> --host <exe> -o <Game.exe>  Create single-file HYPRBNDL executable");
         Console.WriteLine();
@@ -1415,7 +1416,7 @@ public static class Program
         Console.WriteLine();
         Console.WriteLine("Run / resource limit options (run / bundled exe):");
         Console.WriteLine("  --allow-large-package                        Approve soft .hep/.heb resource caps without prompting");
-        Console.WriteLine("  --decode-parallelism <N>                     Max HEB v4 section decode threads (0 = auto, 1 = single-threaded)");
+        Console.WriteLine($"  --decode-parallelism <N>                     Max HEB v{BytecodeModuleHeader.CurrentVersion} section decode threads (0 = auto, 1 = single-threaded)");
         Console.WriteLine();
         Console.WriteLine("Directory filtering:");
         Console.WriteLine("  Dot-prefixed directories (.git, .hg, .svn, .github, .vs, .vscode, etc.) are excluded by default during");

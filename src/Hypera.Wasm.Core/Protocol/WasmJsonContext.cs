@@ -31,6 +31,8 @@ namespace Hypera.Wasm.Protocol;
 [JsonSerializable(typeof(WasmSubmitInputRequestDto))]
 [JsonSerializable(typeof(WasmHitTestResultDto))]
 [JsonSerializable(typeof(WasmRenderStateDto))]
+[JsonSerializable(typeof(WasmBackgroundImageDto))]
+[JsonSerializable(typeof(WasmColorTransitionDto))]
 [JsonSerializable(typeof(WasmAssetMetaDto))]
 [JsonSerializable(typeof(IReadOnlyList<WasmSaveFileInfoDto>))]
 [JsonSerializable(typeof(IReadOnlyList<WasmDirtySaveChangeDto>))]

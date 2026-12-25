@@ -346,6 +346,7 @@ public sealed partial class RuntimeSessionManager
             {
                 int slice = Math.Min(StepSliceInstructions, remaining);
                 session.YieldDetector.ResetTurnFlags();
+                engine.ElapsedAnimationMs = session.ElapsedAnimationMs;
 
                 EngineStepStatus status = engine.Step(slice);
                 int executed = Math.Max(1, engine.LastStepInstructionCount);
@@ -406,6 +407,7 @@ public sealed partial class RuntimeSessionManager
             {
                 int slice = Math.Min(StepSliceInstructions, remaining);
                 session.YieldDetector.ResetTurnFlags();
+                engine.ElapsedAnimationMs = session.ElapsedAnimationMs;
 
                 EngineStepStatus status = engine.Step(slice);
                 int executed = Math.Max(1, engine.LastStepInstructionCount);

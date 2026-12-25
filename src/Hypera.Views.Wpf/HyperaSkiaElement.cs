@@ -50,6 +50,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
     private bool _hasTimeoutDeadline;
     private long _awaitResumeTimestamp;
     private long _lastAnimationRedrawMs;
+    private bool _wasOverlayTransitionActive;
     private long _lastPaintElapsedMs;
     private bool _isTicking;
     private bool _loopRequested;
@@ -101,6 +102,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
             _hasTimeoutDeadline = false;
             _awaitResumeTimestamp = 0;
             _lastPaintElapsedMs = 0;
+            _wasOverlayTransitionActive = false;
             _scrollbackOffset = 0;
             _mouseWheelDeltaRemainder = 0;
             _inputBuffer.Clear();
@@ -116,6 +118,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
                 _engine.ExecutionResumed += OnEngineExecutionResumed;
                 _animationStopwatch.Restart();
                 _lastAnimationRedrawMs = 0;
+                _wasOverlayTransitionActive = false;
                 SyncWaitingInputDeadline(_engine, out _);
                 if (_engine.Status == EngineStepStatus.Yielded &&
                     _engine.LastAwaitMilliseconds > 1 &&

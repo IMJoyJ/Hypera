@@ -23,8 +23,10 @@ public sealed partial class WasmRuntimeSession
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         EmueraEngine engine = Host.Engine;
+        long effectiveElapsedMs = elapsedAnimationMs > 0 ? elapsedAnimationMs : _animationClock.ElapsedMilliseconds;
+        engine.ElapsedAnimationMs = effectiveElapsedMs;
         ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(
-            elapsedAnimationMs: elapsedAnimationMs,
+            elapsedAnimationMs: effectiveElapsedMs,
             includeDynamicAssetVersions: true);
         float[] lineTops = ConsoleHitTester.ComputeVisibleLineTops(scene);
         WebAudioStateSnapshot audio = _audioTracker.CaptureState(afterAudioEventSequence);
@@ -177,7 +179,9 @@ public sealed partial class WasmRuntimeSession
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         EmueraEngine engine = Host.Engine;
-        ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(elapsedAnimationMs: elapsedAnimationMs);
+        long effectiveElapsedMs = elapsedAnimationMs > 0 ? elapsedAnimationMs : _animationClock.ElapsedMilliseconds;
+        engine.ElapsedAnimationMs = effectiveElapsedMs;
+        ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(elapsedAnimationMs: effectiveElapsedMs);
         int width = Math.Max(1, physicalWidth ?? scene.Viewport.LogicalWidth);
         int height = Math.Max(1, physicalHeight ?? scene.Viewport.LogicalHeight);
 
@@ -200,7 +204,9 @@ public sealed partial class WasmRuntimeSession
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         EmueraEngine engine = Host.Engine;
-        ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(elapsedAnimationMs: elapsedAnimationMs);
+        long effectiveElapsedMs = elapsedAnimationMs > 0 ? elapsedAnimationMs : _animationClock.ElapsedMilliseconds;
+        engine.ElapsedAnimationMs = effectiveElapsedMs;
+        ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(elapsedAnimationMs: effectiveElapsedMs);
         int width = Math.Max(1, physicalWidth ?? scene.Viewport.LogicalWidth);
         int height = Math.Max(1, physicalHeight ?? scene.Viewport.LogicalHeight);
 

@@ -250,8 +250,8 @@ public sealed class CliHebV4AndLimitsTests
                 workDir);
 
             Assert.Equal(1, exitCode);
-            Assert.Contains("HEB v3", stderr, StringComparison.OrdinalIgnoreCase);
-            Assert.Contains("HEB v4", stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains("version 3", stderr, StringComparison.OrdinalIgnoreCase);
+            Assert.Contains($"HEB v{BytecodeModuleHeader.LowestReadableVersion}", stderr, StringComparison.OrdinalIgnoreCase);
             Assert.DoesNotContain("Unhandled exception.", stderr, StringComparison.OrdinalIgnoreCase);
         }
         finally

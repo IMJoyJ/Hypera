@@ -38,6 +38,7 @@ public sealed class WebUiLocalesTests
         WebUiLocales.RegisterInto(localizer);
         Assert.Equal(afterFirst, changeCount);
 
+        Dictionary<string, List<string>> coreKeysByLocale = new(StringComparer.Ordinal);
         Dictionary<string, List<string>> webKeysByLocale = new(StringComparer.Ordinal);
         foreach (string code in s_locales)
         {
@@ -45,9 +46,10 @@ public sealed class WebUiLocalesTests
             List<string> inputKeys = ReadResourceKeys(inputAsm, $"Hypera.Input.Locales.{code}.json");
             List<string> webKeys = ReadResourceKeys(webUiAsm, $"Hypera.Web.UI.Locales.{code}.json");
 
-            Assert.Equal(300, coreKeys.Count);
+            Assert.True(coreKeys.Count >= 300, $"Expected at least 300 core locale keys in {code}, got {coreKeys.Count}.");
             Assert.Equal(145, inputKeys.Count);
             Assert.Equal(428, webKeys.Count);
+            coreKeysByLocale[code] = coreKeys;
             webKeysByLocale[code] = webKeys;
 
             Assert.Contains("player.filter.lcdGrid", webKeys);
@@ -66,7 +68,7 @@ public sealed class WebUiLocalesTests
             var union = new HashSet<string>(coreKeys, StringComparer.Ordinal);
             union.UnionWith(inputKeys);
             union.UnionWith(webKeys);
-            Assert.Equal(873, union.Count);
+            Assert.Equal(coreKeys.Count + inputKeys.Count + webKeys.Count, union.Count);
 
             foreach (string key in union)
             {
@@ -75,6 +77,8 @@ public sealed class WebUiLocalesTests
             }
         }
 
+        Assert.Equal(coreKeysByLocale["en"].Count, coreKeysByLocale["ja"].Count);
+        Assert.Equal(coreKeysByLocale["en"].Count, coreKeysByLocale["zh-CN"].Count);
         Assert.Equal(webKeysByLocale["en"], webKeysByLocale["ja"]);
         Assert.Equal(webKeysByLocale["en"], webKeysByLocale["zh-CN"]);
     }

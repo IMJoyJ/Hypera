@@ -109,7 +109,28 @@ public sealed record WasmTextPartDto(
     long ButtonIntValue,
     string? ButtonStrValue,
     string? Tooltip,
-    bool IsActiveButton);
+    bool IsActiveButton,
+    uint OutlineColorRgba = 0u,
+    int OutlineWidth = 0,
+    uint BackgroundRgba = 0u);
+
+public sealed record WasmBackgroundImageDto(
+    string SpriteName,
+    int Depth,
+    float Opacity,
+    int OffsetX,
+    int OffsetY,
+    int ScalePercent,
+    int RotationDegrees,
+    byte TransformOpacity);
+
+public sealed record WasmColorTransitionDto(
+    uint FromRgba,
+    uint ToRgba,
+    long StartMs,
+    int DurationMs,
+    uint CurrentRgba,
+    bool IsActive);
 
 public sealed record WasmConsoleLineDto(
     float TopY,
@@ -140,7 +161,11 @@ public sealed record WasmRenderStateDto(
     IReadOnlyList<FocusableTargetDto> FocusableTargets,
     IReadOnlyList<SessionFontDescriptor> CustomFonts,
     WebAudioStateSnapshot Audio,
-    IReadOnlyDictionary<string, long>? DynamicAssetVersions);
+    IReadOnlyDictionary<string, long>? DynamicAssetVersions,
+    long ElapsedAnimationMs = 0L,
+    IReadOnlyList<WasmBackgroundImageDto>? BackgroundImages = null,
+    WasmColorTransitionDto? Overlay = null,
+    bool HasActiveTransition = false);
 
 public sealed record WasmAssetMetaDto(
     bool Found,

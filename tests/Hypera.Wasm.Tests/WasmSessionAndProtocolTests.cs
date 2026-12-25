@@ -370,4 +370,95 @@ public sealed class WasmSessionAndProtocolTests
         WasmFrameRgbaMetaDto? parsed = WasmSessionRegistry.Deserialize<WasmFrameRgbaMetaDto>(json);
         Assert.Equal(meta, parsed);
     }
+
+    [Fact]
+    public void V6EffectsAndHostEnvironment_PropagateThroughRenderStateAudioAndSkiaFrame()
+    {
+        byte[] spritePng = WasmTestFixtures.CreateSyntheticPng(16, 16, new SKColor(0x20, 0x80, 0xE0, 0xFF));
+        byte[] fakeOgg = Encoding.ASCII.GetBytes("OggS_SYNTHETIC_BGM_PAYLOAD");
+        const string erb =
+            """
+            @SYSTEM_TITLE
+            SETBGIMAGE BG_TEST, 10
+            HPR_LAYER_TRANSFORM 10, 12, -8, 150, 45, 180
+            HPR_TEXT_OUTLINE 0xFF0000, 2
+            HPR_TEXT_BGCOLOR 0x00FF00, 128
+            PRINTL EFFECT_TEXT_LINE
+            HPR_OVERLAY 0x112233, 200, 400
+            PLAYBGM "bgm_test.ogg"
+            HPR_AUDIO_FADE 0, 25, 300
+            PRINTFORML ENV=%HPR_ENV_HOST% BGM_PLAYING={HPR_AUDIO_STATE(0)}
+            INPUT
+            """;
+
+        using var ms = new MemoryStream();
+        Hypera.VirtualFs.HepPackageWriter.PackEntriesV2(
+            [
+                ("CSV/GameBase.csv", Encoding.UTF8.GetBytes("コード,775502\nバージョン,1000\nタイトル,V6 Effects WASM\n")),
+                ("resources/bg.png", spritePng),
+                ("resources/sprites.csv", Encoding.UTF8.GetBytes("BG_TEST,bg.png,0,0,16,16\n")),
+                ("sound/bgm_test.ogg", fakeOgg),
+                ("ERB/SYSTEM.ERB", Encoding.UTF8.GetBytes(erb)),
+            ],
+            ms);
+
+        using var registry = new WasmSessionRegistry();
+        WasmMountResultDto mounted = registry.MountHepBytes(ms.ToArray(), new WasmMountOptionsDto(RandomSeed: 42));
+        Assert.Equal("WaitingInput", mounted.EngineStatus);
+
+        WasmRenderStateDto state = registry.CaptureRenderState(mounted.SessionId);
+        Assert.Contains(state.VisibleLines, l => l.PlainText.Contains("ENV=browser BGM_PLAYING=1", StringComparison.Ordinal));
+
+        WasmTextPartDto effectPart = Assert.Single(
+            state.VisibleLines.SelectMany(static l => l.Parts),
+            static p => p.Text == "EFFECT_TEXT_LINE");
+        Assert.Equal(0xFF0000FFu, effectPart.OutlineColorRgba);
+        Assert.Equal(2, effectPart.OutlineWidth);
+        Assert.Equal(0x00FF0080u, effectPart.BackgroundRgba);
+
+        Assert.NotNull(state.BackgroundImages);
+        WasmBackgroundImageDto bg = Assert.Single(state.BackgroundImages!);
+        Assert.Equal("BG_TEST", bg.SpriteName);
+        Assert.Equal(10, bg.Depth);
+        Assert.Equal(12, bg.OffsetX);
+        Assert.Equal(-8, bg.OffsetY);
+        Assert.Equal(150, bg.ScalePercent);
+        Assert.Equal(45, bg.RotationDegrees);
+        Assert.Equal((byte)180, bg.TransformOpacity);
+
+        Assert.NotNull(state.Overlay);
+        Assert.Equal(0x112233C8u, state.Overlay!.ToRgba);
+        Assert.Equal(400, state.Overlay.DurationMs);
+
+        // Evaluating past the end of the fade settles to exact target RGBA and stops active transition.
+        WasmRenderStateDto settled = registry.CaptureRenderState(
+            mounted.SessionId,
+            elapsedAnimationMs: state.Overlay.StartMs + state.Overlay.DurationMs + 10);
+        Assert.NotNull(settled.Overlay);
+        Assert.Equal(0x112233C8u, settled.Overlay!.CurrentRgba);
+        Assert.False(settled.Overlay.IsActive);
+        Assert.False(settled.HasActiveTransition);
+
+        // HPR_AUDIO_FADE preserves durationMs on WebAudioEvent.
+        Assert.Contains(
+            state.Audio.RecentEvents,
+            static ev => ev.Kind == WebAudioEventKind.SetBgmVolume && ev.Volume == 25 && ev.DurationMs == 300);
+
+        // Source-generated JSON round-trip preserves all v6 fields.
+        string json = WasmSessionRegistry.Serialize(settled);
+        WasmRenderStateDto? roundTripped = WasmSessionRegistry.Deserialize<WasmRenderStateDto>(json);
+        Assert.NotNull(roundTripped);
+        Assert.Equal(0x112233C8u, roundTripped!.Overlay?.CurrentRgba);
+        Assert.Equal(150, roundTripped.BackgroundImages?[0].ScalePercent);
+
+        // Skia RGBA rasterization succeeds cleanly with transform + overlay active.
+        (WasmFrameRgbaMetaDto meta, byte[] pixels) = registry.RenderFrameRgba(
+            mounted.SessionId,
+            physicalWidth: 160,
+            physicalHeight: 90,
+            elapsedAnimationMs: state.Overlay.StartMs + state.Overlay.DurationMs + 10);
+        Assert.Equal(160, meta.Width);
+        Assert.Equal(90, meta.Height);
+        Assert.Equal(160 * 90 * 4, pixels.Length);
+    }
 }

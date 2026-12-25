@@ -805,7 +805,7 @@ public partial class PlayStage
             RuntimeSessionRenderState? freshState = await SessionManager.GetSessionRenderStateAsync(
                 sid,
                 uid,
-                elapsedAnimationMs: _animationClock.ElapsedMilliseconds,
+                elapsedAnimationMs: 0,
                 afterAudioEventSequence: _audioSyncedSessionId == sid ? _lastAudioEventSeq : 0,
                 acknowledgeFrame: false);
 
@@ -832,7 +832,7 @@ public partial class PlayStage
                         freshState = await SessionManager.GetSessionRenderStateAsync(
                             sid,
                             uid,
-                            elapsedAnimationMs: _animationClock.ElapsedMilliseconds,
+                            elapsedAnimationMs: 0,
                             afterAudioEventSequence: _audioSyncedSessionId == sid ? _lastAudioEventSeq : 0,
                             acknowledgeFrame: false);
                         if (freshState is null || freshState.PendingInput?.GenerationId != expectedGenId)
