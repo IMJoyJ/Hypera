@@ -246,6 +246,20 @@ public partial class PlayStage
                 break;
             }
 
+            case WebAudioEventKind.PlaySoundEffectData when !string.IsNullOrWhiteSpace(ev.InlineAudioBase64):
+            {
+                string mime = ev.Format switch
+                {
+                    AudioContainerFormat.Mp3 => "audio/mpeg",
+                    AudioContainerFormat.Ogg => "audio/ogg",
+                    AudioContainerFormat.Flac => "audio/flac",
+                    AudioContainerFormat.M4a => "audio/mp4",
+                    _ => "audio/wav",
+                };
+                await TryJsVoidAsync("hyperaPlayer.playSeData", ev.ChannelIndex, ev.InlineAudioBase64, mime, ev.Volume);
+                break;
+            }
+
             case WebAudioEventKind.StopSoundEffect:
                 await TryJsVoidAsync("hyperaPlayer.stopSe", ev.ChannelIndex);
                 break;

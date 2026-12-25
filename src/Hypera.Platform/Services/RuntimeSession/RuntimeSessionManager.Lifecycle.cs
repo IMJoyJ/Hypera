@@ -2,6 +2,8 @@ using Hypera.Bytecode;
 using Hypera.Database.Sqlite;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
+using Hypera.Platform.Plugins;
+using Hypera.Plugins;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
 using Microsoft.EntityFrameworkCore;
@@ -133,9 +135,68 @@ public sealed partial class RuntimeSessionManager
                     ? (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? "mobile" : "desktop")
                     : "server";
 
+                bool isMultiUser = _hostOptions.HostMode == PlatformHostMode.MultiUserServer;
+                bool networkEnabled = !isMultiUser || _hostOptions.AllowPluginNetworkOnServer;
+                PluginConfigValues pluginConfigValues = _pluginService.LoadPluginConfigValues(userId, appId);
+                PluginSecretStore secretStore = _pluginService.GetSecretStore(userId, appId);
+                var writableStorage = new WritableSaveDirectory(saveRootPath);
+
+                List<NetworkPattern>? serverAllowPatterns = null;
+                if (isMultiUser && _hostOptions.AllowedServerPluginNetworkHosts is { Count: > 0 })
+                {
+                    serverAllowPatterns = [];
+                    foreach (string rawPat in _hostOptions.AllowedServerPluginNetworkHosts)
+                    {
+                        if (!string.IsNullOrWhiteSpace(rawPat) && NetworkPattern.TryParse(rawPat.Trim(), out NetworkPattern? parsedPat))
+                        {
+                            serverAllowPatterns.Add(parsedPat);
+                        }
+                    }
+                }
+
+                var callLimits = new PluginCallLimits
+                {
+                    RunningTasks = _hostOptions.MaxPluginRunningTasks ?? (isMultiUser ? 4 : PluginCallLimits.Default.RunningTasks),
+                    AnswerBytes = _hostOptions.MaxPluginAnswerBytes ?? (isMultiUser ? 2 * 1024 * 1024 : PluginCallLimits.Default.AnswerBytes),
+                };
+
+                var capabilities = new PluginCapabilities
+                {
+                    Network = networkEnabled ? _pluginNetwork.For((pid, key) => secretStore.GetSecret(pid, key)) : null,
+                    Storage = _hostOptions.AllowPluginStorage ? new PluginFileStorage(writableStorage) : null,
+                    Limits = callLimits,
+                    MayUseNetwork = pkg =>
+                    {
+                        if (!networkEnabled || !secretStore.IsNetworkAllowed(pkg.Id))
+                        {
+                            return false;
+                        }
+
+                        if (serverAllowPatterns is not null)
+                        {
+                            // On multi-user server with explicit operator allowlist, every declared static host must be within the allowlist
+                            if (pkg.Manifest.Needs.Network.FromConfig.Length > 0)
+                            {
+                                return false;
+                            }
+
+                            foreach (NetworkPattern needed in pkg.Manifest.Needs.Network.Listed)
+                            {
+                                if (!serverAllowPatterns.Any(allowed => IsPatternCoveredBy(needed, allowed)))
+                                {
+                                    return false;
+                                }
+                            }
+                        }
+
+                        return true;
+                    },
+                };
+
                 var loadOptions = new HyperaGameLoadOptions
                 {
                     SaveDirectory = saveRootPath,
+                    WritableStorage = writableStorage,
                     AudioBackend = audioTracker,
                     DisplaySink = yieldDetector,
                     DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
@@ -148,7 +209,12 @@ public sealed partial class RuntimeSessionManager
                     BytecodeReadOptions = bytecodeReadOptions,
                     Plugins = pluginState.Resolution.Packages,
                     PluginPolicy = pluginState.Policy,
-                    HostEnvironment = new HyperaEnvironment(hostKind, PluginsAllowed: pluginState.Policy.AllowPlugins),
+                    PluginConfig = pluginConfigValues,
+                    Capabilities = capabilities,
+                    HostEnvironment = new HyperaEnvironment(
+                        hostKind,
+                        PluginsAllowed: pluginState.Policy.AllowPlugins,
+                        NetworkAllowed: networkEnabled),
                 };
 
                 host = HyperaGameHost.LoadFromVfs(
@@ -374,5 +440,21 @@ public sealed partial class RuntimeSessionManager
             LanguageCode: chosen.LanguageCode,
             IsAutoDefault: false,
             HepStoragePath: chosen.ActiveSubmission!.HepStoragePath!);
+    }
+
+    private static bool IsPatternCoveredBy(NetworkPattern needed, NetworkPattern allowed)
+    {
+        if (needed.IsSecure != allowed.IsSecure || needed.Port != allowed.Port)
+        {
+            return false;
+        }
+
+        if (!allowed.CoversSubdomains)
+        {
+            return !needed.CoversSubdomains && string.Equals(needed.Host, allowed.Host, StringComparison.Ordinal);
+        }
+
+        return (needed.CoversSubdomains && string.Equals(needed.Host, allowed.Host, StringComparison.Ordinal))
+            || needed.Host.EndsWith("." + allowed.Host, StringComparison.Ordinal);
     }
 }

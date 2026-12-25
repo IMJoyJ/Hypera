@@ -200,7 +200,11 @@ public sealed partial class McpGameSession : IDisposable
                 BytecodeReadOptions = packageCache.CreateBytecodeReadOptions(effectiveAllowLarge),
                 Plugins = pluginResolution.Packages,
                 PluginPolicy = PluginPolicy.Default,
-                HostEnvironment = new HyperaEnvironment("tool", PluginsAllowed: true),
+                Capabilities = new PluginCapabilities
+                {
+                    Storage = new PluginFileStorage(activeStorage),
+                },
+                HostEnvironment = new HyperaEnvironment("tool", PluginsAllowed: true, NetworkAllowed: false),
             };
 
             host = HyperaGameHost.LoadFromVfs(

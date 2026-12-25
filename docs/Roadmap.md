@@ -129,44 +129,41 @@ flowchart LR
 
 ---
 
-### Phase E (`v6.1`) — 无栈异步 VM、Capability 权限沙盒、运行期 Hook 与宿主插件 UI
+### Phase E (`v6.1` — 已交付) — 无栈异步 VM、Capability 权限沙盒、运行期 Hook 与宿主插件 UI
 
 在 `.heb` v5 稳定扩展格式与 `.hpx` 声明式插件底座之上，以非破坏性扩展区段/特性名的方式补齐异步网络、运行期 Monkey Patch 与全宿主插件交互闭环：
 
-#### 1. 无栈异步状态机与外部扩展原语
-- 新增 `EngineStepStatus.WaitingAsync`，挂起时释放宿主机线程（天然兼容浏览器 WASM Worker 与服务端异步循环），绝不阻塞 UI 线程或服务端线程池。
-- 双层原语：协作式协程 `AWAIT` + 非阻塞整数句柄 `HPR_TASK_*`，配合 `HPR_HTTP_*` / `HPR_WS_*` / `HPR_JSON_*` / `HPR_B64_*` / `HPR_HASH_*` / `HPR_URL_*` / `HPR_FS_*` / `HPR_KV_*` / `HPR_CFG_*` / `HPR_PRINT_STREAM_*`。
-- 明确定义异步挂起期间及存在外部句柄时的 SaveState / Undo / Replay（`0x80..0x82` 事件桩）契约。
+#### 1. 无栈异步状态机与外部扩展原语（**已交付**）
+- 已落地 `EngineStepStatus.WaitingAsync`、`WhenAsyncReady`、`SkipAsyncWait` 与非阻塞整数句柄任务表（`HPR_TASK_*`），挂起时释放宿主机线程（已接入 CLI、WinForms、WPF/Standalone、Platform/Server/MAUI YieldPump、WASM/PWA、Libretro 与 MCP 全部外层宿主）。
+- 完整落地 `HPR_HTTP_*`（全量/分片/SSE/Base64 四模式）、`HPR_WS_SEND`、`HPR_JSON_*`、`HPR_BASE64`/`HPR_UNBASE64`/`HPR_URLENCODE`/`HPR_URLDECODE`/`HPR_HASH`/`HPR_HMAC`、`HPR_STORE_*`、`HPR_CFG_GET`/`HPR_CFG_GETS`、`HPR_PRINT_STREAM`/`HPR_PRINT_STREAM_END` 与 `HPR_AUDIO_PLAY`（含 WebAudio `PlaySoundEffectData` 内存流播放）。
+- 完整落地 SaveState `PTSK` 持久化、Undo 任务取消/复原与 Replay `0x80..0x82` 确定性重演事件流。
 
-#### 2. Capability 权限沙盒与多租户安全边界
-- `Hypera.Core` 保持**零直接网络/零直接磁盘访问**，全部经由宿主注入的能力接口（`IHyperaNetworkCapability`、`IHyperaStorageCapability`、`IHyperaPluginConfigStore`）执行。
-- **桌面端 / 本地单人端 / WASM 离线端**：插件在 Manifest 中声明所需权限（域名模式、私有存储空间、配置访问），首次加载时由用户确认授权并按包记忆。
-- **`Hypera.Server` 多租户 Web 端安全模型（已冻结）**：
-  - **默认禁止服务端任意出网**，防止 SSRF 与代理滥用；
-  - 对于 LLM / TTS 等由玩家自备 API Key 的扩展场景，优先通过**浏览器侧直连 / 代理转发（Client-Side Fetch Relay，WASM 端原生天然具备）**由当前玩家浏览器直接发起请求（零服务端出口流量、零服务端内网 SSRF 风险、密钥无需托管在服务器）；
-  - 对于联机等确需服务端出网的场景，仅开放管理员显式配置的域名白名单，并在 DNS 解析后对目标 IP 执行严格 SSRF 校验（硬拒绝回环、私网、Link-Local、云元数据地址、重定向二次校验及速率/字节数上限）。
+#### 2. Capability 权限沙盒与多租户安全边界（**已交付**）
+- `Hypera.Core` 保持**零直接网络/零直接磁盘访问**，网络执行物理拆分至独立库 `Hypera.Network`（内置 `NetworkGuard` 阻断回环/私网/Link-Local/CGNAT/云元数据与 IPv4-mapped/NAT64/6to4/ISATAP 隧道、`Connector` DNS 绑定防重绑定、逐跳重定向二次校验与跨源脱敏、流式 `SecretFilter` 防回显泄露，强制校验 TLS 证书有效期）。
+- **桌面端 / 本地单人端 / WASM 离线端**：插件在 Manifest 中声明 `capabilities.network` / `storage` 与 `config` Schema（`int`/`bool`/`string`/`color`/`enum`/`secret`），由隔离的 `PluginSecretStore` 单独保存密钥与逐插件联网授权，`PluginManagerDrawer` 动态渲染配置面板并即时热更新；浏览器离线 PWA 提供基于原生 `fetch()`（禁自动重定向）与 `ClientWebSocket` 的 `BrowserFetchPluginNetwork`。
+- **`Hypera.Server` 多租户 Web 端安全模型**：默认 `AllowPluginNetworkOnServer = false` 禁止服务端出网，按需开放时强制启用 `NetworkGuard.PublicOnly` + 可选管理员域名白名单 `AllowedServerPluginNetworkHosts` + 更严格的并发与响应字节上限。
 
 #### 3. 插件平台演进（**已交付**，详见 [`docs/plugin-architecture-decisions.md`](plugin-architecture-decisions.md)）
 - **插件依赖关系、替换与客户端双冲突策略**：支持 `requires`（含 `order: "after"|"any"`）、`after`、`replaces` 与 `PluginConflictPolicy`（`Override` 默认覆写 / `Refuse` 严格拒绝），并保持规范的 `PluginResolution.Packages` 单一解析顺序与 `AutoEnableNewPlugins`。
 - **`id` 与 `state` 状态域解耦**：默认 `state = id`（或首个 `replaces` 目标）保持严格隔离；可选声明共享/接管 `state` 域以支撑同生态协作、补丁局部覆写与投毒替换无缝继承存档（链接期强校验类型/维度一致，`BindingReport.CrossStateAccess` 与 `PluginTrust.ForeignIds` 显式审计，不兼容存档坚持 *let it crash*）。
 - **洋葱覆写链（`HPR_CALL_BASE` / `HPR_CALL_BASE_AS`）**：完整覆盖扩展指令、游戏用户函数（`@TARGET`）、`#EVENT` 与白名单引擎内建/动态调用（链接期按需字节码改写保证零性能退化；`TRYCALLFORM`/`CALLFORM` 采用透明实参帧透传保留任意 `INT`/`STR`/`REF` 与 `CATCH` 语义）。
-- **中立签名原语与独立私有签发中心**：公开仓 `Hypera.Core` 复用 `.hep` v2 原生 FIPS 204 `ML-DSA-87` + `SHA-512` 暴露纯离线签名读写/验签接口及 DSSE 签名信任包（`PluginTrustBundle`，协议见 `extern/Hypera.Core/docs/plugin-trust-api-contract.md`）；作者注册、命名空间绑定、服务端私钥签发、公钥目录与吊销列表（CRL）完全隔离至独立私有仓库。
-- **自定义 Config Schema**（进行中，随异步能力一并落地）：支持 `int` / `bool` / `string` / `color` / `enum` / `secret`，宿主 UI 自动渲染配置面板，`secret` 隔离存储不随存档/日志泄露。
+- **中立签名原语、独立私有签发中心与全宿主信任客户端**：公开仓 `Hypera.Core` 暴露纯离线 `ML-DSA-87` 签名与 DSSE `PluginTrustBundle`；独立私有签发信任中心 `Hypera.PluginCenter` 已部署上线至 `https://era.duels.link/plugin-trust`；全宿主通过 `PluginTrustClient`（内嵌公开根公钥与基线文档，`If-None-Match`/304、防回滚、单调时钟与按需公钥拉取，支持 `HYPERA_TRUST_URL` 自建或 `off` 离线）与 CLI `trust-sync`/`submit`/`submission`/`download` 完成全闭环。
+- **自定义 Config Schema（`HPR_CFG_*`）**：支持 `int` / `bool` / `string` / `color` / `enum` / `secret`，宿主 UI 自动渲染配置面板，`secret` 隔离存储不随存档/日志/Replay 泄露。
 
 #### 4. 外层宿主 `.hpx` 插件生态闭环与浏览器 `IGlyphRasterizer`（**已交付**）
-- 已在全部 8 个外层宿主完成原生 `.hpx` 插件接入：`Hypera.Cli`（`hypera plugin check/pack/keygen/verify/list` + `run`/`pack`）、`Hypera.Packager`（随附 `.hpx` 自动编译打包与 `--no-plugins` 开关）、`Hypera.Standalone`（三语 `PluginManagerForm` 管理弹窗、局部/全局/随附分层扫描与 `plugins.json`/`plugin-policy.json` 持久化）、`Hypera.Platform` + `Hypera.Server` + `Hypera.Web.UI` + `Hypera.Maui`（服务端多租户默认禁用随附插件、信任包配置与共享三语 `PluginManagerDrawer` 抽屉）、`Hypera.Wasm.Core` + `@hypera/wasm` + `Hypera.Web.Wasm`（IndexedDB 离线 `.hpx` 安装与信任验签），以及 `Hypera.Libretro` 与 `Hypera.Mcp`。
+- 已在全部 8 个外层宿主完成原生 `.hpx` 插件、信任客户端、异步步进与能力沙盒接入：`Hypera.Cli`、`Hypera.Packager`、`Hypera.Standalone`、`Hypera.Platform` / `Hypera.Server` / `Hypera.Web.UI` / `Hypera.Maui`、`Hypera.Wasm.Core` / `@hypera/wasm` / `Hypera.Web.Wasm`、`Hypera.Libretro` 与 `Hypera.Mcp`。
 - 已在 `Hypera.Wasm` Dedicated Worker 与 `Hypera.Web.Wasm` PWA 接入基于浏览器 `OffscreenCanvas` 的同步 `IGlyphRasterizer` 实现，使 WASM Skia 像素渲染模式支持任意系统 CJK / Emoji 字体。
 
 ---
 
-### Phase F (`v6.2+`) — 示范插件与生态验真
+### Phase F (`v6.2+` — 示范生态全部落地) — 示范插件与生态验真
 
-用最复杂的真实需求验证整套标准库、WASM 运行时与插件平台是否真正闭环：
+用最复杂的真实需求验证整套标准库、WASM 运行时与插件平台真正闭环（详见 [`samples/plugins/README.md`](../samples/plugins/README.md)）：
 
-1. **第三方社区分支兼容插件包（已交付参考示范：[`samples/plugins/`](../samples/plugins/README.md)）**：以 100% 纯原生插件形式提供 `hypera.compat-pack`（覆盖屏幕淡入淡出/闪屏、字体描边与底色、背景图层变换、音频淡变与播放状态查询）与 `hypera.compat-cinema`（interface `6.1` `requires` + 共享 `state` + `wraps`/`HPR_CALL_BASE` 伴生补丁），验证零内核污染接入历史生态。
-2. **AI / LLM 扩展示范插件**：基于运行期文本输出 Hook + `HPR_HTTP_*` SSE 流式 + `HPR_JSON_*` + `secret` Config，演示动态文本润色、实时翻译或口上辅助生成。
-3. **实时 TTS 语音示范插件**：基于 `HPR_TASK_*` 非阻塞并发 + `HPR_AUDIO_*` 内存音频流，在不阻塞文本阅读的前提下实现逐句语音朗读。
-4. **联机 / 观战原型插件**：基于 `HPR_WS_*` 与 Replay 事件流，验证轻量化联机同步与观战能力。
+1. **第三方社区分支兼容插件包（已交付）**：`hypera.compat-pack`（屏幕淡变/闪屏、描边、文字底色、图层变换、音频淡变与状态查询）+ `hypera.compat-cinema`（interface `6.1` `requires` + 共享 `state` + `wraps`/`HPR_CALL_BASE` 伴生补丁）。
+2. **AI / LLM 流式伴随示范插件（已交付）**：`hypera.ai-narrator` — 基于 `HPR_HTTP_*` SSE 流式 + `HPR_JSON_*` + `HPR_PRINT_STREAM` + `HPR_STORE_*` 持久化多轮记忆 + `secret` Bearer 令牌注入。
+3. **实时 TTS 语音示范插件（已交付）**：`hypera.tts-voice` — 基于非阻塞二进制 Base64 响应（`HPR_HTTP_SEND(..., 3)`）+ 可跳过等待 + `HPR_AUDIO_PLAY` 内存音频直出（桌面混音器与浏览器 WebAudio 全链路打通）。
+4. **联机 / 观战原型插件（已交付）**：`hypera.coop-sync` — 基于持久 WebSocket（`ws://`/`wss://`）、`HPR_WS_SEND`、`HPR_TASK_NEXT` 与 `HPR_STORE_SAVE` 验证轻量化联机广播与观战同步。
 
 ---
 

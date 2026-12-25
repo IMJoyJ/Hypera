@@ -22,6 +22,8 @@ public sealed record StandalonePluginPreferences
     public bool StrictConflicts { get; init; }
     public bool DeclarePluginInstructions { get; init; }
     public bool RequireVerified { get; init; }
+    public bool AllowPluginNetwork { get; init; } = true;
+    public bool AllowPluginStorage { get; init; } = true;
     public string? TrustBundlePath { get; init; }
     public string? TrustServiceUrl { get; init; } = OfficialPluginTrustDefaults.DefaultServiceBaseUrl;
     public bool UseOfficialTrustDefaults { get; init; } = true;
@@ -60,7 +62,10 @@ public sealed record StandalonePluginSnapshot(
     PluginCatalog Catalog,
     PluginResolution Resolution,
     string? SettingsLoadWarning,
-    string? TrustBundleError);
+    string? TrustBundleError,
+    string? ConfigFilePath = null,
+    PluginConfigValues? ConfigValues = null,
+    PluginSecretStore? SecretStore = null);
 
 /// <summary>
 /// Discovers, resolves, validates, and persists native <c>.hpx</c> plugin configuration for
@@ -70,6 +75,9 @@ public static class StandalonePluginManager
 {
     public const string SettingsFileName = "plugins.json";
     public const string PolicyFileName = "plugin-policy.json";
+    public const string ConfigFileName = "plugin-settings.json";
+    public const string SecretsFileName = "plugin-secrets.json";
+    public const string ConsentFileName = "plugin-consent.json";
 
     private static readonly JsonSerializerOptions PolicyJsonOptions = new()
     {
@@ -112,8 +120,13 @@ public static class StandalonePluginManager
         string saveDir = Path.GetFullPath(target.SaveDirectory);
         string settingsPath = Path.Combine(saveDir, SettingsFileName);
         string policyPath = Path.Combine(saveDir, PolicyFileName);
+        string configPath = Path.Combine(saveDir, ConfigFileName);
+        string secretsPath = Path.Combine(saveDir, SecretsFileName);
+        string consentPath = Path.Combine(saveDir, ConsentFileName);
         string localPluginsDir = Path.Combine(saveDir, "plugins");
         string? globalPluginsDir = overrides.DisableGlobalPlugins ? null : ResolveGlobalPluginsDirectory();
+        var secretStore = new PluginSecretStore(secretsPath, consentPath);
+        PluginConfigValues configValues = LoadConfigValues(configPath);
 
         StandalonePluginPreferences storedPrefs = LoadPreferences(policyPath);
         StandalonePluginPreferences effectivePrefs = storedPrefs with
@@ -149,7 +162,10 @@ public static class StandalonePluginManager
                 new PluginCatalog([], []),
                 new PluginResolution([], [], loadedSettings),
                 settingsWarning,
-                trustError);
+                trustError,
+                configPath,
+                configValues,
+                secretStore);
         }
 
         List<PluginSource> sources = BuildPluginSources(target, basePackageVfs, localPluginsDir, globalPluginsDir, overrides, policy);
@@ -174,7 +190,41 @@ public static class StandalonePluginManager
             catalog,
             resolution,
             settingsWarning,
-            trustError);
+            trustError,
+            configPath,
+            configValues,
+            secretStore);
+    }
+
+    public static PluginConfigValues LoadConfigValues(string configFilePath)
+    {
+        if (string.IsNullOrWhiteSpace(configFilePath) || !File.Exists(configFilePath))
+        {
+            return PluginConfigValues.Empty;
+        }
+
+        try
+        {
+            byte[] raw = File.ReadAllBytes(configFilePath);
+            return PluginConfigValues.TryParse(raw, configFilePath, out PluginConfigValues parsed, out _)
+                ? parsed
+                : PluginConfigValues.Empty;
+        }
+        catch
+        {
+            return PluginConfigValues.Empty;
+        }
+    }
+
+    public static bool TrySaveConfigValues(string configFilePath, PluginConfigValues values)
+    {
+        ArgumentNullException.ThrowIfNull(values);
+        if (string.IsNullOrWhiteSpace(configFilePath))
+        {
+            return false;
+        }
+
+        return TryWriteAtomic(configFilePath, values.ToUtf8Json());
     }
 
     public static StandalonePluginPreferences LoadPreferences(string policyFilePath)

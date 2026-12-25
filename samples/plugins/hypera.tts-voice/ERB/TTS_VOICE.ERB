@@ -1,0 +1,63 @@
+; =============================================================================
+; hypera.tts-voice — Phase F Showcase #3 (Non-Blocking TTS + HPR_AUDIO_PLAY)
+; Pure ERB interface 6.1 plugin:
+;   - Requests binary WAV/MP3/OGG synthesis via HPR_HTTP_SEND(..., 3) (Base64 mode)
+;   - Plays audio bytes directly in memory via HPR_AUDIO_PLAY channel, base64
+;   - Supports both skippable awaited playback (TTS_SPEAK) and fully non-blocking
+;     background prefetch + poll playback (TTS_START / TTS_PLAY_IF_READY)
+; =============================================================================
+
+@TTS_START_IMPL(TEXT)
+#FUNCTION
+#DIMS TEXT
+#DIMS DYNAMIC BODY
+#DIM DYNAMIC TASK_ID
+BODY '= HPR_JSON_SET("", "/voice", HPR_CFG_GETS("voice"))
+BODY '= HPR_JSON_SET(BODY, "/text", TEXT)
+TASK_ID = HPR_HTTP("POST", HPR_CFG_GETS("endpoint"))
+IF HPR_CFG_GET("apiKey") == 1
+    HPR_HTTP_SECRET TASK_ID, "Authorization", "Bearer ", "apiKey"
+ENDIF
+HPR_HTTP_BODY TASK_ID, BODY
+; Mode 3 = receive binary audio payload as Base64
+HPR_HTTP_SEND TASK_ID, 3
+RETURNF TASK_ID
+
+@TTS_SPEAK_IMPL(TEXT)
+#DIMS TEXT
+#DIM DYNAMIC TASK_ID
+#DIM DYNAMIC CH
+#DIM DYNAMIC VOL
+#DIMS DYNAMIC AUDIO_B64
+
+TASK_ID = TTS_START_IMPL(TEXT)
+; Skippable wait (skip=1) so players pressing skip never stall on slow TTS servers
+HPR_TASK_WAIT TASK_ID, 15000, 1
+IF RESULT == 3 && HPR_HTTP_STATUS(TASK_ID) == 200
+    AUDIO_B64 '= HPR_TASK_TEXT(TASK_ID)
+    IF STRLENS(AUDIO_B64) > 0
+        CH = HPR_CFG_GET("channel")
+        VOL = HPR_CFG_GET("volume")
+        HPR_AUDIO_FADE CH, VOL, 0
+        HPR_AUDIO_PLAY CH, AUDIO_B64
+    ENDIF
+ENDIF
+RETURN
+
+@TTS_PLAY_IF_READY_IMPL(TASK_ID)
+#FUNCTION
+#DIM TASK_ID
+#DIM DYNAMIC STATE
+#DIM DYNAMIC CH
+#DIMS DYNAMIC AUDIO_B64
+
+STATE = HPR_TASK_STATE(TASK_ID)
+IF STATE == 3 && HPR_HTTP_STATUS(TASK_ID) == 200
+    AUDIO_B64 '= HPR_TASK_TEXT(TASK_ID)
+    IF STRLENS(AUDIO_B64) > 0
+        CH = HPR_CFG_GET("channel")
+        HPR_AUDIO_PLAY CH, AUDIO_B64
+        RETURNF 1
+    ENDIF
+ENDIF
+RETURNF 0

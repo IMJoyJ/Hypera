@@ -8,6 +8,7 @@
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Core\Hypera.Core.csproj" />
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Database.Sqlite\Hypera.Database.Sqlite.csproj" />
     <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.LegacyPluginShim\Hypera.LegacyPluginShim.csproj" />
+    <ProjectReference Include="..\..\extern\Hypera.Core\src\Hypera.Network\Hypera.Network.csproj" />
     <ProjectReference Include="..\Hypera.Input\Hypera.Input.csproj" />
     <ProjectReference Include="..\Hypera.Platform.Abstractions\Hypera.Platform.Abstractions.csproj" />
   </ItemGroup>

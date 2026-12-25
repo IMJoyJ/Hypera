@@ -199,6 +199,103 @@
                                     @Ui.T("plugins.foreignIdsWarning", string.Join(", ", row.Source.Trust.ForeignIds))
                                 </MudText>
                             }
+
+                            @if (row.Source.Needs is { } needs && (needs.NetworkHosts.Count > 0 || needs.Storage))
+                            {
+                                <div class="d-flex align-center flex-wrap gap-1 mt-1">
+                                    @if (needs.NetworkHosts.Count > 0)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@(row.NetworkAllowed ? Color.Success : Color.Warning)">
+                                            net: @string.Join(", ", needs.NetworkHosts)
+                                        </MudChip>
+                                        <MudSwitch T="bool"
+                                                   @bind-Value="row.NetworkAllowed"
+                                                   Label="Net"
+                                                   Color="Color.Success"
+                                                   Size="Size.Small"
+                                                   Disabled="@(_busy || _overview.Policy.IsMultiUserServer)" />
+                                    }
+                                    @if (needs.Storage)
+                                    {
+                                        <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Info">storage</MudChip>
+                                    }
+                                </div>
+                            }
+
+                            @if (row.Source.ConfigFields is { Count: > 0 } fields)
+                            {
+                                <details class="mt-2">
+                                    <summary style="cursor: pointer; font-size: 0.78rem; opacity: 0.85;">
+                                        Settings (@fields.Count)
+                                    </summary>
+                                    <div class="d-flex flex-column gap-2 mt-2 pl-2">
+                                        @foreach (PluginConfigFieldDto field in fields)
+                                        {
+                                            string fieldKey = field.Key;
+                                            @if (field.Kind == "bool")
+                                            {
+                                                bool curBool = row.ConfigValues.TryGetValue(fieldKey, out string? bv) && bv == "1";
+                                                <MudSwitch T="bool"
+                                                           Value="@curBool"
+                                                           ValueChanged="@(v => row.ConfigValues[fieldKey] = v ? "1" : "0")"
+                                                           Label="@field.Label"
+                                                           Color="Color.Primary"
+                                                           Size="Size.Small"
+                                                           Disabled="@_busy" />
+                                            }
+                                            else if (field.Kind == "enum")
+                                            {
+                                                string curEnum = row.ConfigValues.GetValueOrDefault(fieldKey, field.DefaultValue);
+                                                <MudSelect T="string"
+                                                           Label="@field.Label"
+                                                           Value="@curEnum"
+                                                           ValueChanged="@(v => row.ConfigValues[fieldKey] = v ?? field.DefaultValue)"
+                                                           Dense="true"
+                                                           Margin="Margin.Dense"
+                                                           Disabled="@_busy">
+                                                    @foreach (PluginEnumChoiceDto opt in field.EnumValues)
+                                                    {
+                                                        <MudSelectItem T="string" Value="@opt.Value">@opt.Label</MudSelectItem>
+                                                    }
+                                                </MudSelect>
+                                            }
+                                            else if (field.Kind == "secret")
+                                            {
+                                                string curSec = row.SecretInputs.GetValueOrDefault(fieldKey, string.Empty);
+                                                <MudTextField T="string"
+                                                              Label="@(field.IsSecretSet ? $"{field.Label} (set)" : field.Label)"
+                                                              HelperText="@(field.Description ?? (field.SecretHosts.Count > 0 ? "Hosts: " + string.Join(", ", field.SecretHosts) : null))"
+                                                              InputType="InputType.Password"
+                                                              Value="@curSec"
+                                                              ValueChanged="@(v => row.SecretInputs[fieldKey] = v ?? string.Empty)"
+                                                              Placeholder="@(field.IsSecretSet ? "Leave blank to keep existing secret" : "Enter secret")"
+                                                              Margin="Margin.Dense"
+                                                              Disabled="@_busy" />
+                                            }
+                                            else
+                                            {
+                                                string curText = row.ConfigValues.GetValueOrDefault(fieldKey, field.DefaultValue);
+                                                <MudTextField T="string"
+                                                              Label="@field.Label"
+                                                              HelperText="@field.Description"
+                                                              Value="@curText"
+                                                              ValueChanged="@(v => row.ConfigValues[fieldKey] = v ?? string.Empty)"
+                                                              Margin="Margin.Dense"
+                                                              Disabled="@_busy" />
+                                            }
+                                        }
+                                        <div>
+                                            <MudButton Variant="Variant.Outlined"
+                                                       Color="Color.Primary"
+                                                       Size="Size.Small"
+                                                       Disabled="@_busy"
+                                                       OnClick="@(() => SavePluginConfigRowAsync(row))">
+                                                @Ui.T("plugins.saveOnly")
+                                            </MudButton>
+                                        </div>
+                                    </div>
+                                </details>
+                            }
                         </div>
                     }
                 </div>
@@ -270,10 +367,30 @@
 </div>
 
 @code {
-    private sealed class EditablePluginRow(PluginEntryDto source)
+    private sealed class EditablePluginRow
     {
-        public PluginEntryDto Source { get; } = source;
-        public bool Enabled { get; set; } = source.Enabled;
+        public EditablePluginRow(PluginEntryDto source)
+        {
+            Source = source;
+            Enabled = source.Enabled;
+            NetworkAllowed = source.NetworkAllowed;
+            if (source.ConfigFields is { Count: > 0 })
+            {
+                foreach (PluginConfigFieldDto f in source.ConfigFields)
+                {
+                    if (f.Kind != "secret")
+                    {
+                        ConfigValues[f.Key] = f.Value;
+                    }
+                }
+            }
+        }
+
+        public PluginEntryDto Source { get; }
+        public bool Enabled { get; set; }
+        public bool NetworkAllowed { get; set; }
+        public Dictionary<string, string> ConfigValues { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, string> SecretInputs { get; } = new(StringComparer.Ordinal);
     }
 
     [Parameter] public Guid SessionId { get; set; }
@@ -378,6 +495,14 @@
                     RequireVerified: _requireVerified));
             }
 
+            foreach (EditablePluginRow row in _editablePlugins)
+            {
+                if (row.Source.Needs is { NetworkHosts.Count: > 0 } || row.Source.ConfigFields is { Count: > 0 })
+                {
+                    await PersistRowConfigAsync(row);
+                }
+            }
+
             Snackbar.Add(Ui.T("plugins.savedToast"), Severity.Success);
             if (restartSession && OnReloadRequested.HasDelegate)
             {
@@ -396,6 +521,52 @@
         {
             _busy = false;
         }
+    }
+
+    private async Task SavePluginConfigRowAsync(EditablePluginRow row)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            await PersistRowConfigAsync(row);
+            Snackbar.Add(Ui.T("plugins.savedToast"), Severity.Success);
+            await LoadOverviewAsync();
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private Task PersistRowConfigAsync(EditablePluginRow row)
+    {
+        var values = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach ((string k, string v) in row.ConfigValues)
+        {
+            values[k] = v;
+        }
+
+        var secrets = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach ((string k, string v) in row.SecretInputs)
+        {
+            if (!string.IsNullOrEmpty(v))
+            {
+                secrets[k] = v;
+            }
+        }
+
+        bool? allowNet = row.Source.Needs is { NetworkHosts.Count: > 0 } ? row.NetworkAllowed : null;
+        return PluginService.SavePluginConfigAsync(SessionId, UserId, AppId, row.Source.Id, values, secrets, allowNet);
     }
 
     private async Task OnUploadHpxAsync(IBrowserFile? file)

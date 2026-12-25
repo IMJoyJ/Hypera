@@ -127,6 +127,28 @@ public sealed class PlatformHostOptions
     /// </summary>
     public bool UseOfficialTrustDefaults { get; set; } = true;
 
+    /// <summary>
+    /// Whether multi-user server sessions allow outbound plugin network requests via <c>Hypera.Network</c>
+    /// (guarded by <c>NetworkGuard.PublicOnly</c>). Defaults to <see langword="false"/> for tenant safety.
+    /// Local single-user hosts allow per-plugin user consent using <c>NetworkGuard.Desktop</c>.
+    /// </summary>
+    public bool AllowPluginNetworkOnServer { get; set; } = false;
+
+    /// <summary>
+    /// Optional server-wide operator host allowlist (patterns accepted by <c>NetworkPattern.TryParse</c>)
+    /// further constraining which hosts plugins may contact when <see cref="AllowPluginNetworkOnServer"/> is enabled.
+    /// </summary>
+    public List<string> AllowedServerPluginNetworkHosts { get; set; } = [];
+
+    /// <summary>Whether plugins declaring <c>capabilities.storage</c> may read/write private key-value storage.</summary>
+    public bool AllowPluginStorage { get; set; } = true;
+
+    /// <summary>Optional cap on simultaneous running async plugin tasks per plugin.</summary>
+    public int? MaxPluginRunningTasks { get; set; }
+
+    /// <summary>Optional cap on plugin network response bytes.</summary>
+    public int? MaxPluginAnswerBytes { get; set; }
+
     public string GetResolvedDataRoot() => Path.GetFullPath(DataRootDirectory);
 
     public string GetTrustCacheDirectory() => Path.Combine(GetResolvedDataRoot(), "trust");
@@ -156,4 +178,13 @@ public sealed class PlatformHostOptions
 
     public string GetUserAppPluginPolicyPath(Guid userId, Guid appId) =>
         Path.Combine(GetUserAppSaveDirectory(userId, appId), "plugin-policy.json");
+
+    public string GetUserAppPluginConfigPath(Guid userId, Guid appId) =>
+        Path.Combine(GetUserAppSaveDirectory(userId, appId), "plugin-settings.json");
+
+    public string GetUserAppPluginSecretsPath(Guid userId, Guid appId) =>
+        Path.Combine(GetUserAppSaveDirectory(userId, appId), "plugin-secrets.json");
+
+    public string GetUserAppPluginConsentPath(Guid userId, Guid appId) =>
+        Path.Combine(GetUserAppSaveDirectory(userId, appId), "plugin-consent.json");
 }

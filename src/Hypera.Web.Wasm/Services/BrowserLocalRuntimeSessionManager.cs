@@ -4,6 +4,7 @@ using Hypera.Persistence.Replay;
 using Hypera.Platform;
 using Hypera.Platform.Domain;
 using Hypera.Platform.Services;
+using Hypera.Plugins;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.Runtime.Inspection;
@@ -31,6 +32,22 @@ public sealed class BrowserLocalRuntimeSessionManager(
 
     internal WasmRuntimeSession? TryGetRuntimeSession(Guid sessionId) =>
         _sessions.TryGetValue(sessionId, out ManagedBrowserSession? managed) ? managed.Runtime : null;
+
+    internal void UpdateSessionSecrets(Guid sessionId, Dictionary<string, Dictionary<string, string>> secrets)
+    {
+        if (_sessions.TryGetValue(sessionId, out ManagedBrowserSession? managed))
+        {
+            managed.UpdateSecrets(secrets);
+        }
+    }
+
+    internal void UpdateSessionConsent(Guid sessionId, Dictionary<string, bool> consent)
+    {
+        if (_sessions.TryGetValue(sessionId, out ManagedBrowserSession? managed))
+        {
+            managed.UpdateConsent(consent);
+        }
+    }
 
     public async Task<RuntimeSessionSnapshot> StartSessionAsync(
         Guid userId,
@@ -63,6 +80,14 @@ public sealed class BrowserLocalRuntimeSessionManager(
             cancellationToken);
 
         BrowserAppPluginLaunchData pluginLaunch = await pluginManagement.LoadLaunchDataAsync(appId, cancellationToken);
+        var liveSecrets = new Dictionary<string, Dictionary<string, string>>(pluginLaunch.Secrets, StringComparer.Ordinal);
+        var liveConsent = new Dictionary<string, bool>(pluginLaunch.NetworkConsent, StringComparer.Ordinal);
+        var browserNetwork = new BrowserFetchPluginNetwork((pid, key) =>
+            liveSecrets.TryGetValue(pid, out Dictionary<string, string>? own)
+            && own.TryGetValue(key, out string? v)
+            && !string.IsNullOrEmpty(v)
+                ? v
+                : null);
 
         var sessionOpts = new WasmSessionOptions
         {
@@ -79,6 +104,12 @@ public sealed class BrowserLocalRuntimeSessionManager(
             StrictPluginConflicts = pluginLaunch.Policy.StrictConflicts,
             RequireVerifiedPlugins = pluginLaunch.Policy.RequireVerified,
             PluginSettings = pluginLaunch.Settings,
+            PluginConfig = pluginLaunch.ConfigValues,
+            PluginCapabilities = new PluginCapabilities
+            {
+                Network = browserNetwork,
+                MayUseNetwork = pkg => liveConsent.TryGetValue(pkg.Id, out bool allowed) && allowed,
+            },
             ExternalPluginArchives = pluginLaunch.ExternalArchives,
             GlyphRasterizer = OperatingSystem.IsBrowser() ? BrowserWasmGlyphRasterizer.Instance : null,
         };
@@ -96,12 +127,13 @@ public sealed class BrowserLocalRuntimeSessionManager(
         await StopSessionsForAppAsync(appId, cancellationToken);
 
         Guid sessionId = Guid.NewGuid();
-        var managed = new ManagedBrowserSession(sessionId, userId, appId, versionId, versionLabel, languageCode, runtime);
+        var managed = new ManagedBrowserSession(sessionId, userId, appId, versionId, versionLabel, languageCode, runtime, browserNetwork, liveSecrets, liveConsent);
         _sessions[sessionId] = managed;
 
         await FlushDirtySavesAsync(managed, cancellationToken);
         await versionResolution.RecordLaunchAsync(userId, appId, versionId, languageCode, cancellationToken);
         managed.PublishCurrentFrame();
+        EnsureBrowserAsyncPump(managed);
         return managed.BuildSnapshot();
     }
 
@@ -191,6 +223,7 @@ public sealed class BrowserLocalRuntimeSessionManager(
         {
             await FlushDirtySavesAsync(m, cancellationToken);
             m.PublishCurrentFrame();
+            EnsureBrowserAsyncPump(m);
         }
 
         return new SessionHitTestActionResult(hit, slots, submitted, m.BuildSnapshot());
@@ -214,6 +247,7 @@ public sealed class BrowserLocalRuntimeSessionManager(
         m.Touch();
         await FlushDirtySavesAsync(m, cancellationToken);
         m.PublishCurrentFrame();
+        EnsureBrowserAsyncPump(m);
         return m.BuildSnapshot();
     }
 
@@ -224,6 +258,7 @@ public sealed class BrowserLocalRuntimeSessionManager(
         m.Touch();
         await FlushDirtySavesAsync(m, cancellationToken);
         m.PublishCurrentFrame();
+        EnsureBrowserAsyncPump(m);
         return m.BuildSnapshot();
     }
 
@@ -252,6 +287,7 @@ public sealed class BrowserLocalRuntimeSessionManager(
         {
             await FlushDirtySavesAsync(m, cancellationToken);
             m.PublishCurrentFrame();
+            EnsureBrowserAsyncPump(m);
         }
 
         SaveStateMetadata? meta = null;
@@ -275,6 +311,7 @@ public sealed class BrowserLocalRuntimeSessionManager(
         m.Touch();
         await FlushDirtySavesAsync(m, cancellationToken);
         m.PublishCurrentFrame();
+        EnsureBrowserAsyncPump(m);
         return m.BuildSnapshot();
     }
 
@@ -331,6 +368,7 @@ public sealed class BrowserLocalRuntimeSessionManager(
         m.Touch();
         await FlushDirtySavesAsync(m, cancellationToken);
         m.PublishCurrentFrame();
+        EnsureBrowserAsyncPump(m);
         return true;
     }
 
@@ -603,10 +641,56 @@ public sealed class BrowserLocalRuntimeSessionManager(
         return (resolved.VersionId, resolved.VersionLabel, resolved.LanguageCode, resolved.HepStoragePath);
     }
 
+    private void EnsureBrowserAsyncPump(ManagedBrowserSession managed)
+    {
+        if (managed.Runtime.EffectiveStatus != EngineStepStatus.WaitingAsync || !managed.TryStartAsyncPump())
+        {
+            return;
+        }
+
+        _ = RunBrowserAsyncPumpAsync(managed);
+    }
+
+    private async Task RunBrowserAsyncPumpAsync(ManagedBrowserSession managed)
+    {
+        try
+        {
+            while (!_disposed && !managed.IsDisposed && managed.Runtime.EffectiveStatus == EngineStepStatus.WaitingAsync)
+            {
+                await managed.Runtime.WhenAsyncReady(managed.PumpToken);
+                if (_disposed || managed.IsDisposed)
+                {
+                    break;
+                }
+
+                managed.Runtime.StepTurn();
+                managed.Touch();
+                await FlushDirtySavesAsync(managed, CancellationToken.None);
+                managed.PublishCurrentFrame();
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            managed.EndAsyncPump();
+        }
+    }
+
     private sealed class ManagedBrowserSession : IDisposable
     {
         private readonly List<FrameSubscription> _subscribers = [];
+        private readonly BrowserFetchPluginNetwork _network;
+        private readonly Dictionary<string, Dictionary<string, string>> _secrets;
+        private readonly Dictionary<string, bool> _consent;
+        private readonly CancellationTokenSource _pumpCts = new();
         private long _flushSequence;
+        private bool _asyncPumpRunning;
+        private bool _disposed;
 
         public ManagedBrowserSession(
             Guid sessionId,
@@ -615,7 +699,10 @@ public sealed class BrowserLocalRuntimeSessionManager(
             Guid versionId,
             string versionLabel,
             string languageCode,
-            WasmRuntimeSession runtime)
+            WasmRuntimeSession runtime,
+            BrowserFetchPluginNetwork network,
+            Dictionary<string, Dictionary<string, string>> secrets,
+            Dictionary<string, bool> consent)
         {
             SessionId = sessionId;
             UserId = userId;
@@ -624,6 +711,9 @@ public sealed class BrowserLocalRuntimeSessionManager(
             VersionLabel = versionLabel;
             LanguageCode = languageCode;
             Runtime = runtime;
+            _network = network;
+            _secrets = secrets;
+            _consent = consent;
             LastActiveAtUtc = DateTime.UtcNow;
         }
 
@@ -635,8 +725,41 @@ public sealed class BrowserLocalRuntimeSessionManager(
         public string LanguageCode { get; }
         public WasmRuntimeSession Runtime { get; }
         public DateTime LastActiveAtUtc { get; private set; }
+        public bool IsDisposed => _disposed;
+        public CancellationToken PumpToken => _pumpCts.Token;
 
         public void Touch() => LastActiveAtUtc = DateTime.UtcNow;
+
+        public bool TryStartAsyncPump()
+        {
+            if (_disposed || _asyncPumpRunning)
+            {
+                return false;
+            }
+
+            _asyncPumpRunning = true;
+            return true;
+        }
+
+        public void EndAsyncPump() => _asyncPumpRunning = false;
+
+        public void UpdateSecrets(Dictionary<string, Dictionary<string, string>> updated)
+        {
+            _secrets.Clear();
+            foreach ((string k, Dictionary<string, string> v) in updated)
+            {
+                _secrets[k] = new Dictionary<string, string>(v, StringComparer.Ordinal);
+            }
+        }
+
+        public void UpdateConsent(Dictionary<string, bool> updated)
+        {
+            _consent.Clear();
+            foreach ((string k, bool v) in updated)
+            {
+                _consent[k] = v;
+            }
+        }
 
         public RuntimeSessionSummary BuildSummary() =>
             new(
@@ -680,6 +803,7 @@ public sealed class BrowserLocalRuntimeSessionManager(
             status switch
             {
                 EngineStepStatus.WaitingInput => DisplayFrameReason.WaitingInput,
+                EngineStepStatus.WaitingAsync => DisplayFrameReason.WaitingAsync,
                 EngineStepStatus.Yielded => DisplayFrameReason.Yield,
                 EngineStepStatus.Completed => DisplayFrameReason.Completed,
                 EngineStepStatus.Faulted => DisplayFrameReason.Faulted,
@@ -711,6 +835,14 @@ public sealed class BrowserLocalRuntimeSessionManager(
 
         public void Dispose()
         {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            try { _pumpCts.Cancel(); } catch { }
+            _pumpCts.Dispose();
             foreach (FrameSubscription sub in _subscribers.ToArray())
             {
                 sub.Complete();
@@ -718,6 +850,7 @@ public sealed class BrowserLocalRuntimeSessionManager(
 
             _subscribers.Clear();
             Runtime.Dispose();
+            _network.Dispose();
         }
     }
 

@@ -171,6 +171,8 @@ public sealed class PlatformPluginService : IPluginManagementService
         string normalizedUserAppPluginsDir = Path.GetFullPath(userAppPluginsDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
         var entries = new List<PluginEntryDto>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        PluginConfigValues configValues = LoadPluginConfigValues(userId, appId);
+        PluginSecretStore secretStore = GetSecretStore(userId, appId);
 
         void AppendEntry(PluginCandidate candidate, bool enabled)
         {
@@ -225,7 +227,10 @@ public sealed class PlatformPluginService : IPluginManagementService
                 Location: pkg.Location,
                 InstructionCount: pkg.Manifest.Instructions.Length,
                 WrapCount: pkg.Manifest.Wraps.Length,
-                CanRemove: canRemove));
+                CanRemove: canRemove,
+                Needs: PluginSecretStore.DescribeNeeds(pkg.Manifest),
+                ConfigFields: PluginSecretStore.DescribeConfigFields(pkg.Manifest, configValues, secretStore.HasSecret, languageCode),
+                NetworkAllowed: secretStore.IsNetworkAllowed(id)));
         }
 
         foreach (PluginSettingsEntry setting in resolution.Settings.Entries)
@@ -451,6 +456,101 @@ public sealed class PlatformPluginService : IPluginManagementService
         }
 
         return Task.FromResult(removed);
+    }
+
+    internal PluginConfigValues LoadPluginConfigValues(Guid userId, Guid appId)
+    {
+        string path = _hostOptions.GetUserAppPluginConfigPath(userId, appId);
+        if (!File.Exists(path))
+        {
+            return PluginConfigValues.Empty;
+        }
+
+        try
+        {
+            byte[] raw = File.ReadAllBytes(path);
+            return PluginConfigValues.TryParse(raw, path, out PluginConfigValues parsed, out _)
+                ? parsed
+                : PluginConfigValues.Empty;
+        }
+        catch
+        {
+            return PluginConfigValues.Empty;
+        }
+    }
+
+    internal PluginSecretStore GetSecretStore(Guid userId, Guid appId) =>
+        new(_hostOptions.GetUserAppPluginSecretsPath(userId, appId), _hostOptions.GetUserAppPluginConsentPath(userId, appId));
+
+    public Task SavePluginConfigAsync(
+        Guid sessionId,
+        Guid userId,
+        Guid appId,
+        string pluginId,
+        IReadOnlyDictionary<string, string?> values,
+        IReadOnlyDictionary<string, string?> secrets,
+        bool? allowNetwork,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
+        ArgumentNullException.ThrowIfNull(values);
+        ArgumentNullException.ThrowIfNull(secrets);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        RuntimeSessionManager? sessionManager = _services?.GetService<RuntimeSessionManager>();
+        HyperaGameHost? activeHost = null;
+        PlatformPluginResolutionSnapshot? snapshot = null;
+        if (sessionId != Guid.Empty && sessionManager is not null)
+        {
+            sessionManager.TryGetSessionPluginState(sessionId, userId, out activeHost, out snapshot);
+        }
+
+        PluginManifest? manifest = snapshot?.Catalog.Plugins
+            .FirstOrDefault(c => string.Equals(c.Package.Id, pluginId, StringComparison.Ordinal))?.Package.Manifest;
+        if (manifest is null)
+        {
+            var sources = new List<PluginSource>();
+            if (!IsMultiUserServer)
+            {
+                sources.Add(PluginSource.FromDirectory(_hostOptions.GetUserAppPluginsDirectory(userId, appId)));
+            }
+
+            sources.Add(PluginSource.FromDirectory(_hostOptions.GetPluginsDirectory()));
+            PluginCatalog scan = PluginCatalog.Scan(sources);
+            manifest = scan.Plugins.FirstOrDefault(c => string.Equals(c.Package.Id, pluginId, StringComparison.Ordinal))?.Package.Manifest;
+        }
+
+        PluginConfigValues updatedConfig = LoadPluginConfigValues(userId, appId);
+        if (manifest is not null && values.Count > 0)
+        {
+            foreach ((string key, string? val) in values)
+            {
+                if (manifest.Config.Any(f => f.Key == key && f.Kind != PluginConfigKind.Secret))
+                {
+                    updatedConfig = updatedConfig.With(manifest, key, val);
+                }
+            }
+
+            TryWriteAtomic(_hostOptions.GetUserAppPluginConfigPath(userId, appId), updatedConfig.ToUtf8Json());
+        }
+
+        PluginSecretStore secretStore = GetSecretStore(userId, appId);
+        if (secrets.Count > 0)
+        {
+            secretStore.SetSecrets(pluginId, secrets);
+        }
+
+        if (allowNetwork.HasValue && (!IsMultiUserServer || _hostOptions.AllowPluginNetworkOnServer))
+        {
+            secretStore.SetNetworkAllowed(pluginId, allowNetwork.Value);
+        }
+
+        if (activeHost is not null)
+        {
+            activeHost.Engine.PluginConfig = updatedConfig;
+        }
+
+        return Task.CompletedTask;
     }
 
     private PluginPolicy BuildEffectivePolicy(Guid userId, Guid appId, out string? warning)

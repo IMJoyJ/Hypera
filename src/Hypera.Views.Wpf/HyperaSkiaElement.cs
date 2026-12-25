@@ -53,6 +53,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
     private bool _wasOverlayTransitionActive;
     private long _lastPaintElapsedMs;
     private bool _isTicking;
+    private bool _asyncWaitSubscribed;
     private bool _loopRequested;
     private bool _disposed;
     private TimeSpan _activeFrameInterval = TimeSpan.FromMilliseconds(16);
@@ -96,6 +97,7 @@ public partial class HyperaSkiaElement : SKElement, IDisposable
             _hoveredButton = null;
             _hoveredCbgButtonValue = null;
             _pendingHoverRefresh = false;
+            _asyncWaitSubscribed = false;
             _trackedGenerationId = -1;
             _lastObservedFlushSeq = _engine?.RedrawFlushSequence ?? -1;
             _timeoutDeadlineTimestamp = 0;

@@ -10,7 +10,9 @@ using Hypera.Data;
 using Hypera.Database.Sqlite;
 using Hypera.Diagnostics;
 using Hypera.Localization;
+using Hypera.Network;
 using Hypera.Persistence;
+using Hypera.Platform.Plugins;
 using Hypera.Plugins;
 using Hypera.Rendering;
 using Hypera.Runtime;
@@ -204,6 +206,24 @@ public sealed class StandaloneGameSession : IDisposable
             var audioMixer = new CrossPlatformAudioMixer(vfs, sampleRate: 48_000);
             owned.Add(audioMixer);
 
+            var writableStorage = new WritableSaveDirectory(target.SaveDirectory);
+            PluginNetwork? pluginNetwork = null;
+            if (pluginState.Preferences.AllowPluginNetwork)
+            {
+                pluginNetwork = new PluginNetwork(new PluginNetworkOptions { Guard = NetworkGuard.Desktop });
+                owned.Add(pluginNetwork);
+            }
+
+            PluginSecretStore? secretStore = pluginState.SecretStore;
+            var capabilities = new PluginCapabilities
+            {
+                Network = pluginNetwork?.For((pluginId, key) => secretStore?.GetSecret(pluginId, key)),
+                Storage = pluginState.Preferences.AllowPluginStorage ? new PluginFileStorage(writableStorage) : null,
+                MayUseNetwork = pkg =>
+                    pluginState.Preferences.AllowPluginNetwork
+                    && (secretStore?.IsNetworkAllowed(pkg.Id) ?? false),
+            };
+
             ICompileCache? effectiveCompileCache = compileCache
                 ?? (target.Kind is StandaloneTargetKind.Directory or StandaloneTargetKind.ZipArchive
                     ? ResolveDefaultCompileCache()
@@ -212,6 +232,7 @@ public sealed class StandaloneGameSession : IDisposable
             var loadOptions = new HyperaGameLoadOptions
             {
                 SaveDirectory = target.SaveDirectory,
+                WritableStorage = writableStorage,
                 AudioBackend = audioMixer,
                 DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
                 UsePrebuiltBytecode = true,
@@ -224,8 +245,13 @@ public sealed class StandaloneGameSession : IDisposable
                 BytecodeReadOptions = effectiveBytecodeOptions,
                 Plugins = pluginState.Resolution.Packages,
                 PluginPolicy = pluginState.Policy,
+                PluginConfig = pluginState.ConfigValues,
+                Capabilities = capabilities,
                 DeclarePluginInstructions = pluginState.Preferences.DeclarePluginInstructions,
-                HostEnvironment = new HyperaEnvironment("desktop", PluginsAllowed: pluginState.Policy.AllowPlugins),
+                HostEnvironment = new HyperaEnvironment(
+                    "desktop",
+                    PluginsAllowed: pluginState.Policy.AllowPlugins,
+                    NetworkAllowed: pluginNetwork is not null),
             };
 
             HyperaGameHost host = HyperaGameHost.LoadFromVfs(

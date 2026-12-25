@@ -1,0 +1,39 @@
+{
+  "schema": 1,
+  "id": "hypera.coop-sync",
+  "version": "1.0.0",
+  "name": "Hypera Co-op & Spectator WebSocket Relay (Showcase)",
+  "author": "Hypera Project",
+  "engine": "6.1",
+  "capabilities": {
+    "network": ["config:relayUrl"],
+    "storage": true
+  },
+  "config": [
+    {
+      "key": "relayUrl",
+      "type": "string",
+      "label": { "en": "WebSocket Relay URL", "zh-CN": "WebSocket 联机中继地址", "ja": "WebSocket リレー URL" },
+      "description": { "en": "ws:// or wss:// room endpoint.", "zh-CN": "支持 ws:// 或 wss:// 的房间中继地址。" },
+      "default": "ws://127.0.0.1:8765/room"
+    },
+    {
+      "key": "roomToken",
+      "type": "secret",
+      "label": { "en": "Room Access Token", "zh-CN": "房间访问令牌" }
+    },
+    {
+      "key": "playerName",
+      "type": "string",
+      "label": { "en": "Display Name", "zh-CN": "联机昵称" },
+      "default": "Spectator"
+    }
+  ],
+  "instructions": [
+    { "name": "COOP_CONNECT", "params": [], "handler": "COOP_CONNECT_IMPL", "group": "coop" },
+    { "name": "COOP_BROADCAST", "params": ["STR eventType", "STR payloadJson"], "handler": "COOP_BROADCAST_IMPL", "group": "coop" },
+    { "name": "COOP_POLL", "params": ["INT waitMs?"], "handler": "COOP_POLL_IMPL", "group": "coop" },
+    { "name": "COOP_DISCONNECT", "params": [], "handler": "COOP_DISCONNECT_IMPL", "group": "coop" },
+    { "name": "COOP_LAST_EVENT", "params": [], "returns": "STR", "handler": "COOP_LAST_EVENT_IMPL", "group": "coop" }
+  ]
+}

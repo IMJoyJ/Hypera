@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
 using Hypera.Bytecode;
+using Hypera.Network;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
+using Hypera.Platform.Plugins;
+using Hypera.Plugins;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
 using Microsoft.EntityFrameworkCore;
@@ -24,6 +27,7 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
     private readonly IUserSaveService _saveService;
     private readonly ISoftLimitApprovalStore _softLimitApprovals;
     private readonly PlatformPluginService _pluginService;
+    private readonly PluginNetwork _pluginNetwork;
 
     private readonly ConcurrentDictionary<Guid, ManagedSession> _sessionsById = new();
     private readonly ConcurrentDictionary<(Guid UserId, Guid AppId), Guid> _activeSessionByUserApp = new();
@@ -53,6 +57,12 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
         _saveService = saveService;
         _softLimitApprovals = softLimitApprovals ?? new ApprovedResourceLimitStore(hostOptions);
         _pluginService = pluginService ?? new PlatformPluginService(hostOptions);
+        _pluginNetwork = new PluginNetwork(new PluginNetworkOptions
+        {
+            Guard = hostOptions.HostMode == PlatformHostMode.SingleUserLocalAdmin
+                ? NetworkGuard.Desktop
+                : NetworkGuard.PublicOnly,
+        });
     }
 
     public int CachedModuleCount => _packageCache.Count;
@@ -363,5 +373,6 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
 
         _sessionsById.Clear();
         _activeSessionByUserApp.Clear();
+        _pluginNetwork.Dispose();
     }
 }

@@ -11,6 +11,8 @@ using Hypera.Database.Sqlite;
 using Hypera.Diagnostics;
 using Hypera.Input.Models;
 using Hypera.Localization;
+using Hypera.Network;
+using Hypera.Platform.Plugins;
 using Hypera.Plugins;
 using Hypera.Runtime;
 using Hypera.Runtime.Replay;
@@ -171,6 +173,16 @@ public static class Program
                     }
 
                     CliPluginCommand.ReportPluginDiagnostics(catalog, resolution, Console.Error);
+                    using PluginNetwork? bundledNetwork = pluginOptions.AllowPluginNetwork
+                        ? new PluginNetwork(new PluginNetworkOptions
+                        {
+                            Guard = pluginOptions.PublicOnlyPluginNetwork ? NetworkGuard.PublicOnly : NetworkGuard.Desktop,
+                        })
+                        : null;
+                    string bundledSaveDir = baseDir;
+                    PluginConfigValues bundledCfg = PluginConfigValues.Empty;
+                    _ = CliPluginCommand.TryLoadPluginConfigValues(pluginOptions, bundledSaveDir, out bundledCfg, out _);
+                    var bundledStorage = new WritableSaveDirectory(bundledSaveDir);
                     using HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
                         vfs,
                         ownsVfs: true,
@@ -179,7 +191,14 @@ public static class Program
                             bytecodeReadOptions,
                             plugins: resolution.Packages,
                             pluginPolicy: pluginPolicy,
-                            declarePluginInstructions: pluginOptions.DeclarePluginInstructions));
+                            declarePluginInstructions: pluginOptions.DeclarePluginInstructions,
+                            pluginConfig: bundledCfg,
+                            capabilities: new PluginCapabilities
+                            {
+                                Network = bundledNetwork?.For((pid, key) => pluginOptions.PluginSecrets.GetValueOrDefault((pid, key))),
+                                Storage = new PluginFileStorage(bundledStorage),
+                            },
+                            writableStorage: bundledStorage));
                     if (pluginOptions.PrintPluginReport)
                     {
                         Console.WriteLine(gameHost.Binding.ToText(HyperaLocalizer.Default));
@@ -214,7 +233,10 @@ public static class Program
         long? randomSeed = null,
         ImmutableArray<PluginPackage> plugins = default,
         PluginPolicy? pluginPolicy = null,
-        bool declarePluginInstructions = false) => new()
+        bool declarePluginInstructions = false,
+        PluginConfigValues? pluginConfig = null,
+        PluginCapabilities? capabilities = null,
+        IWritableUserStorage? writableStorage = null) => new()
     {
         DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
         HepReadOptions = hepReadOptions,
@@ -223,7 +245,13 @@ public static class Program
         Plugins = plugins.IsDefault ? [] : plugins,
         PluginPolicy = pluginPolicy,
         DeclarePluginInstructions = declarePluginInstructions,
-        HostEnvironment = new HyperaEnvironment("cli", PluginsAllowed: pluginPolicy?.AllowPlugins ?? true),
+        PluginConfig = pluginConfig,
+        Capabilities = capabilities,
+        WritableStorage = writableStorage,
+        HostEnvironment = new HyperaEnvironment(
+            "cli",
+            PluginsAllowed: pluginPolicy?.AllowPlugins ?? true,
+            NetworkAllowed: capabilities?.Network is not null),
     };
 
     private static int HandleRun(string[] args)
@@ -273,6 +301,29 @@ public static class Program
             bool isHebFile = File.Exists(fullTargetPath) &&
                 Path.GetExtension(fullTargetPath).Equals(".heb", StringComparison.OrdinalIgnoreCase);
 
+            string cliSaveDir = Directory.Exists(fullTargetPath)
+                ? fullTargetPath
+                : (Path.GetDirectoryName(fullTargetPath) ?? Environment.CurrentDirectory);
+
+            if (!CliPluginCommand.TryLoadPluginConfigValues(pluginOptions, cliSaveDir, out PluginConfigValues pluginConfigValues, out string? cfgError))
+            {
+                Console.Error.WriteLine($"[hypera] {cfgError}");
+                return 1;
+            }
+
+            using PluginNetwork? cliNetwork = pluginOptions.AllowPluginNetwork
+                ? new PluginNetwork(new PluginNetworkOptions
+                {
+                    Guard = pluginOptions.PublicOnlyPluginNetwork ? NetworkGuard.PublicOnly : NetworkGuard.Desktop,
+                })
+                : null;
+            var cliWritableStorage = new WritableSaveDirectory(cliSaveDir);
+            var cliCapabilities = new PluginCapabilities
+            {
+                Network = cliNetwork?.For((pid, key) => pluginOptions.PluginSecrets.GetValueOrDefault((pid, key))),
+                Storage = new PluginFileStorage(cliWritableStorage),
+            };
+
             HyperaGameHost gameHost;
             if (isHebFile)
             {
@@ -301,7 +352,10 @@ public static class Program
                         randomSeed,
                         resolution.Packages,
                         pluginPolicy,
-                        pluginOptions.DeclarePluginInstructions));
+                        pluginOptions.DeclarePluginInstructions,
+                        pluginConfigValues,
+                        cliCapabilities,
+                        cliWritableStorage));
             }
             else
             {
@@ -333,7 +387,10 @@ public static class Program
                             randomSeed,
                             resolution.Packages,
                             pluginPolicy,
-                            pluginOptions.DeclarePluginInstructions));
+                            pluginOptions.DeclarePluginInstructions,
+                            pluginConfigValues,
+                            cliCapabilities,
+                            cliWritableStorage));
                 }
                 catch
                 {

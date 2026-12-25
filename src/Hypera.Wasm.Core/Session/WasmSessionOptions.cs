@@ -110,6 +110,15 @@ public sealed class WasmSessionOptions
     /// </summary>
     public bool UseOfficialTrustDefaults { get; init; } = true;
 
+    /// <summary>Whether plugins declaring <c>capabilities.storage</c> may read/write private storage backed by <c>InMemoryWritableStorage</c>.</summary>
+    public bool AllowPluginStorage { get; init; } = true;
+
+    /// <summary>Optional plugin capability provider (for browser <c>fetch</c>/WebSocket network and storage).</summary>
+    public PluginCapabilities? PluginCapabilities { get; init; }
+
+    /// <summary>Optional non-secret plugin settings (<c>HPR_CFG_*</c>).</summary>
+    public PluginConfigValues? PluginConfig { get; init; }
+
     /// <summary>
     /// Optional host glyph rasterizer (such as browser Worker <c>OffscreenCanvas</c>) for characters
     /// missing from embedded and game fonts.

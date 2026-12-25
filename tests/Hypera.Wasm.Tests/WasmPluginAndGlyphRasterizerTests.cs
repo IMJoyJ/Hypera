@@ -8,8 +8,10 @@ using Hypera.Data;
 using Hypera.Persistence;
 using Hypera.Plugins;
 using Hypera.Rendering;
+using Hypera.Runtime;
 using Hypera.VirtualFs;
 using Hypera.Wasm.Protocol;
+using Hypera.Wasm.Session;
 using Xunit;
 
 namespace Hypera.Wasm.Tests;
@@ -191,6 +193,125 @@ public sealed class WasmPluginAndGlyphRasterizerTests
         }
 
         Assert.True(differingBytes > 50, $"Expected rasterized mask to visibly paint pixels, but only {differingBytes} bytes differed.");
+    }
+
+    [Fact]
+    public async Task WasmRuntimeSession_WaitingAsync_SkipAsyncWait_AndPluginFileStorage_WorkEndToEnd()
+    {
+        const string asyncManifest = """
+            {
+              "schema": 1,
+              "id": "demo.wasm-async",
+              "version": "1.0.0",
+              "name": "WASM Async Demo",
+              "author": "Tester",
+              "engine": "6.1",
+              "capabilities": {
+                "network": ["https://api.example.test"],
+                "storage": true
+              },
+              "instructions": [
+                { "name": "WASM_FETCH", "params": ["STR path", "INT skippable"], "handler": "WASM_FETCH_IMPL" }
+              ]
+            }
+            """;
+
+        const string asyncErb = """
+            @WASM_FETCH_IMPL(PATH, SKIPPABLE)
+            #DIMS PATH
+            #DIM SKIPPABLE
+            #DIM DYNAMIC TID
+            TID = HPR_HTTP("GET", "https://api.example.test" + PATH)
+            HPR_HTTP_SEND TID
+            HPR_TASK_WAIT TID, 60000, SKIPPABLE
+            IF RESULT == 3
+                HPR_STORE_SAVE "saved_val", HPR_TASK_TEXT(TID)
+                PRINTFORML GOT=%HPR_TASK_TEXT(TID)%
+            ELSE
+                PRINTFORML SKIPPED={RESULT}
+            ENDIF
+            RETURN
+            """;
+
+        byte[] asyncHpx = BuildHpxBytes("demo.wasm-async", asyncManifest, asyncErb);
+        byte[] gameHep = BuildTempHep(dir =>
+        {
+            WriteText(dir, "CSV/GameBase.csv", "タイトル,WasmAsyncTest\nバージョン,1000\n");
+            WriteText(dir, "ERB/EXTENSIONS.ERH", "#HPR_INSTR WASM_FETCH(STR path, INT skippable)\n");
+            WriteText(dir, "ERB/TITLE.ERB", """
+                @SYSTEM_TITLE
+                WASM_FETCH "/fast", 0
+                WASM_FETCH "/slow", 1
+                WAIT
+                QUIT
+                """);
+            string pluginFile = Path.Combine(dir, "plugins", "demo.wasm-async.hpx");
+            Directory.CreateDirectory(Path.GetDirectoryName(pluginFile)!);
+            File.WriteAllBytes(pluginFile, asyncHpx);
+        });
+
+        var fastGate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var slowGate = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var mockNet = new ControlledMockPluginNetwork(fastGate, slowGate);
+
+        using var ms = new MemoryStream(gameHep, writable: false);
+        using WasmRuntimeSession session = WasmRuntimeSession.OpenHepStream(ms, "async.hep", leaveOpen: false, new WasmSessionOptions
+        {
+            AutoStartSystemFlow = true,
+            PluginCapabilities = new PluginCapabilities
+            {
+                Network = mockNet,
+            },
+        });
+
+        // 1. First request suspends cleanly in WaitingAsync without blocking caller
+        Assert.Equal(EngineStepStatus.WaitingAsync, session.EffectiveStatus);
+
+        // 2. Completing mock network wakes WhenAsyncReady(); pump StepTurn() until /fast completes and /slow suspends
+        fastGate.SetResult("WASM_OK");
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (session.EffectiveStatus == EngineStepStatus.WaitingAsync && session.Engine.AsyncWait?.CanSkip != true)
+        {
+            await session.WhenAsyncReady(cts.Token);
+            session.StepTurn();
+        }
+
+        // Now paused on the second (/slow) skippable request
+        Assert.Equal(EngineStepStatus.WaitingAsync, session.EffectiveStatus);
+        Assert.True(session.Engine.AsyncWait?.CanSkip);
+
+        // 3. SetMessageSkip(true) immediately skips the 60s skippable wait via SkipAsyncWait()
+        EngineStepStatus afterSkip = session.SetMessageSkip(true);
+        Assert.Equal(EngineStepStatus.WaitingInput, afterSkip);
+
+        string output = string.Join('\n', session.Engine.ConsoleBuffer.GetAllPlainTextLines());
+        Assert.Contains("GOT=WASM_OK", output, StringComparison.Ordinal);
+        Assert.Contains("SKIPPED=", output, StringComparison.Ordinal);
+
+        // 4. PluginFileStorage persisted into writable storage and surfaces as a dirty change for IndexedDB sync
+        IReadOnlyList<(string RelativePath, byte[]? DataOrNullIfDeleted)> dirty = session.DrainDirtySaveChanges();
+        (string RelativePath, byte[]? DataOrNullIfDeleted) storeChange = Assert.Single(
+            dirty,
+            static c => c.RelativePath.Equals("dat/plugin_demo.wasm-async.json", StringComparison.OrdinalIgnoreCase));
+        Assert.NotNull(storeChange.DataOrNullIfDeleted);
+        Assert.Contains("WASM_OK", Encoding.UTF8.GetString(storeChange.DataOrNullIfDeleted!), StringComparison.Ordinal);
+    }
+
+    private sealed class ControlledMockPluginNetwork(
+        TaskCompletionSource<string> fastGate,
+        TaskCompletionSource<string> slowGate) : IPluginNetwork
+    {
+        public bool HasSecret(string pluginId, string key) => false;
+
+        public async Task SendAsync(PluginExchange exchange, CancellationToken cancellationToken)
+        {
+            TaskCompletionSource<string> gate = exchange.Address.AbsolutePath.Contains("fast", StringComparison.Ordinal)
+                ? fastGate
+                : slowGate;
+            string payload = await gate.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            exchange.Started(200, [new KeyValuePair<string, string>("Content-Type", "text/plain")]);
+            exchange.Receive(Encoding.UTF8.GetBytes(payload));
+        }
     }
 
     private sealed class SolidBlockSpyRasterizer : IGlyphRasterizer

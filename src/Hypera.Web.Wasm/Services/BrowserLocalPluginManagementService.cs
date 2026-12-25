@@ -25,7 +25,10 @@ internal sealed record BrowserInstalledPluginRecord(
 internal sealed record BrowserAppPluginLaunchData(
     BrowserAppPluginPolicy Policy,
     PluginSettings Settings,
-    IReadOnlyList<(string Location, byte[] HpxBytes)> ExternalArchives);
+    IReadOnlyList<(string Location, byte[] HpxBytes)> ExternalArchives,
+    PluginConfigValues ConfigValues,
+    IReadOnlyDictionary<string, Dictionary<string, string>> Secrets,
+    IReadOnlyDictionary<string, bool> NetworkConsent);
 
 /// <summary>
 /// Offline browser-local <see cref="IPluginManagementService"/> persisting user-installed <c>.hpx</c>
@@ -53,6 +56,9 @@ public sealed class BrowserLocalPluginManagementService(
         BrowserAppPluginPolicy policy = await LoadPolicyAsync(appId, cancellationToken);
         PluginSettings settings = await LoadSettingsAsync(appId, cancellationToken);
         List<BrowserInstalledPluginRecord> installed = await LoadInstalledRecordsAsync(appId, cancellationToken);
+        PluginConfigValues configValues = await LoadConfigValuesAsync(appId, cancellationToken);
+        Dictionary<string, Dictionary<string, string>> secrets = await LoadSecretsAsync(appId, cancellationToken);
+        Dictionary<string, bool> consent = await LoadConsentAsync(appId, cancellationToken);
 
         var archives = new List<(string Location, byte[] HpxBytes)>(installed.Count);
         foreach (BrowserInstalledPluginRecord rec in installed)
@@ -64,7 +70,7 @@ public sealed class BrowserLocalPluginManagementService(
             }
         }
 
-        return new BrowserAppPluginLaunchData(policy, settings, archives);
+        return new BrowserAppPluginLaunchData(policy, settings, archives, configValues, secrets, consent);
     }
 
     internal async Task SaveDiscoveredSettingsAsync(
@@ -144,6 +150,13 @@ public sealed class BrowserLocalPluginManagementService(
 
         var entries = new List<PluginEntryDto>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        PluginConfigValues configValues = await LoadConfigValuesAsync(appId, cancellationToken);
+        Dictionary<string, Dictionary<string, string>> secrets = await LoadSecretsAsync(appId, cancellationToken);
+        Dictionary<string, bool> consent = await LoadConsentAsync(appId, cancellationToken);
+        bool HasSecret(string pid, string key) =>
+            secrets.TryGetValue(pid, out Dictionary<string, string>? own)
+            && own.TryGetValue(key, out string? v)
+            && !string.IsNullOrEmpty(v);
 
         void Append(PluginCandidate candidate, bool enabled)
         {
@@ -182,7 +195,10 @@ public sealed class BrowserLocalPluginManagementService(
                 Location: pkg.Location,
                 InstructionCount: pkg.Manifest.Instructions.Length,
                 WrapCount: pkg.Manifest.Wraps.Length,
-                CanRemove: !candidate.IsShipped));
+                CanRemove: !candidate.IsShipped,
+                Needs: PluginSecretStore.DescribeNeeds(pkg.Manifest),
+                ConfigFields: PluginSecretStore.DescribeConfigFields(pkg.Manifest, configValues, HasSecret, languageCode),
+                NetworkAllowed: consent.TryGetValue(id, out bool allowed) && allowed));
         }
 
         foreach (PluginSettingsEntry entry in resolution.Settings.Entries)
@@ -390,7 +406,150 @@ public sealed class BrowserLocalPluginManagementService(
         }
     }
 
+    public async Task SavePluginConfigAsync(
+        Guid sessionId,
+        Guid userId,
+        Guid appId,
+        string pluginId,
+        IReadOnlyDictionary<string, string?> values,
+        IReadOnlyDictionary<string, string?> secrets,
+        bool? allowNetwork,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(pluginId);
+        BrowserLocalRuntimeSessionManager? sessionMgr =
+            services.GetService(typeof(IRuntimeSessionManager)) as BrowserLocalRuntimeSessionManager;
+        WasmRuntimeSession? active = sessionId != Guid.Empty && sessionMgr is not null
+            ? sessionMgr.TryGetRuntimeSession(sessionId)
+            : null;
+
+        PluginManifest? manifest = active?.PluginCatalog.Plugins
+            .FirstOrDefault(c => string.Equals(c.Package.Id, pluginId, StringComparison.Ordinal))?.Package.Manifest;
+        if (manifest is null)
+        {
+            BrowserAppPluginLaunchData launch = await LoadLaunchDataAsync(appId, cancellationToken);
+            foreach ((string loc, byte[] bytes) in launch.ExternalArchives)
+            {
+                using var ms = new MemoryStream(bytes, writable: false);
+                PluginLoadResult res = PluginPackage.Open(ms, loc);
+                if (res.Package is { } p && string.Equals(p.Id, pluginId, StringComparison.Ordinal))
+                {
+                    manifest = p.Manifest;
+                    break;
+                }
+            }
+        }
+
+        PluginConfigValues updatedCfg = await LoadConfigValuesAsync(appId, cancellationToken);
+        if (manifest is not null && values.Count > 0)
+        {
+            foreach ((string key, string? val) in values)
+            {
+                if (manifest.Config.Any(f => f.Key == key && f.Kind != PluginConfigKind.Secret))
+                {
+                    updatedCfg = updatedCfg.With(manifest, key, val);
+                }
+            }
+
+            await bridge.KvSetAsync(ConfigKey(appId), Encoding.UTF8.GetString(updatedCfg.ToUtf8Json()), cancellationToken);
+        }
+
+        if (secrets.Count > 0)
+        {
+            Dictionary<string, Dictionary<string, string>> allSecrets = await LoadSecretsAsync(appId, cancellationToken);
+            if (!allSecrets.TryGetValue(pluginId, out Dictionary<string, string>? own))
+            {
+                own = new Dictionary<string, string>(StringComparer.Ordinal);
+                allSecrets[pluginId] = own;
+            }
+
+            foreach ((string k, string? v) in secrets)
+            {
+                if (string.IsNullOrEmpty(v))
+                {
+                    own.Remove(k);
+                }
+                else
+                {
+                    own[k] = v;
+                }
+            }
+
+            await bridge.KvSetAsync(SecretsKey(appId), JsonSerializer.Serialize(allSecrets, JsonOptions), cancellationToken);
+            sessionMgr?.UpdateSessionSecrets(sessionId, allSecrets);
+        }
+
+        if (allowNetwork.HasValue)
+        {
+            Dictionary<string, bool> allConsent = await LoadConsentAsync(appId, cancellationToken);
+            allConsent[pluginId] = allowNetwork.Value;
+            await bridge.KvSetAsync(ConsentKey(appId), JsonSerializer.Serialize(allConsent, JsonOptions), cancellationToken);
+            sessionMgr?.UpdateSessionConsent(sessionId, allConsent);
+        }
+
+        active?.UpdatePluginConfig(updatedCfg);
+    }
+
+    private async Task<PluginConfigValues> LoadConfigValuesAsync(Guid appId, CancellationToken cancellationToken)
+    {
+        string? raw = await bridge.KvGetAsync(ConfigKey(appId), cancellationToken);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return PluginConfigValues.Empty;
+        }
+
+        return PluginConfigValues.TryParse(Encoding.UTF8.GetBytes(raw), "plugin-settings.json", out PluginConfigValues parsed, out _)
+            ? parsed
+            : PluginConfigValues.Empty;
+    }
+
+    private async Task<Dictionary<string, Dictionary<string, string>>> LoadSecretsAsync(Guid appId, CancellationToken cancellationToken)
+    {
+        string? raw = await bridge.KvGetAsync(SecretsKey(appId), cancellationToken);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        }
+
+        try
+        {
+            Dictionary<string, Dictionary<string, string>>? parsed =
+                JsonSerializer.Deserialize<Dictionary<string, Dictionary<string, string>>>(raw, JsonOptions);
+            return parsed is null
+                ? new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal)
+                : new Dictionary<string, Dictionary<string, string>>(parsed, StringComparer.Ordinal);
+        }
+        catch
+        {
+            return new Dictionary<string, Dictionary<string, string>>(StringComparer.Ordinal);
+        }
+    }
+
+    private async Task<Dictionary<string, bool>> LoadConsentAsync(Guid appId, CancellationToken cancellationToken)
+    {
+        string? raw = await bridge.KvGetAsync(ConsentKey(appId), cancellationToken);
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return new Dictionary<string, bool>(StringComparer.Ordinal);
+        }
+
+        try
+        {
+            Dictionary<string, bool>? parsed = JsonSerializer.Deserialize<Dictionary<string, bool>>(raw, JsonOptions);
+            return parsed is null
+                ? new Dictionary<string, bool>(StringComparer.Ordinal)
+                : new Dictionary<string, bool>(parsed, StringComparer.Ordinal);
+        }
+        catch
+        {
+            return new Dictionary<string, bool>(StringComparer.Ordinal);
+        }
+    }
+
     private static string PolicyKey(Guid appId) => $"plugins.policy.{appId:N}";
     private static string SettingsKey(Guid appId) => $"plugins.settings.{appId:N}";
+    private static string ConfigKey(Guid appId) => $"plugins.config.{appId:N}";
+    private static string SecretsKey(Guid appId) => $"plugins.secrets.{appId:N}";
+    private static string ConsentKey(Guid appId) => $"plugins.consent.{appId:N}";
     private static string InstalledIndexKey(Guid appId) => $"plugins.installed.{appId:N}";
 }

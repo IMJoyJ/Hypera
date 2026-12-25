@@ -1,0 +1,103 @@
+; =============================================================================
+; hypera.ai-narrator — Phase F Showcase #2 (Streaming LLM SSE + Persistent KV)
+; Pure ERB interface 6.1 plugin:
+;   - Reads endpoint/model/systemPrompt/maxTurns via HPR_CFG_GET*
+;   - Injects host-managed secret via HPR_HTTP_SECRET (never visible to script!)
+;   - Streams SSE deltas live to screen via HPR_HTTP_SEND(..., 2) + HPR_PRINT_STREAM
+;   - Persists rolling conversation memory outside saves via HPR_STORE_*
+; =============================================================================
+
+#DIMS LAST_REPLY
+
+@AI_SAY_IMPL(PROMPT)
+#DIMS PROMPT
+#DIMS DYNAMIC HISTORY
+#DIMS DYNAMIC MESSAGES
+#DIMS DYNAMIC BODY
+#DIMS DYNAMIC CHUNK
+#DIMS DYNAMIC DELTA
+#DIMS DYNAMIC ANSWER
+#DIM DYNAMIC TASK_ID
+#DIM DYNAMIC COUNT
+#DIM DYNAMIC LIMIT
+
+HPR_STORE_LOAD "history"
+IF RESULT == 1
+    HISTORY '= RESULTS
+ELSE
+    HISTORY '= "[]"
+ENDIF
+
+HISTORY '= HPR_JSON_PUT(HISTORY, "/-", AI_BUILD_MSG("user", PROMPT))
+
+; Trim oldest messages beyond configured window
+LIMIT = HPR_CFG_GET("maxTurns")
+COUNT = HPR_JSON_COUNT(HISTORY)
+WHILE COUNT > LIMIT
+    HISTORY '= HPR_JSON_REMOVE(HISTORY, "/0")
+    COUNT -= 1
+WEND
+
+; Prepend system prompt for the request payload
+MESSAGES '= "[]"
+IF STRLENS(HPR_CFG_GETS("systemPrompt")) > 0
+    MESSAGES '= HPR_JSON_PUT(MESSAGES, "/-", AI_BUILD_MSG("system", HPR_CFG_GETS("systemPrompt")))
+ENDIF
+COUNT = HPR_JSON_COUNT(HISTORY)
+FOR LOCAL, 0, COUNT
+    MESSAGES '= HPR_JSON_PUT(MESSAGES, "/-", HPR_JSON_GETS(HISTORY, "/" + TOSTR(LOCAL)))
+NEXT
+
+BODY '= HPR_JSON_SET("", "/model", HPR_CFG_GETS("model"))
+BODY '= HPR_JSON_PUT(BODY, "/stream", "true")
+BODY '= HPR_JSON_PUT(BODY, "/messages", MESSAGES)
+
+TASK_ID = HPR_HTTP("POST", HPR_CFG_GETS("endpoint") + "/chat/completions")
+IF HPR_CFG_GET("apiKey") == 1
+    HPR_HTTP_SECRET TASK_ID, "Authorization", "Bearer ", "apiKey"
+ENDIF
+HPR_HTTP_BODY TASK_ID, BODY
+HPR_HTTP_SEND TASK_ID, 2
+
+ANSWER '= ""
+HPR_TASK_NEXT TASK_ID
+WHILE RESULT == 1
+    CHUNK '= RESULTS
+    IF CHUNK != "[DONE]"
+        DELTA '= HPR_JSON_GETS(CHUNK, "/choices/0/delta/content")
+        IF STRLENS(DELTA) > 0
+            HPR_PRINT_STREAM DELTA
+            ANSWER += DELTA
+        ENDIF
+    ENDIF
+    HPR_TASK_NEXT TASK_ID
+WEND
+HPR_PRINT_STREAM_END
+
+IF HPR_TASK_STATE(TASK_ID) == 3 && HPR_HTTP_STATUS(TASK_ID) == 200
+    LAST_REPLY '= ANSWER
+    HISTORY '= HPR_JSON_PUT(HISTORY, "/-", AI_BUILD_MSG("assistant", ANSWER))
+    HPR_STORE_SAVE "history", HISTORY
+ELSE
+    LAST_REPLY '= ""
+    PRINTFORML [ai-narrator] Request failed (state={HPR_TASK_STATE(TASK_ID)}, http={HPR_HTTP_STATUS(TASK_ID)}): %HPR_TASK_ERROR(TASK_ID)%
+ENDIF
+RETURN
+
+@AI_RESET_IMPL
+LAST_REPLY '= ""
+HPR_STORE_DELETE "history"
+RETURN
+
+@AI_LAST_IMPL
+#FUNCTIONS
+RETURNF LAST_REPLY
+
+@AI_BUILD_MSG(ROLE, CONTENT)
+#FUNCTIONS
+#DIMS ROLE
+#DIMS CONTENT
+#DIMS DYNAMIC OBJ
+OBJ '= HPR_JSON_SET("", "/role", ROLE)
+OBJ '= HPR_JSON_SET(OBJ, "/content", CONTENT)
+RETURNF OBJ

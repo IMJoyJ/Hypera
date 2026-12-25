@@ -1,0 +1,74 @@
+; =============================================================================
+; hypera.coop-sync — Phase F Showcase #4 (WebSocket Co-op / Spectator Relay)
+; Pure ERB interface 6.1 plugin:
+;   - Opens persistent WebSocket via HPR_HTTP("GET", "ws://..." / "wss://...")
+;   - Sends structured JSON frames via HPR_WS_SEND
+;   - Receives peer/spectator events via HPR_TASK_NEXT with optional timeout
+;   - Persists last received event summary in HPR_STORE_SAVE
+; =============================================================================
+
+#DIM SOCKET_TASK
+#DIMS LAST_PEER_EVENT
+
+@COOP_CONNECT_IMPL
+#DIMS DYNAMIC JOIN_MSG
+IF SOCKET_TASK > 0 && HPR_TASK_STATE(SOCKET_TASK) == 2
+    RETURN
+ENDIF
+
+SOCKET_TASK = HPR_HTTP("GET", HPR_CFG_GETS("relayUrl"))
+IF HPR_CFG_GET("roomToken") == 1
+    HPR_HTTP_SECRET SOCKET_TASK, "Authorization", "Bearer ", "roomToken"
+ENDIF
+HPR_HTTP_SEND SOCKET_TASK
+
+JOIN_MSG '= HPR_JSON_SET("", "/type", "join")
+JOIN_MSG '= HPR_JSON_SET(JOIN_MSG, "/player", HPR_CFG_GETS("playerName"))
+HPR_WS_SEND SOCKET_TASK, JOIN_MSG
+RETURN
+
+@COOP_BROADCAST_IMPL(EVENT_TYPE, PAYLOAD_JSON)
+#DIMS EVENT_TYPE
+#DIMS PAYLOAD_JSON
+#DIMS DYNAMIC FRAME
+IF SOCKET_TASK <= 0 || HPR_TASK_STATE(SOCKET_TASK) != 2
+    RETURN
+ENDIF
+
+FRAME '= HPR_JSON_SET("", "/type", EVENT_TYPE)
+FRAME '= HPR_JSON_SET(FRAME, "/player", HPR_CFG_GETS("playerName"))
+IF HPR_JSON_TYPE(PAYLOAD_JSON) > 0
+    FRAME '= HPR_JSON_PUT(FRAME, "/payload", PAYLOAD_JSON)
+ELSE
+    FRAME '= HPR_JSON_SET(FRAME, "/payload", PAYLOAD_JSON)
+ENDIF
+HPR_WS_SEND SOCKET_TASK, FRAME
+RETURN
+
+@COOP_POLL_IMPL(WAIT_MS = 0)
+#DIM WAIT_MS
+IF SOCKET_TASK <= 0
+    RESULT = 0
+    RESULTS '= ""
+    RETURN
+ENDIF
+
+HPR_TASK_NEXT SOCKET_TASK, WAIT_MS
+IF RESULT == 1
+    LAST_PEER_EVENT '= RESULTS
+    HPR_STORE_SAVE "last_event", LAST_PEER_EVENT
+    RESULT = 1
+    RESULTS '= LAST_PEER_EVENT
+ENDIF
+RETURN
+
+@COOP_DISCONNECT_IMPL
+IF SOCKET_TASK > 0
+    HPR_TASK_CANCEL SOCKET_TASK
+    SOCKET_TASK = 0
+ENDIF
+RETURN
+
+@COOP_LAST_EVENT_IMPL
+#FUNCTIONS
+RETURNF LAST_PEER_EVENT

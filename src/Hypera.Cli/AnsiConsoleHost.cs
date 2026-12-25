@@ -118,12 +118,20 @@ public sealed class AnsiConsoleHost : IDisposable
         {
             EngineStepStatus status = engine.Step();
             DisplaySnapshot snapshot = engine.CaptureSnapshot();
+            bool deferTrailingNewLine = status == EngineStepStatus.WaitingAsync;
 
-            if (snapshot.FrameSequence != _lastRenderedFrameSeq)
+            if (snapshot.FrameSequence != _lastRenderedFrameSeq
+                || (!deferTrailingNewLine && _renderedOperationCount < snapshot.Operations.Count))
             {
                 _lastRenderedFrameSeq = snapshot.FrameSequence;
-                RenderSnapshotIncrementalToAnsi(snapshot);
+                RenderSnapshotIncrementalToAnsi(snapshot, deferTrailingNewLine);
                 DumpHeadlessFrameIfConfigured(engine, snapshot);
+            }
+
+            if (status == EngineStepStatus.WaitingAsync)
+            {
+                engine.WhenAsyncReady().GetAwaiter().GetResult();
+                continue;
             }
 
             if (status == EngineStepStatus.WaitingInput && engine.PendingInputRequest is { } req)
@@ -165,22 +173,37 @@ public sealed class AnsiConsoleHost : IDisposable
         RenderOperationsToAnsi(snapshot, startIndex: 0);
     }
 
-    private void RenderSnapshotIncrementalToAnsi(DisplaySnapshot snapshot)
+    private void RenderSnapshotIncrementalToAnsi(DisplaySnapshot snapshot, bool deferTrailingNewLine)
     {
         if (snapshot.Operations.Count < _renderedOperationCount)
         {
             _renderedOperationCount = 0;
         }
 
-        RenderOperationsToAnsi(snapshot, _renderedOperationCount);
-        _renderedOperationCount = snapshot.Operations.Count;
+        int endExclusive = snapshot.Operations.Count;
+        if (deferTrailingNewLine
+            && endExclusive > _renderedOperationCount
+            && snapshot.Operations[endExclusive - 1].Kind == DisplayOperationKind.NewLine)
+        {
+            // HPR_PRINT_STREAM appends [PrintTextSpan, NewLine] and removes that trailing NewLine
+            // when the next streamed chunk arrives. Deferring it while WaitingAsync keeps streamed
+            // chunks on one terminal line without spurious line breaks.
+            endExclusive--;
+        }
+
+        if (endExclusive > _renderedOperationCount)
+        {
+            RenderOperationsToAnsi(snapshot, _renderedOperationCount, endExclusive);
+            _renderedOperationCount = endExclusive;
+        }
     }
 
-    private void RenderOperationsToAnsi(DisplaySnapshot snapshot, int startIndex)
+    private void RenderOperationsToAnsi(DisplaySnapshot snapshot, int startIndex, int? endExclusive = null)
     {
         var sb = new StringBuilder();
+        int limit = Math.Min(endExclusive ?? snapshot.Operations.Count, snapshot.Operations.Count);
 
-        for (int i = startIndex; i < snapshot.Operations.Count; i++)
+        for (int i = startIndex; i < limit; i++)
         {
             DisplayOperation op = snapshot.Operations[i];
             switch (op.Kind)

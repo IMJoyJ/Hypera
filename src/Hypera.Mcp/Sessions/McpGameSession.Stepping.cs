@@ -240,6 +240,27 @@ public sealed partial class McpGameSession
                 state.VmStepsExecuted += Math.Max(1, engine.LastStepInstructionCount);
             }
 
+            if (engine.Status == EngineStepStatus.WaitingAsync)
+            {
+                try
+                {
+                    engine.WhenAsyncReady().Wait(TimeSpan.FromSeconds(10));
+                }
+                catch
+                {
+                    break;
+                }
+
+                if (engine.WhenAsyncReady().IsCompleted)
+                {
+                    engine.Step(StepChunkBudget);
+                    state.VmStepsExecuted += Math.Max(1, engine.LastStepInstructionCount);
+                    continue;
+                }
+
+                break;
+            }
+
             if (engine.Status is EngineStepStatus.Completed or EngineStepStatus.Faulted)
             {
                 break;

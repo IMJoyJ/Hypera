@@ -12,6 +12,7 @@ public enum WebAudioEventKind : byte
     StopSoundEffect = 4,
     StopAllSoundEffects = 5,
     SetSoundEffectVolume = 6,
+    PlaySoundEffectData = 7,
 }
 
 public sealed record WebAudioEvent(
@@ -22,7 +23,8 @@ public sealed record WebAudioEvent(
     int Volume,
     bool IsLooping,
     AudioContainerFormat Format,
-    int DurationMs = 0);
+    int DurationMs = 0,
+    string? InlineAudioBase64 = null);
 
 public sealed record WebAudioStateSnapshot(
     AudioChannelSnapshot Bgm,
@@ -37,6 +39,7 @@ public sealed record WebAudioStateSnapshot(
 public sealed class WebAudioTracker : IAudioBackend
 {
     private const int MaxRetainedEvents = 128;
+    private const int MaxInlineAudioBytes = 8 * 1024 * 1024;
 
     private readonly Lock _sync = new();
     private readonly AudioChannelSnapshot[] _seChannels = new AudioChannelSnapshot[IAudioBackend.SoundEffectChannelCount];
@@ -67,6 +70,30 @@ public sealed class WebAudioTracker : IAudioBackend
             ObjectDisposedException.ThrowIf(_disposed, this);
             _seChannels[channelIndex] = new AudioChannelSnapshot(true, normalized, clamped, loop);
             AppendEventLocked(WebAudioEventKind.PlaySoundEffect, channelIndex, normalized, clamped, loop, fmt);
+        }
+    }
+
+    public void PlaySoundEffect(int channelIndex, ReadOnlyMemory<byte> audio, int volume = IAudioBackend.MaxVolume)
+    {
+        ValidateChannel(channelIndex);
+        if (audio.IsEmpty || audio.Length > MaxInlineAudioBytes)
+        {
+            return;
+        }
+
+        AudioContainerFormat fmt = NullAudioBackend.DetectFormatFromData(audio.Span);
+        if (fmt == AudioContainerFormat.Unknown)
+        {
+            return;
+        }
+
+        int clamped = NullAudioBackend.ClampVolume(volume);
+        string base64 = Convert.ToBase64String(audio.Span);
+        lock (_sync)
+        {
+            ObjectDisposedException.ThrowIf(_disposed, this);
+            _seChannels[channelIndex] = new AudioChannelSnapshot(false, null, clamped, false);
+            AppendEventLocked(WebAudioEventKind.PlaySoundEffectData, channelIndex, null, clamped, false, fmt, durationMs: 0, inlineAudioBase64: base64);
         }
     }
 
@@ -223,10 +250,11 @@ public sealed class WebAudioTracker : IAudioBackend
         int volume,
         bool isLooping,
         AudioContainerFormat format,
-        int durationMs = 0)
+        int durationMs = 0,
+        string? inlineAudioBase64 = null)
     {
         long seq = ++_sequence;
-        _events.Add(new WebAudioEvent(seq, kind, channelIndex, virtualPath, volume, isLooping, format, durationMs));
+        _events.Add(new WebAudioEvent(seq, kind, channelIndex, virtualPath, volume, isLooping, format, durationMs, inlineAudioBase64));
         if (_events.Count > MaxRetainedEvents)
         {
             _events.RemoveRange(0, _events.Count - MaxRetainedEvents);

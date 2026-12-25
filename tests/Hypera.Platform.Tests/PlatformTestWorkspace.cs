@@ -52,6 +52,20 @@ internal sealed class PlatformTestWorkspace : IAsyncDisposable
             opts.HostMode = hostMode;
             opts.DataRootDirectory = tempRoot;
             configure?.Invoke(opts);
+            if (string.IsNullOrWhiteSpace(opts.SqliteConnectionStringOverride))
+            {
+                Directory.CreateDirectory(opts.GetPackagesDirectory());
+                Directory.CreateDirectory(opts.GetSourcesDirectory());
+                Directory.CreateDirectory(opts.GetLocalesDirectory());
+                Directory.CreateDirectory(opts.GetPluginsDirectory());
+                opts.SqliteConnectionStringOverride = new SqliteConnectionStringBuilder
+                {
+                    DataSource = opts.GetDatabaseFilePath(),
+                    ForeignKeys = true,
+                    Mode = SqliteOpenMode.ReadWriteCreate,
+                    Pooling = false,
+                }.ToString();
+            }
         });
 
         ServiceProvider provider = services.BuildServiceProvider();
@@ -154,8 +168,12 @@ internal sealed class PlatformTestWorkspace : IAsyncDisposable
 
     public async ValueTask DisposeAsync()
     {
+        string connStr = Services.GetRequiredService<PlatformHostOptions>().BuildSqliteConnectionString();
         await Services.DisposeAsync();
-        SqliteConnection.ClearAllPools();
+        using (var poolTarget = new SqliteConnection(connStr))
+        {
+            SqliteConnection.ClearPool(poolTarget);
+        }
 
         for (int attempt = 0; attempt < 3; attempt++)
         {

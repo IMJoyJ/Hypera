@@ -108,7 +108,8 @@ public sealed partial class RuntimeSessionManager
             session.MaxStepInstructionsPerTurn = maxInstructions;
 
             if (session.EffectiveStatus != EngineStepStatus.Faulted &&
-                session.Host.Engine.Status is EngineStepStatus.Yielded or EngineStepStatus.Running)
+                (session.Host.Engine.Status is EngineStepStatus.Yielded or EngineStepStatus.Running
+                 || (session.Host.Engine.Status == EngineStepStatus.WaitingAsync && session.Host.Engine.WhenAsyncReady().IsCompleted)))
             {
                 session.ClearFaultNotice();
                 ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
@@ -350,7 +351,7 @@ public sealed partial class RuntimeSessionManager
 
                 EngineStepStatus status = engine.Step(slice);
                 int executed = Math.Max(1, engine.LastStepInstructionCount);
-                if (status is EngineStepStatus.WaitingInput or EngineStepStatus.Completed)
+                if (status is EngineStepStatus.WaitingInput or EngineStepStatus.WaitingAsync or EngineStepStatus.Completed)
                 {
                     break;
                 }
@@ -411,7 +412,7 @@ public sealed partial class RuntimeSessionManager
 
                 EngineStepStatus status = engine.Step(slice);
                 int executed = Math.Max(1, engine.LastStepInstructionCount);
-                if (status is EngineStepStatus.WaitingInput or EngineStepStatus.Completed)
+                if (status is EngineStepStatus.WaitingInput or EngineStepStatus.WaitingAsync or EngineStepStatus.Completed)
                 {
                     break;
                 }

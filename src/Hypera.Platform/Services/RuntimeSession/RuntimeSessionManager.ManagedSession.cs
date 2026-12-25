@@ -177,6 +177,11 @@ public sealed partial class RuntimeSessionManager
 
                 _messageSkipEnabled = enabled;
                 Host.Engine.IsMouseSkip = enabled;
+                if (enabled && EffectiveStatus == EngineStepStatus.WaitingAsync && Host.Engine.AsyncWait?.CanSkip == true)
+                {
+                    Host.Engine.SkipAsyncWait();
+                }
+
                 _observedStatus = EffectiveStatus;
                 _observedCanSkipWait = ComputeCanSkipWait();
             }
@@ -276,8 +281,10 @@ public sealed partial class RuntimeSessionManager
         }
 
         private bool ComputeCanSkipWait() =>
-            EffectiveStatus == EngineStepStatus.WaitingInput &&
-            Host.Engine.PendingInputRequest is { CanSkipWithMessageSkip: true };
+            (EffectiveStatus == EngineStepStatus.WaitingInput &&
+             Host.Engine.PendingInputRequest is { CanSkipWithMessageSkip: true }) ||
+            (EffectiveStatus == EngineStepStatus.WaitingAsync &&
+             Host.Engine.AsyncWait?.CanSkip == true);
 
         public void ClearFaultNotice()
         {
@@ -647,7 +654,7 @@ public sealed partial class RuntimeSessionManager
         private bool ShouldPumpLocked() =>
             !_disposed &&
             _subscriptions.Count > 0 &&
-            (_observedStatus is EngineStepStatus.Yielded or EngineStepStatus.Running ||
+            (_observedStatus is EngineStepStatus.Yielded or EngineStepStatus.Running or EngineStepStatus.WaitingAsync ||
              (_messageSkipEnabled && _observedCanSkipWait));
 
         private (CancellationTokenSource? Cts, TaskCompletionSource<bool>? Waiter) EnsureYieldPumpLocked()
@@ -684,6 +691,7 @@ public sealed partial class RuntimeSessionManager
                     long epoch;
                     bool waitForAck;
                     bool isSkipWait;
+                    bool isWaitingAsync;
                     Task? ackTask = null;
 
                     lock (_signalSync)
@@ -693,6 +701,7 @@ public sealed partial class RuntimeSessionManager
                             return;
                         }
 
+                        isWaitingAsync = _observedStatus == EngineStepStatus.WaitingAsync;
                         isSkipWait = _observedStatus == EngineStepStatus.WaitingInput &&
                                      _messageSkipEnabled &&
                                      _observedCanSkipWait;
@@ -724,7 +733,11 @@ public sealed partial class RuntimeSessionManager
                         continue;
                     }
 
-                    if (isSkipWait)
+                    if (isWaitingAsync)
+                    {
+                        await Host.Engine.WhenAsyncReady(ct).ConfigureAwait(false);
+                    }
+                    else if (isSkipWait)
                     {
                         await Task.Delay(1, ct).ConfigureAwait(false);
                     }
@@ -794,12 +807,17 @@ public sealed partial class RuntimeSessionManager
                                 ExecuteTurnWithBudgetLocked(this, MaxStepInstructionsPerTurn, _stepWallClockTimeout, AutoRollbackOnError);
                             }
                         }
-                        else if (currentStatus is EngineStepStatus.Yielded or EngineStepStatus.Running)
+                        else if (currentStatus is EngineStepStatus.Yielded or EngineStepStatus.Running or EngineStepStatus.WaitingAsync)
                         {
                             Touch();
                             ClearFaultNotice();
 
-                            if (Host.Engine.CurrentRedrawMode == 0 && awaitMs <= 1)
+                            if (currentStatus == EngineStepStatus.WaitingAsync && !Host.Engine.WhenAsyncReady().IsCompleted)
+                            {
+                                continue;
+                            }
+
+                            if (currentStatus != EngineStepStatus.WaitingAsync && Host.Engine.CurrentRedrawMode == 0 && awaitMs <= 1)
                             {
                                 ExecuteLowRedrawAwaitBatchLocked(this, MaxStepInstructionsPerTurn, _stepWallClockTimeout, AutoRollbackOnError);
                             }

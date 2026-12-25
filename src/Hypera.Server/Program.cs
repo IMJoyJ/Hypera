@@ -69,6 +69,16 @@ builder.Services.AddHyperaPlatformCore((sp, options) =>
     options.PluginTrustServiceUrl = config["Hypera:PluginTrustServiceUrl"]
         ?? Hypera.Platform.Plugins.OfficialPluginTrustDefaults.ResolveConfiguredBaseUrl();
     options.UseOfficialTrustDefaults = config.GetValue("Hypera:UseOfficialTrustDefaults", true);
+    options.AllowPluginNetworkOnServer = config.GetValue("Hypera:AllowPluginNetworkOnServer", false);
+    string[]? allowedHosts = config.GetSection("Hypera:AllowedServerPluginNetworkHosts").Get<string[]>();
+    if (allowedHosts is { Length: > 0 })
+    {
+        options.AllowedServerPluginNetworkHosts = [.. allowedHosts];
+    }
+
+    options.AllowPluginStorage = config.GetValue("Hypera:AllowPluginStorage", true);
+    options.MaxPluginRunningTasks = config.GetValue<int?>("Hypera:MaxPluginRunningTasks");
+    options.MaxPluginAnswerBytes = config.GetValue<int?>("Hypera:MaxPluginAnswerBytes");
     string[]? rootKeys = config.GetSection("Hypera:PluginTrustRootKeyPaths").Get<string[]>();
     if (rootKeys is { Length: > 0 })
     {

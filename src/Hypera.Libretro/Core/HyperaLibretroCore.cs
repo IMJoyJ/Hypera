@@ -220,10 +220,12 @@ public sealed partial class HyperaLibretroCore : IDisposable
             owned.Add(mixer);
 
             PluginResolution pluginResolution = ResolveLibretroPlugins(vfs, fullPath, saveDir);
+            var libretroStorage = new WritableSaveDirectory(saveDir);
 
             var loadOptions = new HyperaGameLoadOptions
             {
                 SaveDirectory = saveDir,
+                WritableStorage = libretroStorage,
                 AudioBackend = mixer,
                 DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
                 UsePrebuiltBytecode = true,
@@ -233,7 +235,11 @@ public sealed partial class HyperaLibretroCore : IDisposable
                 BytecodeReadOptions = bytecodeReadOptions,
                 Plugins = pluginResolution.Packages,
                 PluginPolicy = PluginPolicy.Default,
-                HostEnvironment = new HyperaEnvironment("libretro", PluginsAllowed: true),
+                Capabilities = new PluginCapabilities
+                {
+                    Storage = new PluginFileStorage(libretroStorage),
+                },
+                HostEnvironment = new HyperaEnvironment("libretro", PluginsAllowed: true, NetworkAllowed: false),
             };
 
             HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
@@ -663,7 +669,20 @@ public sealed partial class HyperaLibretroCore : IDisposable
                     }
                 }
 
-                if (engine.Status is not (EngineStepStatus.Running or EngineStepStatus.Yielded))
+                if (engine.Status == EngineStepStatus.WaitingAsync)
+                {
+                    if ((engine.IsMouseSkip || engine.IsMessageSkip) && engine.AsyncWait?.CanSkip == true)
+                    {
+                        engine.SkipAsyncWait();
+                    }
+
+                    if (!engine.WhenAsyncReady().IsCompleted)
+                    {
+                        break;
+                    }
+                }
+
+                if (engine.Status is not (EngineStepStatus.Running or EngineStepStatus.Yielded or EngineStepStatus.WaitingAsync))
                 {
                     break;
                 }

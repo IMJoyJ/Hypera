@@ -61,6 +61,7 @@ public partial class HyperaSkiaControl : SKControl
     private bool _completionRaised;
     private bool _pendingHoverRefresh;
     private bool _continuationQueued;
+    private bool _asyncWaitSubscribed;
     private long _lastPaintedConsoleVersion = -1;
     private long _lastPaintedGraphicsVersion = -1;
     private long _lastPaintedSpriteVersion = -1;
@@ -114,6 +115,7 @@ public partial class HyperaSkiaControl : SKControl
             _faultRaised = false;
             _completionRaised = false;
             _pendingHoverRefresh = false;
+            _asyncWaitSubscribed = false;
             _continuationQueued = false;
             _lastPaintedConsoleVersion = -1;
             _lastPaintedGraphicsVersion = -1;

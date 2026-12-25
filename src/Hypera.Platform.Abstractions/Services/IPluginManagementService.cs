@@ -8,6 +8,27 @@ public sealed record PluginTrustSummaryDto(
     string? Reason,
     bool MustNotRun);
 
+public sealed record PluginEnumChoiceDto(string Value, string Label);
+
+public sealed record PluginConfigFieldDto(
+    string Key,
+    string Kind,
+    string Label,
+    string? Description,
+    string Value,
+    string DefaultValue,
+    bool IsSecretSet,
+    long? Min,
+    long? Max,
+    long? Step,
+    int? MaxLength,
+    IReadOnlyList<PluginEnumChoiceDto> EnumValues,
+    IReadOnlyList<string> SecretHosts);
+
+public sealed record PluginNeedsDto(
+    IReadOnlyList<string> NetworkHosts,
+    bool Storage);
+
 public sealed record PluginEntryDto(
     string Id,
     string Name,
@@ -21,7 +42,10 @@ public sealed record PluginEntryDto(
     string Location,
     int InstructionCount,
     int WrapCount,
-    bool CanRemove);
+    bool CanRemove,
+    PluginNeedsDto? Needs = null,
+    IReadOnlyList<PluginConfigFieldDto>? ConfigFields = null,
+    bool NetworkAllowed = false);
 
 public sealed record PluginBrokenEntryDto(
     string Location,
@@ -103,6 +127,17 @@ public interface IPluginManagementService
         Guid appId,
         string pluginId,
         CancellationToken cancellationToken = default);
+
+    Task SavePluginConfigAsync(
+        Guid sessionId,
+        Guid userId,
+        Guid appId,
+        string pluginId,
+        IReadOnlyDictionary<string, string?> values,
+        IReadOnlyDictionary<string, string?> secrets,
+        bool? allowNetwork,
+        CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
 }
 
 public sealed class NoOpPluginManagementService : IPluginManagementService

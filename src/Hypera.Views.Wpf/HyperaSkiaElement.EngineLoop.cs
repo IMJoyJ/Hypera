@@ -126,7 +126,20 @@ public partial class HyperaSkiaElement
                         }
                     }
 
-                    if (engine.Status is not (EngineStepStatus.Running or EngineStepStatus.Yielded))
+                    if (engine.Status == EngineStepStatus.WaitingAsync)
+                    {
+                        if ((engine.IsMouseSkip || engine.IsMessageSkip) && engine.AsyncWait?.CanSkip == true)
+                        {
+                            engine.SkipAsyncWait();
+                        }
+
+                        if (!engine.WhenAsyncReady().IsCompleted)
+                        {
+                            break;
+                        }
+                    }
+
+                    if (engine.Status is not (EngineStepStatus.Running or EngineStepStatus.Yielded or EngineStepStatus.WaitingAsync))
                     {
                         break;
                     }
@@ -180,7 +193,7 @@ public partial class HyperaSkiaElement
                 bool flushRequested = engine.RedrawFlushSequence != _lastObservedFlushSeq;
                 bool redrawAllowed = engine.CurrentRedrawMode != 0 ||
                                      flushRequested ||
-                                     engine.Status is EngineStepStatus.WaitingInput or EngineStepStatus.Faulted or EngineStepStatus.Completed;
+                                     engine.Status is EngineStepStatus.WaitingInput or EngineStepStatus.WaitingAsync or EngineStepStatus.Faulted or EngineStepStatus.Completed;
                 if (redrawAllowed)
                 {
                     _isFocusDrivenHover = false;
@@ -243,12 +256,58 @@ public partial class HyperaSkiaElement
                 _lastAnimationRedrawMs = elapsedMs;
                 InvalidateVisual();
             }
+
+            if (engine.Status == EngineStepStatus.WaitingAsync)
+            {
+                EnsureAsyncReadyWatcher(engine);
+            }
         }
         finally
         {
             _isTicking = false;
             UpdateFrameTimerState();
         }
+    }
+
+    private void EnsureAsyncReadyWatcher(EmueraEngine engine)
+    {
+        if (_asyncWaitSubscribed || _disposed)
+        {
+            return;
+        }
+
+        _asyncWaitSubscribed = true;
+        _ = WaitForAsyncReadyAsync(engine);
+    }
+
+    private async Task WaitForAsyncReadyAsync(EmueraEngine engine)
+    {
+        try
+        {
+            await engine.WhenAsyncReady().ConfigureAwait(false);
+        }
+        catch (ObjectDisposedException)
+        {
+            return;
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            _asyncWaitSubscribed = false;
+            if (!_disposed && _loopRequested && ReferenceEquals(_engine, engine))
+            {
+                PumpEngineSlice(fromUserInput: false);
+            }
+        });
     }
 
     private void OnEngineFrameReady(DisplayFrameNotification notification)

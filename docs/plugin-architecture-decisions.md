@@ -164,4 +164,4 @@ SIF DISABLE_RESETCOLOR != 1
 | 扩展指令 / 游戏用户函数 / `#EVENT` / 白名单内建洋葱覆写链 + `HPR_CALL_BASE` / `HPR_CALL_BASE_AS` 透明透传 | `v6.1` | **已交付** |
 | 全宿主（CLI / Packager / Standalone / Platform / Server / Web.UI / MAUI / WASM / Libretro / MCP）插件闭环与浏览器 `OffscreenCanvas` `IGlyphRasterizer` | `v6.1` | **已交付** |
 | 独立私有签发信任中心（`Hypera.PluginCenter` 部署于 `https://era.duels.link/plugin-trust`）与全宿主默认 `PluginTrustClient`（`If-None-Match`/304、防回滚标记、单调时钟、按需拉取公钥） | `v6.1` | **已交付** |
-| 无栈异步 VM（`WaitingAsync` / `AWAIT` / `HPR_TASK_*` / `HPR_HTTP_*` / `HPR_CFG_*`）与 Capability 沙盒 | `v6.1` | 开发中（见 [`Roadmap.md`](Roadmap.md)） |
+| 无栈异步 VM（`WaitingAsync` / `HPR_TASK_*` / `HPR_HTTP_*` / `HPR_WS_SEND` / `HPR_STORE_*` / `HPR_CFG_*` / `HPR_PRINT_STREAM` / `HPR_AUDIO_PLAY`）与 Capability 沙盒 | `v6.1` | **已交付** |

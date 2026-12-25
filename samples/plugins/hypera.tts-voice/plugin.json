@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "id": "hypera.tts-voice",
+  "version": "1.0.0",
+  "name": "Hypera Real-Time TTS Voice (Showcase)",
+  "author": "Hypera Project",
+  "engine": "6.1",
+  "capabilities": {
+    "network": ["config:endpoint"]
+  },
+  "config": [
+    {
+      "key": "endpoint",
+      "type": "string",
+      "label": { "en": "TTS Endpoint URL", "zh-CN": "TTS 合成接口地址", "ja": "TTS エンドポイント URL" },
+      "description": { "en": "POST endpoint accepting JSON {voice, text} and returning WAV/MP3/OGG audio bytes.", "zh-CN": "接收 JSON {voice, text} 并返回 WAV/MP3/OGG 音频字节的 POST 接口。" },
+      "default": "http://127.0.0.1:9880/tts"
+    },
+    {
+      "key": "apiKey",
+      "type": "secret",
+      "label": { "en": "TTS API Key", "zh-CN": "TTS API 密钥" }
+    },
+    {
+      "key": "voice",
+      "type": "string",
+      "label": { "en": "Voice ID", "zh-CN": "音色 ID" },
+      "default": "narrator"
+    },
+    {
+      "key": "channel",
+      "type": "int",
+      "label": { "en": "Audio SE Channel (1-10)", "zh-CN": "语音播放声道 (1-10)" },
+      "min": 1,
+      "max": 10,
+      "step": 1,
+      "default": 2
+    },
+    {
+      "key": "volume",
+      "type": "int",
+      "label": { "en": "Voice Volume (0-100)", "zh-CN": "语音音量 (0-100)" },
+      "min": 0,
+      "max": 100,
+      "step": 5,
+      "default": 90
+    }
+  ],
+  "instructions": [
+    { "name": "TTS_SPEAK", "params": ["STR text"], "handler": "TTS_SPEAK_IMPL", "group": "tts" },
+    { "name": "TTS_START", "params": ["STR text"], "returns": "INT", "handler": "TTS_START_IMPL", "group": "tts" },
+    { "name": "TTS_PLAY_IF_READY", "params": ["INT taskId"], "returns": "INT", "handler": "TTS_PLAY_IF_READY_IMPL", "group": "tts" }
+  ]
+}

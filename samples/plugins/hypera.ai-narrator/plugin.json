@@ -1,0 +1,53 @@
+{
+  "schema": 1,
+  "id": "hypera.ai-narrator",
+  "version": "1.0.0",
+  "name": "Hypera AI Streaming Narrator (Showcase)",
+  "author": "Hypera Project",
+  "engine": "6.1",
+  "capabilities": {
+    "network": ["config:endpoint"],
+    "storage": true
+  },
+  "config": [
+    {
+      "key": "endpoint",
+      "type": "string",
+      "label": { "en": "OpenAI-Compatible Base URL", "zh-CN": "OpenAI 兼容接口地址", "ja": "OpenAI 互換ベース URL" },
+      "description": { "en": "Base URL exposing /chat/completions with SSE streaming.", "zh-CN": "支持 SSE 流式输出的 /chat/completions 基地址。" },
+      "default": "http://127.0.0.1:11434/v1"
+    },
+    {
+      "key": "apiKey",
+      "type": "secret",
+      "label": { "en": "API Key", "zh-CN": "API 密钥", "ja": "API キー" },
+      "description": { "en": "Sent only to the configured endpoint as Bearer token.", "zh-CN": "仅作为 Bearer 令牌发送至上方配置的地址。" }
+    },
+    {
+      "key": "model",
+      "type": "string",
+      "label": { "en": "Model Name", "zh-CN": "模型名称", "ja": "モデル名" },
+      "default": "gpt-4o-mini"
+    },
+    {
+      "key": "systemPrompt",
+      "type": "string",
+      "label": { "en": "System Prompt", "zh-CN": "系统提示词", "ja": "システムプロンプト" },
+      "default": "You are a concise literary narrator for an interactive text adventure."
+    },
+    {
+      "key": "maxTurns",
+      "type": "int",
+      "label": { "en": "Retained History Messages", "zh-CN": "保留历史消息条数" },
+      "min": 2,
+      "max": 40,
+      "step": 2,
+      "default": 12
+    }
+  ],
+  "instructions": [
+    { "name": "AI_SAY", "params": ["STR prompt"], "handler": "AI_SAY_IMPL", "group": "ai" },
+    { "name": "AI_RESET", "params": [], "handler": "AI_RESET_IMPL", "group": "ai" },
+    { "name": "AI_LAST", "params": [], "returns": "STR", "handler": "AI_LAST_IMPL", "group": "ai" }
+  ]
+}

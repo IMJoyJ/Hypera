@@ -168,6 +168,13 @@ public sealed partial class WasmRuntimeSession : IDisposable
             (PluginPolicy pluginPolicy, PluginCatalog pluginCatalog, PluginResolution pluginResolution, string? pluginWarning) =
                 ResolvePluginsForVfs(vfs, opts);
 
+            PluginCapabilities effectiveCapabilities = opts.PluginCapabilities is { } supplied
+                ? supplied with { Storage = supplied.Storage ?? (opts.AllowPluginStorage ? new PluginFileStorage(writableStorage) : null) }
+                : new PluginCapabilities
+                {
+                    Storage = opts.AllowPluginStorage ? new PluginFileStorage(writableStorage) : null,
+                };
+
             var loadOptions = new HyperaGameLoadOptions
             {
                 WritableStorage = writableStorage,
@@ -182,8 +189,13 @@ public sealed partial class WasmRuntimeSession : IDisposable
                 BytecodeReadOptions = BuildBytecodeReadOptions(opts),
                 Plugins = pluginResolution.Packages,
                 PluginPolicy = pluginPolicy,
+                PluginConfig = opts.PluginConfig,
+                Capabilities = effectiveCapabilities,
                 DeclarePluginInstructions = opts.DeclarePluginInstructions,
-                HostEnvironment = new HyperaEnvironment("browser", PluginsAllowed: pluginPolicy.AllowPlugins),
+                HostEnvironment = new HyperaEnvironment(
+                    "browser",
+                    PluginsAllowed: pluginPolicy.AllowPlugins,
+                    NetworkAllowed: effectiveCapabilities.Network is not null),
             };
 
             HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, ownsVfs, loadOptions);
@@ -208,6 +220,25 @@ public sealed partial class WasmRuntimeSession : IDisposable
             audioTracker.Dispose();
             throw;
         }
+    }
+
+    public Task WhenAsyncReady(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return Host.Engine.WhenAsyncReady(cancellationToken);
+    }
+
+    public bool SkipAsyncWait()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        return Host.Engine.SkipAsyncWait();
+    }
+
+    public void UpdatePluginConfig(PluginConfigValues values)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(values);
+        Host.Engine.PluginConfig = values;
     }
 
     public EngineStepStatus StepTurn(int? maxInstructionsOverride = null)
@@ -317,6 +348,20 @@ public sealed partial class WasmRuntimeSession : IDisposable
                 IsTimeout: pending.Kind == InputRequestKind.TimedWait));
 
             if (Host.Engine.Status == EngineStepStatus.Running)
+            {
+                ExecuteWithBudget(_options.StepInstructionBudget);
+            }
+            else
+            {
+                BumpFrame();
+            }
+        }
+        else if (enabled &&
+                 EffectiveStatus == EngineStepStatus.WaitingAsync &&
+                 Host.Engine.AsyncWait?.CanSkip == true)
+        {
+            ClearFaultNotice();
+            if (Host.Engine.SkipAsyncWait())
             {
                 ExecuteWithBudget(_options.StepInstructionBudget);
             }
@@ -445,7 +490,7 @@ public sealed partial class WasmRuntimeSession : IDisposable
             EngineStepStatus status = engine.Step(slice);
             int executed = Math.Max(1, engine.LastStepInstructionCount);
 
-            if (status is EngineStepStatus.WaitingInput or EngineStepStatus.Completed)
+            if (status is EngineStepStatus.WaitingInput or EngineStepStatus.WaitingAsync or EngineStepStatus.Completed)
             {
                 break;
             }

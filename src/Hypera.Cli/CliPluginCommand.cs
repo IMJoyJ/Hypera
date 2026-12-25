@@ -15,12 +15,16 @@ internal sealed class CliPluginRunOptions
 {
     public bool AllowPlugins { get; set; } = true;
     public bool AllowShipped { get; set; } = true;
+    public bool AllowPluginNetwork { get; set; }
+    public bool PublicOnlyPluginNetwork { get; set; }
     public bool DeclarePluginInstructions { get; set; }
     public PluginConflictPolicy ConflictPolicy { get; set; } = PluginConflictPolicy.Override;
     public bool RequireVerified { get; set; }
     public bool PrintPluginReport { get; set; }
     public List<string> PluginDirectories { get; } = [];
     public string? PluginSettingsPath { get; set; }
+    public string? PluginConfigPath { get; set; }
+    public Dictionary<(string PluginId, string Key), string> PluginSecrets { get; } = [];
     public string? TrustBundlePath { get; set; }
     public string? TrustServiceUrl { get; set; }
     public string? TrustCacheDirectory { get; set; }
@@ -201,6 +205,55 @@ internal static class CliPluginCommand
         if (arg.Equals("--no-default-trust", StringComparison.OrdinalIgnoreCase))
         {
             options.DisableDefaultTrust = true;
+            return true;
+        }
+
+        if (arg.Equals("--allow-plugin-network", StringComparison.OrdinalIgnoreCase))
+        {
+            options.AllowPluginNetwork = true;
+            return true;
+        }
+
+        if (arg.Equals("--plugin-network-public-only", StringComparison.OrdinalIgnoreCase))
+        {
+            options.AllowPluginNetwork = true;
+            options.PublicOnlyPluginNetwork = true;
+            return true;
+        }
+
+        if (TryReadValueOption(args, ref index, "--plugin-config", out string? cfgPath, out bool missingCfg))
+        {
+            if (missingCfg || string.IsNullOrWhiteSpace(cfgPath))
+            {
+                error = "Missing file path for '--plugin-config'.";
+                return false;
+            }
+
+            options.PluginConfigPath = cfgPath;
+            return true;
+        }
+
+        if (TryReadValueOption(args, ref index, "--plugin-secret", out string? rawSecret, out bool missingSecret))
+        {
+            if (missingSecret || string.IsNullOrWhiteSpace(rawSecret) || !TryParseSecretAssignment(rawSecret, fromEnv: false, out string pid, out string skey, out string sval, out error))
+            {
+                error ??= "Expected '--plugin-secret <pluginId>:<key>=<value>'.";
+                return false;
+            }
+
+            options.PluginSecrets[(pid, skey)] = sval;
+            return true;
+        }
+
+        if (TryReadValueOption(args, ref index, "--plugin-secret-env", out string? envSecret, out bool missingEnvSecret))
+        {
+            if (missingEnvSecret || string.IsNullOrWhiteSpace(envSecret) || !TryParseSecretAssignment(envSecret, fromEnv: true, out string pid, out string skey, out string sval, out error))
+            {
+                error ??= "Expected '--plugin-secret-env <pluginId>:<key>=<ENV_VAR>'.";
+                return false;
+            }
+
+            options.PluginSecrets[(pid, skey)] = sval;
             return true;
         }
 
@@ -1132,6 +1185,102 @@ internal static class CliPluginCommand
 
             return res.Bundle is not null ? 0 : 1;
         }
+    }
+
+    internal static bool TryLoadPluginConfigValues(
+        CliPluginRunOptions options,
+        string? defaultConfigDir,
+        out PluginConfigValues values,
+        out string? error)
+    {
+        values = PluginConfigValues.Empty;
+        error = null;
+        string? path = !string.IsNullOrWhiteSpace(options.PluginConfigPath)
+            ? Path.GetFullPath(options.PluginConfigPath)
+            : !string.IsNullOrWhiteSpace(defaultConfigDir)
+                ? Path.Combine(defaultConfigDir, "plugin-settings.json")
+                : null;
+        bool isExplicit = !string.IsNullOrWhiteSpace(options.PluginConfigPath);
+        if (string.IsNullOrWhiteSpace(path) || !File.Exists(path))
+        {
+            if (isExplicit)
+            {
+                error = $"Plugin config file not found: '{path}'.";
+                return false;
+            }
+
+            return true;
+        }
+
+        try
+        {
+            byte[] raw = File.ReadAllBytes(path);
+            if (!PluginConfigValues.TryParse(raw, path, out values, out Diagnostic? problem))
+            {
+                if (problem is { } diag)
+                {
+                    Console.Error.WriteLine($"[hypera] warning: {FormatDiagnostic(diag)}");
+                }
+
+                if (isExplicit)
+                {
+                    error = $"Invalid plugin config file '{path}'.";
+                    return false;
+                }
+            }
+
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            error = $"Failed to read plugin config '{path}': {ex.Message}";
+            return !isExplicit;
+        }
+    }
+
+    private static bool TryParseSecretAssignment(
+        string raw,
+        bool fromEnv,
+        out string pluginId,
+        out string key,
+        out string value,
+        out string? error)
+    {
+        pluginId = string.Empty;
+        key = string.Empty;
+        value = string.Empty;
+        error = null;
+
+        int eq = raw.IndexOf('=');
+        int colon = eq > 0 ? raw.IndexOf(':', 0, eq) : -1;
+        if (colon <= 0 || eq <= colon + 1)
+        {
+            error = fromEnv
+                ? "Expected '--plugin-secret-env <pluginId>:<key>=<ENV_VAR>'."
+                : "Expected '--plugin-secret <pluginId>:<key>=<value>'.";
+            return false;
+        }
+
+        pluginId = raw[..colon].Trim();
+        key = raw[(colon + 1)..eq].Trim();
+        string rhs = raw[(eq + 1)..];
+        if (fromEnv)
+        {
+            string? envVal = Environment.GetEnvironmentVariable(rhs.Trim());
+            if (string.IsNullOrEmpty(envVal))
+            {
+                error = $"Environment variable '{rhs.Trim()}' for plugin secret '{pluginId}:{key}' is not set.";
+                return false;
+            }
+
+            value = envVal;
+        }
+        else
+        {
+            value = rhs;
+        }
+
+        return true;
     }
 
     private static bool TryCreateDefaultTrustClient(
