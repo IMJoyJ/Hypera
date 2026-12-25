@@ -158,8 +158,9 @@ SIF DISABLE_RESETCOLOR != 1
 | :--- | :--- | :--- |
 | `.heb` v5 最终扩展格式、`HPR_*` 原语、`.hpx` 隔离插件底座、`IGlyphRasterizer`、性能提速 | `v6.0.0` | **已交付** |
 | `CompileCache`（含 `Standalone` 散装目录接入）、`DeclarePluginInstructions`（含标识符边界修正） | `v6.0.0` | **已交付** |
-| Last-Wins 正序 Load Order + 可选 `after`/`requires` + 客户端冲突策略 | `v6.1` | 已定型，待实施 |
-| `id` 与 `state` 解耦（含共享槽位强校验与 `CrossStateAccess` 审计） | `v6.1` | 已定型，待实施 |
-| 公开仓 `.hpx` `ML-DSA-87` 签名读写与离线验签原语（对接独立私有签发仓） | `v6.1` | 已定型，待实施 |
-| 扩展指令 / 游戏用户函数 / 白名单内建指令洋葱覆写链 + `HPR_CALL_BASE` 透明透传 | `v6.1` | 已定型，待实施 |
-| 无栈异步 VM（`WaitingAsync` / `HPR_TASK_*` / `HPR_HTTP_*`）与 Capability 沙盒 | `v6.1+` | 见 [`Roadmap.md`](Roadmap.md) |
+| 插件关系（`requires`/`after`/`replaces`）、客户端双冲突策略（`Override`/`Refuse`）与规范 `Packages` 解析顺序 | `v6.1` | **已交付** |
+| `id` 与 `state` 解耦（含共享槽位强校验、`CrossStateAccess` 与 `ForeignIds` 审计） | `v6.1` | **已交付** |
+| 公开仓 `.hpx` `ML-DSA-87` 签名读写、离线验签与 DSSE `PluginTrustBundle`（对接独立私有签发仓契约） | `v6.1` | **已交付** |
+| 扩展指令 / 游戏用户函数 / `#EVENT` / 白名单内建洋葱覆写链 + `HPR_CALL_BASE` / `HPR_CALL_BASE_AS` 透明透传 | `v6.1` | **已交付** |
+| 全宿主（CLI / Packager / Standalone / Platform / Server / Web.UI / MAUI / WASM / Libretro / MCP）插件闭环与浏览器 `OffscreenCanvas` `IGlyphRasterizer` | `v6.1` | **已交付** |
+| 无栈异步 VM（`WaitingAsync` / `AWAIT` / `HPR_TASK_*` / `HPR_HTTP_*` / `HPR_CFG_*`）与 Capability 沙盒 | `v6.1` | 开发中（见 [`Roadmap.md`](Roadmap.md)） |

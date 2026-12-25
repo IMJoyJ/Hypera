@@ -146,16 +146,16 @@ flowchart LR
   - 对于 LLM / TTS 等由玩家自备 API Key 的扩展场景，优先通过**浏览器侧直连 / 代理转发（Client-Side Fetch Relay，WASM 端原生天然具备）**由当前玩家浏览器直接发起请求（零服务端出口流量、零服务端内网 SSRF 风险、密钥无需托管在服务器）；
   - 对于联机等确需服务端出网的场景，仅开放管理员显式配置的域名白名单，并在 DNS 解析后对目标 IP 执行严格 SSRF 校验（硬拒绝回环、私网、Link-Local、云元数据地址、重定向二次校验及速率/字节数上限）。
 
-#### 3. 插件平台演进（详见 [`docs/plugin-architecture-decisions.md`](plugin-architecture-decisions.md)）
-- **Last-Wins 正序 Load Order**：统一为正序加载（`shipped 基底 → 基础 A → 覆写 B`），支持可选 `after` / `requires` 依赖约束；客户端层自由切换「默认覆写模式」或「冲突警告/拒绝模式」。
-- **`id` 与 `state` 状态域解耦**：默认 `state = id` 保持严格隔离；可选声明共享/接管 `state` 域以支撑同生态协作、补丁局部覆写与投毒替换无缝继承存档（链接期强校验类型/维度一致，跨作者访问显式审计授权，不兼容存档坚持 *let it crash*）。
-- **洋葱覆写链（`HPR_CALL_BASE` / `HPR_CALLF_BASE`）**：从扩展指令延伸至游戏用户函数（`@TARGET`）与白名单引擎内建指令（链接期按需字节码改写保证零性能退化；`TRYCALLFORM`/`CALLFORM` 采用透明实参帧透传保留任意 `INT`/`STR`/`REF` 与 `CATCH` 语义）。
-- **中立签名原语与独立私有签发中心**：公开仓 `Hypera.Core` 复用 `.hep` v2 原生 FIPS 204 `ML-DSA-87` + `SHA-512` 暴露纯离线签名读写/验签接口；作者注册、命名空间绑定、服务端私钥签发、公钥目录与吊销列表（CRL）完全隔离至独立私有仓库。
-- **自定义 Config Schema**：支持 `int` / `bool` / `string` / `color` / `enum` / `secret`，宿主 UI 自动渲染配置面板，`secret` 隔离存储不随存档/日志泄露。
+#### 3. 插件平台演进（**已交付**，详见 [`docs/plugin-architecture-decisions.md`](plugin-architecture-decisions.md)）
+- **插件依赖关系、替换与客户端双冲突策略**：支持 `requires`（含 `order: "after"|"any"`）、`after`、`replaces` 与 `PluginConflictPolicy`（`Override` 默认覆写 / `Refuse` 严格拒绝），并保持规范的 `PluginResolution.Packages` 单一解析顺序与 `AutoEnableNewPlugins`。
+- **`id` 与 `state` 状态域解耦**：默认 `state = id`（或首个 `replaces` 目标）保持严格隔离；可选声明共享/接管 `state` 域以支撑同生态协作、补丁局部覆写与投毒替换无缝继承存档（链接期强校验类型/维度一致，`BindingReport.CrossStateAccess` 与 `PluginTrust.ForeignIds` 显式审计，不兼容存档坚持 *let it crash*）。
+- **洋葱覆写链（`HPR_CALL_BASE` / `HPR_CALL_BASE_AS`）**：完整覆盖扩展指令、游戏用户函数（`@TARGET`）、`#EVENT` 与白名单引擎内建/动态调用（链接期按需字节码改写保证零性能退化；`TRYCALLFORM`/`CALLFORM` 采用透明实参帧透传保留任意 `INT`/`STR`/`REF` 与 `CATCH` 语义）。
+- **中立签名原语与独立私有签发中心**：公开仓 `Hypera.Core` 复用 `.hep` v2 原生 FIPS 204 `ML-DSA-87` + `SHA-512` 暴露纯离线签名读写/验签接口及 DSSE 签名信任包（`PluginTrustBundle`，协议见 `extern/Hypera.Core/docs/plugin-trust-api-contract.md`）；作者注册、命名空间绑定、服务端私钥签发、公钥目录与吊销列表（CRL）完全隔离至独立私有仓库。
+- **自定义 Config Schema**（进行中，随异步能力一并落地）：支持 `int` / `bool` / `string` / `color` / `enum` / `secret`，宿主 UI 自动渲染配置面板，`secret` 隔离存储不随存档/日志泄露。
 
-#### 4. 外层宿主 `.hpx` 插件生态闭环与浏览器 `IGlyphRasterizer`
-- 在 `Hypera.Cli`、`Hypera.Packager`、`Hypera.Standalone`、`Hypera.Web.UI`（Server / MAUI / PWA）与 `Hypera.Wasm` 接入完整的 `.hpx` 插件发现、启用/排序持久化、内嵌打包（`plugins/`）与同名覆盖 UI/CLI 工作流。
-- 在 `Hypera.Wasm` 接入基于浏览器 `OffscreenCanvas` 的 `IGlyphRasterizer` 实现，让 WASM Skia 像素渲染模式同样支持任意系统 CJK / Emoji 字体。
+#### 4. 外层宿主 `.hpx` 插件生态闭环与浏览器 `IGlyphRasterizer`（**已交付**）
+- 已在全部 8 个外层宿主完成原生 `.hpx` 插件接入：`Hypera.Cli`（`hypera plugin check/pack/keygen/verify/list` + `run`/`pack`）、`Hypera.Packager`（随附 `.hpx` 自动编译打包与 `--no-plugins` 开关）、`Hypera.Standalone`（三语 `PluginManagerForm` 管理弹窗、局部/全局/随附分层扫描与 `plugins.json`/`plugin-policy.json` 持久化）、`Hypera.Platform` + `Hypera.Server` + `Hypera.Web.UI` + `Hypera.Maui`（服务端多租户默认禁用随附插件、信任包配置与共享三语 `PluginManagerDrawer` 抽屉）、`Hypera.Wasm.Core` + `@hypera/wasm` + `Hypera.Web.Wasm`（IndexedDB 离线 `.hpx` 安装与信任验签），以及 `Hypera.Libretro` 与 `Hypera.Mcp`。
+- 已在 `Hypera.Wasm` Dedicated Worker 与 `Hypera.Web.Wasm` PWA 接入基于浏览器 `OffscreenCanvas` 的同步 `IGlyphRasterizer` 实现，使 WASM Skia 像素渲染模式支持任意系统 CJK / Emoji 字体。
 
 ---
 
@@ -163,7 +163,7 @@ flowchart LR
 
 用最复杂的真实需求验证整套标准库、WASM 运行时与插件平台是否真正闭环：
 
-1. **第三方社区分支兼容插件包**：以 100% 纯原生插件形式实现典型社区扩展指令集（如屏幕淡入淡出、字体描边、图层分组震动与扩展图像属性、音频状态控制等），验证零内核污染接入历史生态。
+1. **第三方社区分支兼容插件包（已交付参考示范：[`samples/plugins/`](../samples/plugins/README.md)）**：以 100% 纯原生插件形式提供 `hypera.compat-pack`（覆盖屏幕淡入淡出/闪屏、字体描边与底色、背景图层变换、音频淡变与播放状态查询）与 `hypera.compat-cinema`（interface `6.1` `requires` + 共享 `state` + `wraps`/`HPR_CALL_BASE` 伴生补丁），验证零内核污染接入历史生态。
 2. **AI / LLM 扩展示范插件**：基于运行期文本输出 Hook + `HPR_HTTP_*` SSE 流式 + `HPR_JSON_*` + `secret` Config，演示动态文本润色、实时翻译或口上辅助生成。
 3. **实时 TTS 语音示范插件**：基于 `HPR_TASK_*` 非阻塞并发 + `HPR_AUDIO_*` 内存音频流，在不阻塞文本阅读的前提下实现逐句语音朗读。
 4. **联机 / 观战原型插件**：基于 `HPR_WS_*` 与 Replay 事件流，验证轻量化联机同步与观战能力。

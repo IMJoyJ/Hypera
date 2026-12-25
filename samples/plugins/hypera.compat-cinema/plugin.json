@@ -1,0 +1,16 @@
+{
+  "schema": 1,
+  "id": "hypera.compat-cinema",
+  "version": "1.0.0",
+  "name": "Hypera Cinema Tint Overlay Patch",
+  "author": "Hypera Reference Samples",
+  "engine": "6.1",
+  "requires": {
+    "hypera.compat-pack": "1.0"
+  },
+  "state": "hypera.compat-pack",
+  "wraps": [
+    { "target": "COMPAT_FADE_OUT", "handler": "CINEMA_WRAP_FADE_OUT" },
+    { "target": "COMPAT_FADE_IN", "handler": "CINEMA_WRAP_FADE_IN" }
+  ]
+}

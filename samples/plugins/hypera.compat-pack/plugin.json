@@ -1,0 +1,23 @@
+{
+  "schema": 1,
+  "id": "hypera.compat-pack",
+  "version": "1.0.0",
+  "name": "Hypera Community Visual & Audio Compat Pack",
+  "author": "Hypera Reference Samples",
+  "engine": "6.1",
+  "priority": 10,
+  "instructions": [
+    { "name": "COMPAT_FADE_OUT", "params": ["INT color?", "INT ms?"], "handler": "COMPAT_DO_FADE_OUT", "group": "overlay" },
+    { "name": "COMPAT_FADE_IN", "params": ["INT ms?"], "handler": "COMPAT_DO_FADE_IN", "group": "overlay" },
+    { "name": "COMPAT_SCREEN_FLASH", "params": ["INT color?", "INT ms?"], "handler": "COMPAT_DO_FLASH", "group": "overlay" },
+    { "name": "COMPAT_FADE_COUNT", "params": [], "returns": "INT", "handler": "COMPAT_GET_FADE_COUNT", "group": "overlay" },
+    { "name": "COMPAT_OUTLINE_SET", "params": ["INT color", "INT width?"], "handler": "COMPAT_DO_OUTLINE_SET", "group": "text-style" },
+    { "name": "COMPAT_OUTLINE_RESET", "params": [], "handler": "COMPAT_DO_OUTLINE_RESET", "group": "text-style" },
+    { "name": "COMPAT_TEXT_BG_SET", "params": ["INT color", "INT opacity?"], "handler": "COMPAT_DO_TEXT_BG_SET", "group": "text-style" },
+    { "name": "COMPAT_TEXT_BG_RESET", "params": [], "handler": "COMPAT_DO_TEXT_BG_RESET", "group": "text-style" },
+    { "name": "COMPAT_BG_TRANSFORM", "params": ["INT depth", "INT x", "INT y", "INT scale?", "INT degrees?", "INT opacity?"], "handler": "COMPAT_DO_BG_TRANSFORM", "group": "layers" },
+    { "name": "COMPAT_BG_RESET", "params": ["INT depth"], "handler": "COMPAT_DO_BG_RESET", "group": "layers" },
+    { "name": "COMPAT_BGM_FADE", "params": ["INT volume", "INT ms?"], "handler": "COMPAT_DO_BGM_FADE", "group": "audio" },
+    { "name": "COMPAT_IS_BGM_PLAYING", "params": [], "returns": "INT", "handler": "COMPAT_GET_BGM_PLAYING", "group": "audio" }
+  ]
+}
