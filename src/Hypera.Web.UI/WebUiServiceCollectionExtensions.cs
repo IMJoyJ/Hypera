@@ -1,4 +1,5 @@
 using Hypera.Localization;
+using Hypera.Platform.Services;
 using Hypera.Web.UI.Localization;
 using Hypera.Web.UI.Services;
 using Microsoft.Extensions.DependencyInjection;
@@ -25,6 +26,7 @@ public static class WebUiServiceCollectionExtensions
         services.TryAddSingleton<ILocalFilePickerService, NoOpLocalFilePickerService>();
         services.TryAddSingleton<IHostInputPlatformProvider, WebHostInputPlatformProvider>();
         services.TryAddSingleton<IClientWasmPlayCapability, DisabledClientWasmPlayCapability>();
+        services.TryAddSingleton<IPluginManagementService, NoOpPluginManagementService>();
         services.AddMudServices(config =>
         {
             config.SnackbarConfiguration.PositionClass = Defaults.Classes.Position.BottomRight;

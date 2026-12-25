@@ -12,6 +12,59 @@ export interface WasmRuntimeInfo {
   activeSessionCount: number;
 }
 
+export interface WasmMountedPluginArchive {
+  location: string;
+  bytes?: Uint8Array | ArrayBuffer;
+  base64Bytes?: string;
+}
+
+export interface WasmPluginTrustSummary {
+  state: string;
+  authorId?: string;
+  authorName?: string;
+  foreignIds: string[];
+  reason?: string;
+  mustNotRun: boolean;
+}
+
+export interface WasmPluginEntry {
+  id: string;
+  name: string;
+  version: string;
+  author?: string;
+  enabled: boolean;
+  isShipped: boolean;
+  bindingState: string;
+  trust: WasmPluginTrustSummary;
+  leftOutReason?: string;
+  location: string;
+  instructionCount: number;
+  wrapCount: number;
+  canRemove: boolean;
+}
+
+export interface WasmPluginBrokenEntry {
+  location: string;
+  id?: string;
+  problems: string[];
+}
+
+export interface WasmPluginReport {
+  allowPlugins: boolean;
+  allowShipped: boolean;
+  activeCount: number;
+  brokenCount: number;
+  leftOutCount: number;
+  plugins: WasmPluginEntry[];
+  broken: WasmPluginBrokenEntry[];
+  notes: string[];
+  conflicts: string[];
+  crossStateAccesses: string[];
+  bindingReportText: string;
+  settingsJson: string;
+  warning?: string;
+}
+
 export interface WasmMountOptions {
   fileName?: string;
   allowLargePackage?: boolean;
@@ -23,6 +76,18 @@ export interface WasmMountOptions {
   randomSeed?: number;
   isDebugMode?: boolean;
   autoStartSystemFlow?: boolean;
+  allowPlugins?: boolean;
+  allowShippedPlugins?: boolean;
+  autoEnableNewPlugins?: boolean;
+  strictPluginConflicts?: boolean;
+  declarePluginInstructions?: boolean;
+  requireVerifiedPlugins?: boolean;
+  pluginSettingsJson?: string;
+  plugins?: WasmMountedPluginArchive[];
+  externalPlugins?: Array<{ location: string; base64Bytes: string }>;
+  trustBundleBase64?: string;
+  trustRootKeysBase64?: string[];
+  authorKeysBase64?: string[];
   pageSize?: number;
   maxCachedPages?: number;
   transferBuffer?: boolean;
@@ -58,6 +123,7 @@ export interface WasmMountResult {
   undoCount: number;
   maxUndoSteps: number;
   faultMessage?: string;
+  activePluginCount?: number;
 }
 
 export interface WasmStepResult {
@@ -427,6 +493,7 @@ export class HyperaSession {
   setVariable(request: Record<string, unknown>): Promise<unknown>;
   scanVariables(request: Record<string, unknown>): Promise<unknown>;
   executeSideConsole(code: string, options?: { maxInstructions?: number; captureUndoCheckpoint?: boolean }): Promise<unknown>;
+  getPluginReport(languageCode?: string | null): Promise<WasmPluginReport>;
   close(): Promise<boolean>;
 }
 

@@ -9,7 +9,9 @@ using Hypera.Bytecode;
 using Hypera.Data;
 using Hypera.Database.Sqlite;
 using Hypera.Diagnostics;
+using Hypera.Localization;
 using Hypera.Persistence;
+using Hypera.Plugins;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
@@ -34,6 +36,7 @@ public sealed class StandaloneGameSession : IDisposable
         CrossPlatformAudioMixer audioMixer,
         WinMmAudioDriver? audioDriver,
         PluginManager? pluginManager,
+        StandalonePluginSnapshot pluginState,
         long loadElapsedMs)
     {
         Target = target;
@@ -41,6 +44,7 @@ public sealed class StandaloneGameSession : IDisposable
         AudioMixer = audioMixer;
         AudioDriver = audioDriver;
         PluginManager = pluginManager;
+        PluginState = pluginState;
         LoadElapsedMs = loadElapsedMs;
         SaveStates = new StandaloneSaveStateController(host.Engine, target.SaveDirectory);
     }
@@ -53,6 +57,7 @@ public sealed class StandaloneGameSession : IDisposable
     public CrossPlatformAudioMixer AudioMixer { get; }
     public WinMmAudioDriver? AudioDriver { get; }
     public PluginManager? PluginManager { get; }
+    public StandalonePluginSnapshot PluginState { get; }
     public long LoadElapsedMs { get; }
 
     public static StandaloneGameSession Load(
@@ -63,7 +68,8 @@ public sealed class StandaloneGameSession : IDisposable
         CancellationToken cancellationToken = default,
         HepReadOptions? hepReadOptions = null,
         BytecodeReadOptions? bytecodeReadOptions = null,
-        ICompileCache? compileCache = null)
+        ICompileCache? compileCache = null,
+        StandalonePluginLaunchOverrides? pluginOverrides = null)
     {
         ArgumentNullException.ThrowIfNull(target);
         if (target.Kind == StandaloneTargetKind.None)
@@ -84,6 +90,7 @@ public sealed class StandaloneGameSession : IDisposable
         try
         {
             IVirtualFileSystem vfs;
+            IVirtualFileSystem basePackageVfs;
             BytecodeModule? preloadedModule = null;
 
             switch (target.Kind)
@@ -97,6 +104,7 @@ public sealed class StandaloneGameSession : IDisposable
                         Stream subStream = SingleFileBundleCodec.OpenPayloadStream(target.Path, trailer);
                         owned.Add(subStream);
                         var hepVfs = new HepArchiveVfs(subStream, target.Path, leaveOpen: false, options: effectiveHepOptions);
+                        basePackageVfs = hepVfs;
                         vfs = WrapWithOptionalOverlay(hepVfs, target.OverlayDirectory);
                     }
                     else if (trailer.PayloadKind == BundlePayloadKind.Heb)
@@ -120,7 +128,7 @@ public sealed class StandaloneGameSession : IDisposable
                                 },
                             cancellationToken: cancellationToken);
                         string dir = Path.GetDirectoryName(target.Path) ?? target.SaveDirectory;
-                        vfs = new PhysicalDirectoryVfs(dir);
+                        basePackageVfs = vfs = new PhysicalDirectoryVfs(dir);
                     }
                     else
                     {
@@ -133,6 +141,7 @@ public sealed class StandaloneGameSession : IDisposable
                 case StandaloneTargetKind.HepArchive:
                 {
                     var hepVfs = new HepArchiveVfs(target.Path, options: effectiveHepOptions);
+                    basePackageVfs = hepVfs;
                     vfs = WrapWithOptionalOverlay(hepVfs, target.OverlayDirectory);
                     break;
                 }
@@ -140,6 +149,7 @@ public sealed class StandaloneGameSession : IDisposable
                 case StandaloneTargetKind.ZipArchive:
                 {
                     var zipVfs = new ZipArchiveVfs(target.Path);
+                    basePackageVfs = zipVfs;
                     vfs = WrapWithOptionalOverlay(zipVfs, target.OverlayDirectory);
                     break;
                 }
@@ -168,13 +178,13 @@ public sealed class StandaloneGameSession : IDisposable
                     }
 
                     string dir = Path.GetDirectoryName(target.Path) ?? target.SaveDirectory;
-                    vfs = new PhysicalDirectoryVfs(dir);
+                    basePackageVfs = vfs = new PhysicalDirectoryVfs(dir);
                     break;
                 }
 
                 case StandaloneTargetKind.Directory:
                 {
-                    vfs = new PhysicalDirectoryVfs(target.Path);
+                    basePackageVfs = vfs = new PhysicalDirectoryVfs(target.Path);
                     break;
                 }
 
@@ -184,6 +194,12 @@ public sealed class StandaloneGameSession : IDisposable
 
             owned.Add(vfs);
             cancellationToken.ThrowIfCancellationRequested();
+
+            StandalonePluginSnapshot pluginState = StandalonePluginManager.Resolve(
+                target,
+                basePackageVfs,
+                pluginOverrides,
+                persistDiscoveredSettings: true);
 
             var audioMixer = new CrossPlatformAudioMixer(vfs, sampleRate: 48_000);
             owned.Add(audioMixer);
@@ -206,7 +222,10 @@ public sealed class StandaloneGameSession : IDisposable
                 CancellationToken = cancellationToken,
                 HepReadOptions = effectiveHepOptions,
                 BytecodeReadOptions = effectiveBytecodeOptions,
-                HostEnvironment = new HyperaEnvironment("desktop"),
+                Plugins = pluginState.Resolution.Packages,
+                PluginPolicy = pluginState.Policy,
+                DeclarePluginInstructions = pluginState.Preferences.DeclarePluginInstructions,
+                HostEnvironment = new HyperaEnvironment("desktop", PluginsAllowed: pluginState.Policy.AllowPlugins),
             };
 
             HyperaGameHost host = HyperaGameHost.LoadFromVfs(
@@ -221,8 +240,9 @@ public sealed class StandaloneGameSession : IDisposable
             host.Engine.AlwaysCaptureDebugPrint = true;
             host.Engine.RecordDiagnostic(
                 "INIT",
-                $"Session mounted: kind={target.Kind}, prebuilt={host.LoadedFromPrebuiltBytecode}, compileCache={host.LoadedFromCompileCache}, target='{target.Path}', overlay='{target.OverlayDirectory ?? "(none)"}', saveDir='{target.SaveDirectory}'",
+                $"Session mounted: kind={target.Kind}, prebuilt={host.LoadedFromPrebuiltBytecode}, compileCache={host.LoadedFromCompileCache}, nativePlugins={host.Plugins.Length}, target='{target.Path}', overlay='{target.OverlayDirectory ?? "(none)"}', saveDir='{target.SaveDirectory}'",
                 includeCallerLocation: false);
+            RecordPluginDiagnostics(host, pluginState);
 
             PluginManager? pluginManager = null;
             string pluginsDir = Path.Combine(target.SaveDirectory, "Plugins");
@@ -244,7 +264,7 @@ public sealed class StandaloneGameSession : IDisposable
             }
 
             sw.Stop();
-            var session = new StandaloneGameSession(target, host, audioMixer, audioDriver, pluginManager, sw.ElapsedMilliseconds);
+            var session = new StandaloneGameSession(target, host, audioMixer, audioDriver, pluginManager, pluginState, sw.ElapsedMilliseconds);
             session._ownedResources.AddRange(owned);
             return session;
         }
@@ -395,13 +415,62 @@ public sealed class StandaloneGameSession : IDisposable
             string.Join(", ", Engine.Fonts.CustomFamilyNames)));
         sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.loadedSprites", Engine.Sprites.Count.ToString("N0", CultureInfo.InvariantCulture)));
         sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.audioHardware", audio));
+        sb.AppendLine(StandaloneInputLocalization.Format(
+            "standalone.runtimeInfo.nativePlugins",
+            Host.Plugins.Length.ToString(CultureInfo.InvariantCulture),
+            PluginState.Catalog.Broken.Length.ToString(CultureInfo.InvariantCulture),
+            PluginState.Resolution.LeftOut.Length.ToString(CultureInfo.InvariantCulture)));
         sb.AppendLine(StandaloneInputLocalization.Format("standalone.runtimeInfo.plugins", (PluginManager?.LoadedAssemblyCount ?? 0).ToString(CultureInfo.InvariantCulture)));
         sb.AppendLine(StandaloneInputLocalization.Format(
             "standalone.runtimeInfo.consoleLines",
             Engine.ConsoleBuffer.LineCount.ToString(CultureInfo.InvariantCulture),
             Engine.ConsoleBuffer.PhysicalLineCount.ToString(CultureInfo.InvariantCulture),
             Engine.Options.MaxLog.ToString(CultureInfo.InvariantCulture)));
+        if (!Host.Plugins.IsEmpty || !Host.Binding.Instructions.IsEmpty || !Host.Binding.Wraps.IsEmpty)
+        {
+            sb.AppendLine();
+            sb.AppendLine(Host.Binding.ToText(HyperaLocalizer.Default, StandaloneInputLocalization.EffectiveCultureCode));
+        }
         return sb.ToString();
+    }
+
+    private static void RecordPluginDiagnostics(HyperaGameHost host, StandalonePluginSnapshot pluginState)
+    {
+        if (!string.IsNullOrWhiteSpace(pluginState.SettingsLoadWarning))
+        {
+            host.Engine.RecordDiagnostic("PLUGIN", $"plugins.json warning: {pluginState.SettingsLoadWarning}", includeCallerLocation: false);
+        }
+
+        if (!string.IsNullOrWhiteSpace(pluginState.TrustBundleError))
+        {
+            host.Engine.RecordDiagnostic("PLUGIN", $"trust bundle error: {pluginState.TrustBundleError}", includeCallerLocation: false);
+        }
+
+        foreach (PluginLoadResult broken in pluginState.Catalog.Broken)
+        {
+            foreach (Diagnostic problem in broken.Problems)
+            {
+                host.Engine.RecordDiagnostic("PLUGIN", $"broken {broken.PlaceOf(problem)}: {problem.Code}: {problem.FormatMessage(HyperaLocalizer.Default)}", includeCallerLocation: false);
+            }
+        }
+
+        foreach (LeftOutPlugin leftOut in pluginState.Resolution.LeftOut)
+        {
+            host.Engine.RecordDiagnostic("PLUGIN", $"left-out {leftOut.Candidate.Package.Id}: {leftOut.Reason.Code}: {leftOut.Reason.FormatMessage(HyperaLocalizer.Default)}", includeCallerLocation: false);
+        }
+
+        foreach (CrossStateAccess access in host.Binding.CrossStateAccess)
+        {
+            host.Engine.RecordDiagnostic("PLUGIN", $"cross-state: {access.PluginId} -> {access.State} ({string.Join(", ", access.Variables)})", includeCallerLocation: false);
+        }
+
+        foreach (KeyValuePair<string, PluginTrust> kv in pluginState.Resolution.Trust)
+        {
+            if (!kv.Value.ForeignIds.IsDefaultOrEmpty)
+            {
+                host.Engine.RecordDiagnostic("PLUGIN", $"foreign-ids: {kv.Key} touches [{string.Join(", ", kv.Value.ForeignIds)}]", includeCallerLocation: false);
+            }
+        }
     }
 
     public static string FormatCompileDiagnostics(EmueraCompileException ex, bool localize = false)

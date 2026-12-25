@@ -5,6 +5,7 @@ using Hypera.Configuration;
 using Hypera.Data;
 using Hypera.Diagnostics;
 using Hypera.Persistence;
+using Hypera.Plugins;
 using Hypera.VirtualFs;
 
 namespace Hypera.Packager;
@@ -121,6 +122,59 @@ public static class PackagerService
             CompilationResult compileResult = compiler.CompileProject(vfs, throwOnError: true);
 
             cancellationToken.ThrowIfCancellationRequested();
+            progress?.Report(new PackProgress("StagePackingPlugins"));
+
+            Func<string, bool>? baseFilter = BuildIncludeFilter(
+                sourceDir,
+                outputHepPath,
+                request.CompiledOnly,
+                request.ExcludePaths,
+                effectiveIncludeDotDirs);
+
+            ShippedPlugins? shipped = null;
+            Func<string, bool>? filter = baseFilter;
+            List<Diagnostic> allDiagnostics = [.. compileResult.Diagnostics];
+            if (request.IncludePlugins)
+            {
+                shipped = PluginPackageWriter.PackShipped(sourceDir, include: baseFilter);
+                foreach (PluginLoadResult pluginResult in shipped.Results)
+                {
+                    allDiagnostics.AddRange(pluginResult.Problems);
+                }
+
+                if (shipped.Failed)
+                {
+                    int pluginErrors = allDiagnostics.Count(static d => d.Severity == DiagnosticSeverity.Error);
+                    int pluginWarnings = allDiagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
+                    return new PackResult(
+                        Success: false,
+                        SourceDirectory: sourceDir,
+                        OutputHepPath: outputHepPath,
+                        EntryCount: 0,
+                        OutputSizeBytes: 0,
+                        FunctionCount: compileResult.Module.Functions.Length,
+                        InstructionCount: compileResult.Module.Instructions.Length,
+                        IncludesPrebuiltBytecode: false,
+                        WarningCount: pluginWarnings,
+                        ErrorCount: pluginErrors,
+                        Diagnostics: allDiagnostics,
+                        ErrorMessage: "Shipped plugin packaging failed.",
+                        AppliedCompilerOverrides: appliedOverrides);
+                }
+
+                if (!shipped.Folders.IsEmpty)
+                {
+                    ShippedPlugins capturedShipped = shipped;
+                    filter = normalizedPath =>
+                        (baseFilter is null || baseFilter(normalizedPath)) && !capturedShipped.IsSource(normalizedPath);
+                }
+            }
+            else
+            {
+                filter = BuildNoPluginsExclusionFilter(sourceDir, baseFilter);
+            }
+
+            cancellationToken.ThrowIfCancellationRequested();
             progress?.Report(new PackProgress("StagePacking"));
 
             bool hasBytecode = compileResult.Module.Functions.Length > 0 || compileResult.Module.Instructions.Length > 0;
@@ -142,13 +196,6 @@ public static class PackagerService
                 }
             }
 
-            Func<string, bool>? filter = BuildIncludeFilter(
-                sourceDir,
-                outputHepPath,
-                request.CompiledOnly,
-                request.ExcludePaths,
-                effectiveIncludeDotDirs);
-
             HepWriteOptions writeOptions = new()
             {
                 Compress = request.Compress,
@@ -164,10 +211,11 @@ public static class PackagerService
                 prebuiltBytecode: prebuiltBytes,
                 prebuiltBytecodeVirtualPath: HepPackageWriter.DefaultPrebuiltBytecodePath,
                 includeFileFilter: filter,
-                includeDotDirectories: effectiveIncludeDotDirs);
+                includeDotDirectories: effectiveIncludeDotDirs,
+                extraEntries: shipped is { Entries.IsEmpty: false } ? shipped.Entries : null);
 
             long sizeBytes = new FileInfo(outputHepPath).Length;
-            int warnings = compileResult.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
+            int warnings = allDiagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
             IReadOnlyList<PackSoftLimitWarning>? softLimitWarnings = BuildPackSoftLimitWarnings(
                 outputHepPath,
                 hasBytecode ? compileResult.Module : null,
@@ -184,9 +232,10 @@ public static class PackagerService
                 IncludesPrebuiltBytecode: hasBytecode,
                 WarningCount: warnings,
                 ErrorCount: 0,
-                Diagnostics: compileResult.Diagnostics,
+                Diagnostics: allDiagnostics,
                 AppliedCompilerOverrides: appliedOverrides,
-                SoftLimitWarnings: softLimitWarnings);
+                SoftLimitWarnings: softLimitWarnings,
+                PackedPluginCount: shipped?.Included.Length ?? 0);
         }
         catch (OperationCanceledException)
         {
@@ -320,6 +369,52 @@ public static class PackagerService
                 if (normalizedPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
                 {
                     return false;
+                }
+            }
+
+            return true;
+        };
+    }
+
+    private static Func<string, bool> BuildNoPluginsExclusionFilter(
+        string sourceDirectory,
+        Func<string, bool>? baseFilter)
+    {
+        string pluginsRoot = Path.Combine(sourceDirectory, "plugins");
+        var excludedFolders = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (Directory.Exists(pluginsRoot))
+        {
+            foreach (string dir in Directory.EnumerateDirectories(pluginsRoot))
+            {
+                string name = Path.GetFileName(dir);
+                if (!name.StartsWith('.') && File.Exists(Path.Combine(dir, PluginManifest.FileName)))
+                {
+                    excludedFolders.Add("plugins/" + name + "/");
+                }
+            }
+        }
+
+        return normalizedPath =>
+        {
+            if (baseFilter is not null && !baseFilter(normalizedPath))
+            {
+                return false;
+            }
+
+            if (normalizedPath.StartsWith("plugins/", StringComparison.OrdinalIgnoreCase))
+            {
+                string remainder = normalizedPath["plugins/".Length..];
+                if (!remainder.Contains('/') && remainder.EndsWith(PluginPackage.Extension, StringComparison.OrdinalIgnoreCase))
+                {
+                    return false;
+                }
+
+                foreach (string prefix in excludedFolders)
+                {
+                    if (normalizedPath.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+                    {
+                        return false;
+                    }
                 }
             }
 

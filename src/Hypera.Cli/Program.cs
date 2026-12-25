@@ -1,3 +1,4 @@
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Reflection;
 using System.Text.Json;
@@ -9,6 +10,8 @@ using Hypera.Data;
 using Hypera.Database.Sqlite;
 using Hypera.Diagnostics;
 using Hypera.Input.Models;
+using Hypera.Localization;
+using Hypera.Plugins;
 using Hypera.Runtime;
 using Hypera.Runtime.Replay;
 using Hypera.VirtualFs;
@@ -53,6 +56,7 @@ public static class Program
             "compile" => HandleCompile(commandArgs),
             "pack" => HandlePack(commandArgs),
             "bundle" => HandleBundle(commandArgs),
+            "plugin" => CliPluginCommand.Handle(commandArgs),
             _ => ReportUnknownCommand(command),
         };
     }
@@ -66,13 +70,30 @@ public static class Program
                 out KeyboardInputMode? inputModeOverride,
                 out bool allowLargePackage,
                 out int decodeParallelism,
+                out _,
+                out _,
+                out _,
+                out CliPluginRunOptions pluginOptions,
                 out string? flagError))
         {
             Console.Error.WriteLine($"[hypera] {flagError}");
             return 2;
         }
 
+        if (!CliPluginCommand.TryBuildPluginPolicy(pluginOptions, out PluginPolicy pluginPolicy, out string? policyError))
+        {
+            Console.Error.WriteLine($"[hypera] {policyError}");
+            return 1;
+        }
+
         string baseDir = Path.GetDirectoryName(exePath) ?? Environment.CurrentDirectory;
+        string localPluginsDir = Path.Combine(baseDir, "plugins");
+        if (Directory.Exists(localPluginsDir) &&
+            !pluginOptions.PluginDirectories.Any(d => string.Equals(Path.GetFullPath(d), Path.GetFullPath(localPluginsDir), StringComparison.OrdinalIgnoreCase)))
+        {
+            pluginOptions.PluginDirectories.Add(localPluginsDir);
+        }
+
         InputPreferences inputPreferences = CliInputPreferencesStore.LoadForDirectory(
             baseDir,
             AppContext.BaseDirectory,
@@ -95,24 +116,83 @@ public static class Program
             {
                 BytecodeModule module = HebBinaryCodec.Read(payloadStream, bytecodeReadOptions);
                 using var vfs = new PhysicalDirectoryVfs(baseDir);
+                if (!CliPluginCommand.TryResolveForVfs(
+                        vfs,
+                        baseDir,
+                        pluginOptions,
+                        pluginPolicy,
+                        persistSettings: true,
+                        out PluginCatalog catalog,
+                        out PluginResolution resolution,
+                        out string? resolveError))
+                {
+                    Console.Error.WriteLine($"[hypera] {resolveError}");
+                    return 1;
+                }
+
+                CliPluginCommand.ReportPluginDiagnostics(catalog, resolution, Console.Error);
                 using HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
                     vfs,
                     ownsVfs: false,
-                    options: CreateCliLoadOptions(hepReadOptions, bytecodeReadOptions),
+                    options: CreateCliLoadOptions(
+                        hepReadOptions,
+                        bytecodeReadOptions,
+                        plugins: resolution.Packages,
+                        pluginPolicy: pluginPolicy,
+                        declarePluginInstructions: pluginOptions.DeclarePluginInstructions),
                     preloadedModule: module);
+                if (pluginOptions.PrintPluginReport)
+                {
+                    Console.WriteLine(gameHost.Binding.ToText(HyperaLocalizer.Default));
+                }
+
                 ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
                 return host.RunHost(gameHost);
             }
 
             if (trailer.PayloadKind == BundlePayloadKind.Hep)
             {
-                using HyperaGameHost gameHost = HyperaGameHost.LoadFromHepStream(
-                    payloadStream,
-                    exePath,
-                    leaveOpen: true,
-                    options: CreateCliLoadOptions(hepReadOptions, bytecodeReadOptions));
-                ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
-                return host.RunHost(gameHost);
+                var vfs = new HepArchiveVfs(payloadStream, exePath, leaveOpen: true, options: hepReadOptions);
+                try
+                {
+                    if (!CliPluginCommand.TryResolveForVfs(
+                            vfs,
+                            baseDir,
+                            pluginOptions,
+                            pluginPolicy,
+                            persistSettings: true,
+                            out PluginCatalog catalog,
+                            out PluginResolution resolution,
+                            out string? resolveError))
+                    {
+                        vfs.Dispose();
+                        Console.Error.WriteLine($"[hypera] {resolveError}");
+                        return 1;
+                    }
+
+                    CliPluginCommand.ReportPluginDiagnostics(catalog, resolution, Console.Error);
+                    using HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
+                        vfs,
+                        ownsVfs: true,
+                        options: CreateCliLoadOptions(
+                            hepReadOptions,
+                            bytecodeReadOptions,
+                            plugins: resolution.Packages,
+                            pluginPolicy: pluginPolicy,
+                            declarePluginInstructions: pluginOptions.DeclarePluginInstructions));
+                    if (pluginOptions.PrintPluginReport)
+                    {
+                        Console.WriteLine(gameHost.Binding.ToText(HyperaLocalizer.Default));
+                    }
+
+                    ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
+                    return host.RunHost(gameHost);
+                }
+                catch
+                {
+                    vfs.Dispose();
+                    throw;
+                }
             }
 
             Console.Error.WriteLine("[hypera] Embedded HYPRBNDL payload is neither .heb nor .hep.");
@@ -131,20 +211,26 @@ public static class Program
     private static HyperaGameLoadOptions CreateCliLoadOptions(
         HepReadOptions? hepReadOptions = null,
         BytecodeReadOptions? bytecodeReadOptions = null,
-        long? randomSeed = null) => new()
+        long? randomSeed = null,
+        ImmutableArray<PluginPackage> plugins = default,
+        PluginPolicy? pluginPolicy = null,
+        bool declarePluginInstructions = false) => new()
     {
         DatabaseBackendFactory = new SqliteDatabaseBackendFactory(),
         HepReadOptions = hepReadOptions,
         BytecodeReadOptions = bytecodeReadOptions,
         RandomSeed = randomSeed,
-        HostEnvironment = new HyperaEnvironment("cli"),
+        Plugins = plugins.IsDefault ? [] : plugins,
+        PluginPolicy = pluginPolicy,
+        DeclarePluginInstructions = declarePluginInstructions,
+        HostEnvironment = new HyperaEnvironment("cli", PluginsAllowed: pluginPolicy?.AllowPlugins ?? true),
     };
 
     private static int HandleRun(string[] args)
     {
         if (args.Length == 0)
         {
-            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrp>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>]");
+            Console.Error.WriteLine("Usage: hypera run <game-directory-or-heb-or-hep-or-zip> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrp>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>] [--plugins-dir <dir>]... [--no-plugins] [--no-shipped-plugins] [--declare-plugin-instructions] [--strict-plugin-conflicts] [--require-verified-plugins] [--trust-bundle <json> --trust-root-key <pub>...] [--plugin-settings <plugins.json>] [--print-plugin-report]");
             return 2;
         }
 
@@ -165,10 +251,17 @@ public static class Program
                 out long? randomSeed,
                 out string? recordReplayPath,
                 out int keyframeInterval,
+                out CliPluginRunOptions pluginOptions,
                 out string? flagError))
         {
             Console.Error.WriteLine($"[hypera] {flagError}");
             return 2;
+        }
+
+        if (!CliPluginCommand.TryBuildPluginPolicy(pluginOptions, out PluginPolicy pluginPolicy, out string? policyError))
+        {
+            Console.Error.WriteLine($"[hypera] {policyError}");
+            return 1;
         }
 
         (HepReadOptions hepReadOptions, BytecodeReadOptions bytecodeReadOptions) =
@@ -176,48 +269,126 @@ public static class Program
 
         try
         {
-            using HyperaGameHost gameHost = HyperaGameHost.Load(
-                targetPath,
-                CreateCliLoadOptions(hepReadOptions, bytecodeReadOptions, randomSeed));
-            string? preferredConfigDir = ResolvePreferredConfigDirectory(targetPath, gameHost);
-            InputPreferences inputPreferences = CliInputPreferencesStore.LoadForDirectory(
-                preferredConfigDir,
-                AppContext.BaseDirectory,
-                inputModeOverride);
-            UndoPreference? undoPreference = CliInputPreferencesStore.LoadUndoPreferenceForDirectory(
-                preferredConfigDir,
-                AppContext.BaseDirectory);
-            ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
+            string fullTargetPath = Path.GetFullPath(targetPath);
+            bool isHebFile = File.Exists(fullTargetPath) &&
+                Path.GetExtension(fullTargetPath).Equals(".heb", StringComparison.OrdinalIgnoreCase);
 
-            using ReplayRecorder? recorder = !string.IsNullOrWhiteSpace(recordReplayPath)
-                ? new ReplayRecorder(
-                    gameHost.Engine,
-                    new ReplayRecordingOptions
+            HyperaGameHost gameHost;
+            if (isHebFile)
+            {
+                string parentDir = Path.GetDirectoryName(fullTargetPath) ?? Environment.CurrentDirectory;
+                using var scanVfs = new PhysicalDirectoryVfs(parentDir);
+                if (!CliPluginCommand.TryResolveForVfs(
+                        scanVfs,
+                        parentDir,
+                        pluginOptions,
+                        pluginPolicy,
+                        persistSettings: true,
+                        out PluginCatalog catalog,
+                        out PluginResolution resolution,
+                        out string? resolveError))
+                {
+                    Console.Error.WriteLine($"[hypera] {resolveError}");
+                    return 1;
+                }
+
+                CliPluginCommand.ReportPluginDiagnostics(catalog, resolution, Console.Error);
+                gameHost = HyperaGameHost.LoadFromHebFile(
+                    fullTargetPath,
+                    CreateCliLoadOptions(
+                        hepReadOptions,
+                        bytecodeReadOptions,
+                        randomSeed,
+                        resolution.Packages,
+                        pluginPolicy,
+                        pluginOptions.DeclarePluginInstructions));
+            }
+            else
+            {
+                IVirtualFileSystem vfs = CliPluginCommand.OpenTargetVfs(fullTargetPath, hepReadOptions, out string? defaultConfigDir);
+                try
+                {
+                    if (!CliPluginCommand.TryResolveForVfs(
+                            vfs,
+                            defaultConfigDir,
+                            pluginOptions,
+                            pluginPolicy,
+                            persistSettings: true,
+                            out PluginCatalog catalog,
+                            out PluginResolution resolution,
+                            out string? resolveError))
                     {
-                        CaptureFromCurrentState = false,
-                        KeyframeIntervalInputs = keyframeInterval,
-                    })
-                : null;
+                        vfs.Dispose();
+                        Console.Error.WriteLine($"[hypera] {resolveError}");
+                        return 1;
+                    }
 
-            if (recorder is not null && gameHost.Engine.IsAtCleanInitialState)
-            {
-                gameHost.Engine.StartSystemFlow();
+                    CliPluginCommand.ReportPluginDiagnostics(catalog, resolution, Console.Error);
+                    gameHost = HyperaGameHost.LoadFromVfs(
+                        vfs,
+                        ownsVfs: true,
+                        options: CreateCliLoadOptions(
+                            hepReadOptions,
+                            bytecodeReadOptions,
+                            randomSeed,
+                            resolution.Packages,
+                            pluginPolicy,
+                            pluginOptions.DeclarePluginInstructions));
+                }
+                catch
+                {
+                    vfs.Dispose();
+                    throw;
+                }
             }
 
-            using var host = new AnsiConsoleHost(
-                headlessFramesDir: headlessFramesDir,
-                scriptedInputs: inputs,
-                inputPreferences: inputPreferences);
-            int exitCode = host.RunHost(gameHost);
-
-            if (recorder is not null && !string.IsNullOrWhiteSpace(recordReplayPath))
+            using (gameHost)
             {
-                recorder.Stop();
-                recorder.SaveToFile(recordReplayPath);
-                Console.WriteLine($"[hypera] Saved deterministic replay to '{Path.GetFullPath(recordReplayPath)}' ({recorder.InputEventCount} inputs, {recorder.EventCount} events, {recorder.KeyframeCount} keyframes).");
-            }
+                if (pluginOptions.PrintPluginReport)
+                {
+                    Console.WriteLine(gameHost.Binding.ToText(HyperaLocalizer.Default));
+                }
 
-            return exitCode;
+                string? preferredConfigDir = ResolvePreferredConfigDirectory(targetPath, gameHost);
+                InputPreferences inputPreferences = CliInputPreferencesStore.LoadForDirectory(
+                    preferredConfigDir,
+                    AppContext.BaseDirectory,
+                    inputModeOverride);
+                UndoPreference? undoPreference = CliInputPreferencesStore.LoadUndoPreferenceForDirectory(
+                    preferredConfigDir,
+                    AppContext.BaseDirectory);
+                ApplyUndoPreferenceIfPresent(gameHost.Engine, undoPreference);
+
+                using ReplayRecorder? recorder = !string.IsNullOrWhiteSpace(recordReplayPath)
+                    ? new ReplayRecorder(
+                        gameHost.Engine,
+                        new ReplayRecordingOptions
+                        {
+                            CaptureFromCurrentState = false,
+                            KeyframeIntervalInputs = keyframeInterval,
+                        })
+                    : null;
+
+                if (recorder is not null && gameHost.Engine.IsAtCleanInitialState)
+                {
+                    gameHost.Engine.StartSystemFlow();
+                }
+
+                using var host = new AnsiConsoleHost(
+                    headlessFramesDir: headlessFramesDir,
+                    scriptedInputs: inputs,
+                    inputPreferences: inputPreferences);
+                int exitCode = host.RunHost(gameHost);
+
+                if (recorder is not null && !string.IsNullOrWhiteSpace(recordReplayPath))
+                {
+                    recorder.Stop();
+                    recorder.SaveToFile(recordReplayPath);
+                    Console.WriteLine($"[hypera] Saved deterministic replay to '{Path.GetFullPath(recordReplayPath)}' ({recorder.InputEventCount} inputs, {recorder.EventCount} events, {recorder.KeyframeCount} keyframes).");
+                }
+
+                return exitCode;
+            }
         }
         catch (EmueraCompileException ex)
         {
@@ -442,32 +613,17 @@ public static class Program
         bool compress = !args.Contains("--no-compress", StringComparer.OrdinalIgnoreCase);
         bool compiledOnly = args.Contains("--compiled-only", StringComparer.OrdinalIgnoreCase) ||
                             args.Contains("--strip-erb", StringComparer.OrdinalIgnoreCase);
+        bool includePlugins = !args.Contains("--no-plugins", StringComparer.OrdinalIgnoreCase);
+        bool declarePluginInstructions = args.Contains("--declare-plugin-instructions", StringComparer.OrdinalIgnoreCase);
         bool includeDotDirs = HasIncludeDotDirsFlag(flagArgs) || (mergedOverride?.IncludeDotDirectories == true);
         List<string> excludes = ParseOptionValues(flagArgs, "--exclude", "-x");
 
         try
         {
-            CompilationResult compilation = CliCompilerBridge.CompileDirectoryWithResult(
-                sourceDir,
-                useNewRandomOverride,
-                includeDotDirs,
-                reduceArgOverride,
-                skiaRealOverride,
-                fnNotFoundOverride,
-                mergedOverride);
-
-            BytecodeModule? module = compilation.Module;
-            int warningCount = compilation.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
-
-            if (module.Functions.Length == 0 && module.Instructions.Length == 0)
-            {
-                module = null;
-            }
-
-            Func<string, bool>? filter = null;
+            Func<string, bool>? baseFilter = null;
             if (compiledOnly)
             {
-                filter = HepPackageWriter.CreateCompiledDistributionFilter(excludes, includeDotDirs);
+                baseFilter = HepPackageWriter.CreateCompiledDistributionFilter(excludes, includeDotDirs);
             }
             else if (excludes.Count > 0)
             {
@@ -476,7 +632,7 @@ public static class Program
                     .Select(static e => VfsPathNormalizer.Normalize(e))
                     .Where(static e => e.Length > 0)
                     .ToList();
-                filter = normalizedPath =>
+                baseFilter = normalizedPath =>
                 {
                     foreach (string ex in excludeSet)
                     {
@@ -491,6 +647,54 @@ public static class Program
                 };
             }
 
+            ShippedPlugins? shipped = null;
+            ImmutableArray<PluginInstruction> providedInstructions = [];
+            Func<string, bool>? filter = baseFilter;
+            if (includePlugins)
+            {
+                shipped = PluginPackageWriter.PackShipped(sourceDir, include: baseFilter);
+                if (shipped.Failed)
+                {
+                    CliPluginCommand.ReportShippedPackFailures(shipped, Console.Error);
+                    return 1;
+                }
+
+                CliPluginCommand.ReportShippedPackWarnings(shipped, Console.Error);
+                if (declarePluginInstructions && !shipped.Included.IsEmpty)
+                {
+                    providedInstructions = [.. shipped.Included.SelectMany(static p => p.Manifest.Instructions)];
+                }
+
+                if (!shipped.Folders.IsEmpty)
+                {
+                    ShippedPlugins capturedShipped = shipped;
+                    filter = normalizedPath =>
+                        (baseFilter is null || baseFilter(normalizedPath)) && !capturedShipped.IsSource(normalizedPath);
+                }
+            }
+            else
+            {
+                filter = CliPluginCommand.CreateNoPluginsExclusionFilter(sourceDir, baseFilter);
+            }
+
+            CompilationResult compilation = CliCompilerBridge.CompileDirectoryWithResult(
+                sourceDir,
+                useNewRandomOverride,
+                includeDotDirs,
+                reduceArgOverride,
+                skiaRealOverride,
+                fnNotFoundOverride,
+                mergedOverride,
+                providedInstructions);
+
+            BytecodeModule? module = compilation.Module;
+            int warningCount = compilation.Diagnostics.Count(static d => d.Severity == DiagnosticSeverity.Warning);
+
+            if (module.Functions.Length == 0 && module.Instructions.Length == 0)
+            {
+                module = null;
+            }
+
             ArchivePackageHeader header = HepPackageCodec.PackDirectory(
                 sourceDir,
                 outputPath,
@@ -499,10 +703,13 @@ public static class Program
                 module,
                 filter,
                 includeDotDirs,
-                compiledOnly);
+                compiledOnly,
+                extraEntries: shipped is { Entries.IsEmpty: false } ? shipped.Entries : null);
             long sizeBytes = new FileInfo(outputPath).Length;
+            int packedPlugins = shipped?.Included.Length ?? 0;
+            string pluginSummary = packedPlugins > 0 ? $", plugins={packedPlugins}" : string.Empty;
             Console.WriteLine(
-                $"[hypera] Packed '{sourceDir}' ({header.EntryCount} entries, {sizeBytes:N0} bytes, compiledOnly={compiledOnly}, {warningCount} warning(s)) -> '{outputPath}'.");
+                $"[hypera] Packed '{sourceDir}' ({header.EntryCount} entries, {sizeBytes:N0} bytes, compiledOnly={compiledOnly}{pluginSummary}, {warningCount} warning(s)) -> '{outputPath}'.");
             ReportInfoDiagnostics(compilation.Diagnostics);
             ReportPackSoftLimitWarnings(outputPath, module, prebuiltBytecodeUncompressedBytes);
             return 0;
@@ -599,6 +806,31 @@ public static class Program
         out long? randomSeed,
         out string? recordReplayPath,
         out int keyframeInterval,
+        out string? error) =>
+        TryParseRunFlags(
+            args,
+            out headlessFramesDir,
+            out inputs,
+            out inputModeOverride,
+            out allowLargePackage,
+            out decodeParallelism,
+            out randomSeed,
+            out recordReplayPath,
+            out keyframeInterval,
+            out _,
+            out error);
+
+    internal static bool TryParseRunFlags(
+        string[] args,
+        out string? headlessFramesDir,
+        out List<string> inputs,
+        out KeyboardInputMode? inputModeOverride,
+        out bool allowLargePackage,
+        out int decodeParallelism,
+        out long? randomSeed,
+        out string? recordReplayPath,
+        out int keyframeInterval,
+        out CliPluginRunOptions pluginOptions,
         out string? error)
     {
         headlessFramesDir = null;
@@ -609,11 +841,23 @@ public static class Program
         randomSeed = null;
         recordReplayPath = null;
         keyframeInterval = 10;
+        pluginOptions = new CliPluginRunOptions();
         error = null;
 
         for (int i = 0; i < args.Length; i++)
         {
             string arg = args[i];
+            if (CliPluginCommand.TryConsumeRunPluginFlag(args, ref i, pluginOptions, out string? pluginError))
+            {
+                continue;
+            }
+
+            if (pluginError is not null)
+            {
+                error = pluginError;
+                return false;
+            }
+
             if (arg is "--headless-frames" && i + 1 < args.Length)
             {
                 headlessFramesDir = args[++i];
@@ -735,6 +979,11 @@ public static class Program
 
                 inputModeOverride = parsedMode;
             }
+        }
+
+        if (!CliPluginCommand.ValidateRunPluginOptions(pluginOptions, out error))
+        {
+            return false;
         }
 
         return true;
@@ -1390,11 +1639,12 @@ public static class Program
         Console.WriteLine("Hypera Engine CLI (hypera)");
         Console.WriteLine();
         Console.WriteLine("Usage:");
-        Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrp>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>]  Run a game directory, .heb, .hep, or .zip");
+        Console.WriteLine("  hypera run <path> [--headless-frames <dir>] [--input-mode <legacy|modern>] [--seed <long>] [--record-replay <out.hrp>] [--keyframe-interval <N>] [--allow-large-package] [--decode-parallelism <N>] [plugin-options]  Run a game directory, .heb, .hep, or .zip");
         Console.WriteLine("  hypera replay <info|verify|play|trim> ...              Inspect, verify, play, or trim deterministic .hrp replay tapes");
         Console.WriteLine($"  hypera compile <dir> [-o <out.heb>] [compile-options]  Compile scripts to HEB v{BytecodeModuleHeader.CurrentVersion} bytecode (.heb)");
-        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--no-compress] [--compiled-only] [compile-options] [--exclude <p>]  Pack into a .hep archive (Zstd)");
+        Console.WriteLine("  hypera pack <dir> [-o <out.hep>] [--no-compress] [--compiled-only] [--no-plugins] [compile-options] [--exclude <p>]  Pack into a .hep archive (Zstd)");
         Console.WriteLine("  hypera bundle <heb-or-hep> --host <exe> -o <Game.exe>  Create single-file HYPRBNDL executable");
+        Console.WriteLine("  hypera plugin <check|pack|keygen|verify|list> ...      Validate, compile/sign (.hpx), verify, and inspect native plugins");
         Console.WriteLine();
         Console.WriteLine("Optimization & bytecode options (compile / pack):");
         Console.WriteLine("  --profile <debug-unoptimized|debug|release>  Bytecode optimization tier (aliases: o0, o1, debug-optimized; default: debug)");
@@ -1417,6 +1667,17 @@ public static class Program
         Console.WriteLine("Run / resource limit options (run / bundled exe):");
         Console.WriteLine("  --allow-large-package                        Approve soft .hep/.heb resource caps without prompting");
         Console.WriteLine($"  --decode-parallelism <N>                     Max HEB v{BytecodeModuleHeader.CurrentVersion} section decode threads (0 = auto, 1 = single-threaded)");
+        Console.WriteLine("  --plugins-dir <dir>                          Add external plugin directory (repeatable; highest priority first)");
+        Console.WriteLine("  --no-plugins                                 Disable all native plugins");
+        Console.WriteLine("  --no-shipped-plugins                         Disable plugins shipped inside the game package");
+        Console.WriteLine("  --declare-plugin-instructions                Allow game scripts to call plugin instructions without declarations");
+        Console.WriteLine("  --strict-plugin-conflicts                    Refuse conflicting plugins instead of allowing higher-order overrides");
+        Console.WriteLine("  --require-verified-plugins                   Refuse unsigned or untrusted plugins");
+        Console.WriteLine("  --trust-bundle <bundle.json>                 DSSE-signed plugin trust bundle");
+        Console.WriteLine("  --trust-root-key <root.pub>                  Trusted ML-DSA-87 root public key for --trust-bundle (repeatable)");
+        Console.WriteLine("  --author-key <author.pub>                    Additional ML-DSA-87 author public key for --trust-bundle (repeatable)");
+        Console.WriteLine("  --plugin-settings <plugins.json>             Explicit plugin enable/order settings file");
+        Console.WriteLine("  --print-plugin-report                        Print resolved plugin binding/wrap/state report before starting");
         Console.WriteLine();
         Console.WriteLine("Directory filtering:");
         Console.WriteLine("  Dot-prefixed directories (.git, .hg, .svn, .github, .vs, .vscode, etc.) are excluded by default during");

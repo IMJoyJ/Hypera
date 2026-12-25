@@ -1,9 +1,12 @@
 using System.Reflection;
+using System.Text;
 using System.Text.Json;
 using Hypera.Input.Models;
 using Hypera.Input.Osk;
+using Hypera.Localization;
 using Hypera.Persistence;
 using Hypera.Platform.Services;
+using Hypera.Plugins;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.Runtime.Inspection;
@@ -24,12 +27,16 @@ public sealed class WasmSessionRegistry : IDisposable
 
     private readonly Dictionary<int, WasmRuntimeSession> _sessions = [];
     private readonly EmbeddedOskCandidateEngine _oskEngine;
+    private readonly IGlyphRasterizer? _defaultGlyphRasterizer;
     private int _nextSessionId = 1;
     private bool _disposed;
 
-    public WasmSessionRegistry(EmbeddedOskCandidateEngine? oskEngine = null)
+    public WasmSessionRegistry(
+        EmbeddedOskCandidateEngine? oskEngine = null,
+        IGlyphRasterizer? defaultGlyphRasterizer = null)
     {
         _oskEngine = oskEngine ?? new EmbeddedOskCandidateEngine();
+        _defaultGlyphRasterizer = defaultGlyphRasterizer;
     }
 
     public int ActiveSessionCount => _sessions.Count;
@@ -650,6 +657,99 @@ public sealed class WasmSessionRegistry : IDisposable
         _oskEngine.RecordSelection(ParseOskLanguage(language), reading ?? string.Empty, candidate ?? string.Empty);
     }
 
+    public WasmPluginReportDto GetPluginReport(int sessionId, string? languageCode = null)
+    {
+        WasmRuntimeSession session = RequireSession(sessionId);
+        HyperaLocalizer localizer = HyperaLocalizer.Default;
+        PluginCatalog catalog = session.PluginCatalog;
+        PluginResolution resolution = session.PluginResolution;
+        BindingReport binding = session.Host.Binding;
+
+        Dictionary<string, PluginCandidate> byId = catalog.Plugins.ToDictionary(static c => c.Package.Id, StringComparer.Ordinal);
+        Dictionary<string, PluginBindingState> bindingById = binding.Plugins.ToDictionary(static b => b.Id, static b => b.State, StringComparer.Ordinal);
+        Dictionary<string, LeftOutPlugin> leftOutById = resolution.LeftOut.ToDictionary(static l => l.Candidate.Package.Id, StringComparer.Ordinal);
+
+        var entries = new List<PluginEntryDto>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+
+        void Append(PluginCandidate candidate, bool enabled)
+        {
+            PluginPackage pkg = candidate.Package;
+            string id = pkg.Id;
+            PluginTrust trust = resolution.Trust.TryGetValue(id, out PluginTrust? t)
+                ? t
+                : PluginTrust.WithoutTrustData(pkg);
+            string? leftOutReason = leftOutById.TryGetValue(id, out LeftOutPlugin? lo)
+                ? $"{lo.Reason.Code}: {lo.Reason.FormatMessage(localizer, languageCode)}"
+                : null;
+            string state = !enabled
+                ? "Disabled"
+                : leftOutReason is not null
+                    ? "LeftOut"
+                    : bindingById.TryGetValue(id, out PluginBindingState bs)
+                        ? bs.ToString()
+                        : "NotNeeded";
+
+            entries.Add(new PluginEntryDto(
+                Id: id,
+                Name: pkg.Manifest.Name,
+                Version: pkg.Version.ToString(),
+                Author: pkg.Manifest.Author,
+                Enabled: enabled,
+                IsShipped: candidate.IsShipped,
+                BindingState: state,
+                Trust: new PluginTrustSummaryDto(
+                    State: trust.State.ToString(),
+                    AuthorId: trust.Author?.Id,
+                    AuthorName: trust.Author?.Name,
+                    ForeignIds: trust.ForeignIds.IsDefault ? [] : [.. trust.ForeignIds],
+                    Reason: trust.Reason is { } r ? $"{r.Code}: {r.FormatMessage(localizer, languageCode)}" : null,
+                    MustNotRun: trust.MustNotRun),
+                LeftOutReason: leftOutReason,
+                Location: pkg.Location,
+                InstructionCount: pkg.Manifest.Instructions.Length,
+                WrapCount: pkg.Manifest.Wraps.Length,
+                CanRemove: !candidate.IsShipped));
+        }
+
+        foreach (PluginSettingsEntry setting in resolution.Settings.Entries)
+        {
+            if (seen.Add(setting.Id) && byId.TryGetValue(setting.Id, out PluginCandidate? c))
+            {
+                Append(c, setting.Enabled);
+            }
+        }
+
+        foreach (PluginCandidate c in catalog.Plugins)
+        {
+            if (seen.Add(c.Package.Id))
+            {
+                Append(c, enabled: false);
+            }
+        }
+
+        return new WasmPluginReportDto(
+            AllowPlugins: session.EffectivePluginPolicy.AllowPlugins,
+            AllowShipped: session.EffectivePluginPolicy.AllowShipped,
+            ActiveCount: session.Host.Plugins.Length,
+            BrokenCount: catalog.Broken.Length,
+            LeftOutCount: resolution.LeftOut.Length,
+            Plugins: entries,
+            Broken:
+            [
+                .. catalog.Broken.Select(b => new PluginBrokenEntryDto(
+                    b.Location,
+                    b.Id,
+                    [.. b.Problems.Select(p => $"{b.PlaceOf(p)}: {p.Code}: {p.FormatMessage(localizer, languageCode)}")])),
+            ],
+            Notes: [.. resolution.Notes.Select(n => $"{n.Code}: {n.FormatMessage(localizer, languageCode)}")],
+            Conflicts: [.. binding.Conflicts.Select(static c => $"{c.Target}: {c.Winner} > {c.Loser} (declared={c.IsDeclared})")],
+            CrossStateAccesses: [.. binding.CrossStateAccess.Select(static a => $"{a.PluginId} -> {a.State}: {string.Join(", ", a.Variables)}")],
+            BindingReportText: binding.ToText(localizer, languageCode),
+            SettingsJson: Encoding.UTF8.GetString(resolution.Settings.ToUtf8Json()),
+            Warning: session.PluginWarning);
+    }
+
     public static string Serialize<T>(T value) =>
         JsonSerializer.Serialize(value, typeof(T), WasmJsonContext.Default);
 
@@ -695,7 +795,8 @@ public sealed class WasmSessionRegistry : IDisposable
             CanUndo: session.Engine.CanUndo,
             UndoCount: session.Engine.UndoCount,
             MaxUndoSteps: session.Engine.MaxUndoSteps,
-            FaultMessage: session.EffectiveFaultMessage);
+            FaultMessage: session.EffectiveFaultMessage,
+            ActivePluginCount: session.Host.Plugins.Length);
     }
 
     private static WasmStepResultDto BuildStepResult(WasmRuntimeSession session) =>
@@ -725,12 +826,45 @@ public sealed class WasmSessionRegistry : IDisposable
                 MouseExtended: pending.MouseExtended,
                 SkipWithDefault: pending.SkipWithDefault);
 
-    private static WasmSessionOptions ToOptions(WasmMountOptionsDto? dto)
+    private WasmSessionOptions ToOptions(WasmMountOptionsDto? dto)
     {
         if (dto is null)
         {
-            return new WasmSessionOptions();
+            return new WasmSessionOptions
+            {
+                GlyphRasterizer = _defaultGlyphRasterizer,
+            };
         }
+
+        PluginSettings? settings = null;
+        if (!string.IsNullOrWhiteSpace(dto.PluginSettingsJson) &&
+            PluginSettings.TryParse(Encoding.UTF8.GetBytes(dto.PluginSettingsJson), "plugins.json", out PluginSettings parsed, out _))
+        {
+            settings = parsed;
+        }
+
+        List<(string Location, byte[] HpxBytes)>? externalPlugins = null;
+        if (dto.ExternalPlugins is { Count: > 0 })
+        {
+            externalPlugins = new List<(string, byte[])>(dto.ExternalPlugins.Count);
+            foreach (WasmMountedPluginArchiveDto item in dto.ExternalPlugins)
+            {
+                if (!string.IsNullOrWhiteSpace(item.Base64Bytes))
+                {
+                    externalPlugins.Add((item.Location, Convert.FromBase64String(item.Base64Bytes)));
+                }
+            }
+        }
+
+        byte[]? trustBundleBytes = !string.IsNullOrWhiteSpace(dto.TrustBundleBase64)
+            ? Convert.FromBase64String(dto.TrustBundleBase64)
+            : null;
+        List<byte[]>? rootKeys = dto.TrustRootKeysBase64 is { Count: > 0 }
+            ? [.. dto.TrustRootKeysBase64.Where(static s => !string.IsNullOrWhiteSpace(s)).Select(Convert.FromBase64String)]
+            : null;
+        List<byte[]>? authorKeys = dto.AuthorKeysBase64 is { Count: > 0 }
+            ? [.. dto.AuthorKeysBase64.Where(static s => !string.IsNullOrWhiteSpace(s)).Select(Convert.FromBase64String)]
+            : null;
 
         return new WasmSessionOptions
         {
@@ -743,6 +877,18 @@ public sealed class WasmSessionRegistry : IDisposable
             RandomSeed = dto.RandomSeed,
             IsDebugMode = dto.IsDebugMode,
             AutoStartSystemFlow = dto.AutoStartSystemFlow,
+            AllowPlugins = dto.AllowPlugins,
+            AllowShippedPlugins = dto.AllowShippedPlugins,
+            AutoEnableNewPlugins = dto.AutoEnableNewPlugins,
+            StrictPluginConflicts = dto.StrictPluginConflicts,
+            DeclarePluginInstructions = dto.DeclarePluginInstructions,
+            RequireVerifiedPlugins = dto.RequireVerifiedPlugins,
+            PluginSettings = settings,
+            ExternalPluginArchives = externalPlugins,
+            PluginTrustBundleBytes = trustBundleBytes,
+            PluginTrustRootKeys = rootKeys,
+            PluginAuthorKeys = authorKeys,
+            GlyphRasterizer = _defaultGlyphRasterizer,
         };
     }
 

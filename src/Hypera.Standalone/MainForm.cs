@@ -28,6 +28,7 @@ public sealed partial class MainForm : Form
     private readonly ToolStripMenuItem _undoMenuItem;
     private readonly ToolStripMenuItem _copyLogMenuItem;
     private readonly ToolStripMenuItem _clearInputMenuItem;
+    private readonly ToolStripMenuItem _pluginsMenuItem;
     private readonly ToolStripMenuItem _settingsMenuItem;
     private readonly ToolStripMenuItem _viewMenu;
     private readonly ToolStripMenuItem _scrollBottomMenuItem;
@@ -191,6 +192,7 @@ public sealed partial class MainForm : Form
             ShortcutKeys = Keys.Control | Keys.Shift | Keys.C,
         };
         _clearInputMenuItem = new ToolStripMenuItem(string.Empty, null, OnClearInputClick);
+        _pluginsMenuItem = new ToolStripMenuItem(string.Empty, null, OnOpenPluginManagerClick);
         _settingsMenuItem = new ToolStripMenuItem(string.Empty, null, OnOpenInputSettingsClick);
         _editMenu.DropDownItems.AddRange(
         [
@@ -199,6 +201,7 @@ public sealed partial class MainForm : Form
             _copyLogMenuItem,
             _clearInputMenuItem,
             new ToolStripSeparator(),
+            _pluginsMenuItem,
             _settingsMenuItem,
         ]);
 
@@ -637,6 +640,7 @@ public sealed partial class MainForm : Form
         _editMenu.Text = StandaloneInputLocalization.Get("standalone.menu.edit");
         _copyLogMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.edit.copyLog");
         _clearInputMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.edit.clearInput");
+        _pluginsMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.edit.plugins");
         _settingsMenuItem.Text = StandaloneInputLocalization.Get("standalone.menu.edit.settings");
 
         _viewMenu.Text = StandaloneInputLocalization.Get("standalone.menu.view");

@@ -92,6 +92,9 @@ public static class PlatformServiceCollectionExtensions
         services.TryAddSingleton<UserSaveService>();
         services.TryAddSingleton<IUserSaveService>(sp => sp.GetRequiredService<UserSaveService>());
 
+        services.TryAddSingleton<PlatformPluginService>();
+        services.TryAddSingleton<IPluginManagementService>(sp => sp.GetRequiredService<PlatformPluginService>());
+
         services.TryAddSingleton<RuntimeSessionManager>();
         services.TryAddSingleton<IRuntimeSessionManager>(sp => sp.GetRequiredService<RuntimeSessionManager>());
 
@@ -123,6 +126,7 @@ public static class PlatformServiceCollectionExtensions
             Directory.CreateDirectory(options.GetPackagesDirectory());
             Directory.CreateDirectory(options.GetSourcesDirectory());
             Directory.CreateDirectory(options.GetLocalesDirectory());
+            Directory.CreateDirectory(options.GetPluginsDirectory());
         }
 
         IDbContextFactory<HyperaDbContext> factory = services.GetRequiredService<IDbContextFactory<HyperaDbContext>>();

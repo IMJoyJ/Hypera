@@ -61,7 +61,8 @@ public sealed partial class RuntimeSessionManager
             int maxStepInstructionsPerTurn,
             TimeSpan stepWallClockTimeout,
             PluginManager? pluginManager,
-            string? extractedPluginsDir)
+            string? extractedPluginsDir,
+            PlatformPluginResolutionSnapshot pluginState)
         {
             SessionId = sessionId;
             UserId = userId;
@@ -79,6 +80,7 @@ public sealed partial class RuntimeSessionManager
             _stepWallClockTimeout = stepWallClockTimeout;
             _pluginManager = pluginManager;
             _extractedPluginsDir = extractedPluginsDir;
+            PluginState = pluginState;
 
             DateTime now = DateTime.UtcNow;
             CreatedAtUtc = now;
@@ -96,6 +98,7 @@ public sealed partial class RuntimeSessionManager
         public string LanguageCode { get; }
         public Guid SubmissionId { get; }
         public HyperaGameHost Host { get; }
+        public PlatformPluginResolutionSnapshot PluginState { get; }
         public WebAudioTracker AudioTracker { get; }
         public TurnYieldDetector YieldDetector { get; }
         public IReadOnlyList<SessionFontDescriptor> CustomFonts { get; }

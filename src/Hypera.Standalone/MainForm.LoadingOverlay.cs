@@ -409,7 +409,8 @@ public sealed partial class MainForm
                     progress: progress,
                     cancellationToken: ct,
                     hepReadOptions: hepReadOptions,
-                    bytecodeReadOptions: bytecodeReadOptions),
+                    bytecodeReadOptions: bytecodeReadOptions,
+                    pluginOverrides: _initialOptions.PluginOverrides),
                 ct);
 
             if (ct.IsCancellationRequested || loadGeneration != _loadGeneration || IsDisposed)

@@ -12,6 +12,10 @@ public sealed record WasmRuntimeInfoDto(
     bool IsSingleThreadedDecode,
     int ActiveSessionCount);
 
+public sealed record WasmMountedPluginArchiveDto(
+    string Location,
+    string Base64Bytes);
+
 public sealed record WasmMountOptionsDto(
     string? FileName = null,
     bool AllowLargePackage = false,
@@ -22,7 +26,18 @@ public sealed record WasmMountOptionsDto(
     bool AutoRollbackOnError = true,
     long? RandomSeed = null,
     bool IsDebugMode = false,
-    bool AutoStartSystemFlow = true);
+    bool AutoStartSystemFlow = true,
+    bool AllowPlugins = true,
+    bool AllowShippedPlugins = true,
+    bool AutoEnableNewPlugins = true,
+    bool StrictPluginConflicts = false,
+    bool DeclarePluginInstructions = false,
+    bool RequireVerifiedPlugins = false,
+    string? PluginSettingsJson = null,
+    IReadOnlyList<WasmMountedPluginArchiveDto>? ExternalPlugins = null,
+    string? TrustBundleBase64 = null,
+    IReadOnlyList<string>? TrustRootKeysBase64 = null,
+    IReadOnlyList<string>? AuthorKeysBase64 = null);
 
 public sealed record WasmMountResultDto(
     int SessionId,
@@ -35,7 +50,8 @@ public sealed record WasmMountResultDto(
     bool CanUndo,
     int UndoCount,
     int MaxUndoSteps,
-    string? FaultMessage = null);
+    string? FaultMessage = null,
+    int ActivePluginCount = 0);
 
 public sealed record WasmStepResultDto(
     string EngineStatus,
@@ -284,3 +300,18 @@ public sealed record WasmFrameRgbaMetaDto(
     int Width,
     int Height,
     int ByteLength);
+
+public sealed record WasmPluginReportDto(
+    bool AllowPlugins,
+    bool AllowShipped,
+    int ActiveCount,
+    int BrokenCount,
+    int LeftOutCount,
+    IReadOnlyList<PluginEntryDto> Plugins,
+    IReadOnlyList<PluginBrokenEntryDto> Broken,
+    IReadOnlyList<string> Notes,
+    IReadOnlyList<string> Conflicts,
+    IReadOnlyList<string> CrossStateAccesses,
+    string BindingReportText,
+    string SettingsJson,
+    string? Warning = null);

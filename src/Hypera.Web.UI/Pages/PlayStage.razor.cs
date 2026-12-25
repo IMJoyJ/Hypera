@@ -51,6 +51,7 @@ public partial class PlayStage
     private bool _savesDrawerOpen;
     private bool _devToolsDrawerOpen;
     private bool _replayDrawerOpen;
+    private bool _pluginsDrawerOpen;
     private Hypera.Runtime.Replay.ReplayMode _replayMode = Hypera.Runtime.Replay.ReplayMode.Idle;
     private ScreenFilterPreset _screenFilterPreset = ScreenFilterPreset.None;
     private bool _screenFilterLoaded;
@@ -99,20 +100,34 @@ public partial class PlayStage
     private bool HasOpenDrawer =>
         Ui.IsAuthenticated && (
             _savesDrawerOpen ||
+            (_pluginsDrawerOpen && PluginManagement.IsSupported && _activeSessionId != Guid.Empty) ||
             (_replayDrawerOpen && _activeSessionId != Guid.Empty) ||
             (_devToolsDrawerOpen && CanUseDevTools && _activeSessionId != Guid.Empty));
 
     private string ActiveDrawerAriaLabel =>
         _savesDrawerOpen
             ? Ui.T("saves.title")
-            : _replayDrawerOpen
-                ? Ui.T("replay.title")
-                : Ui.T("devtools.title");
+            : _pluginsDrawerOpen
+                ? Ui.T("plugins.title")
+                : _replayDrawerOpen
+                    ? Ui.T("replay.title")
+                    : Ui.T("devtools.title");
 
     private void ToggleSavesDrawer()
     {
         bool next = !_savesDrawerOpen;
         _savesDrawerOpen = next;
+        _pluginsDrawerOpen = false;
+        _replayDrawerOpen = false;
+        _devToolsDrawerOpen = false;
+        StateHasChanged();
+    }
+
+    private void TogglePluginsDrawer()
+    {
+        bool next = !_pluginsDrawerOpen;
+        _pluginsDrawerOpen = next;
+        _savesDrawerOpen = false;
         _replayDrawerOpen = false;
         _devToolsDrawerOpen = false;
         StateHasChanged();
@@ -123,6 +138,7 @@ public partial class PlayStage
         bool next = !_replayDrawerOpen;
         _replayDrawerOpen = next;
         _savesDrawerOpen = false;
+        _pluginsDrawerOpen = false;
         _devToolsDrawerOpen = false;
         StateHasChanged();
     }
@@ -132,19 +148,27 @@ public partial class PlayStage
         bool next = !_devToolsDrawerOpen;
         _devToolsDrawerOpen = next;
         _savesDrawerOpen = false;
+        _pluginsDrawerOpen = false;
         _replayDrawerOpen = false;
         StateHasChanged();
     }
 
     private void CloseAllDrawers()
     {
-        if (_savesDrawerOpen || _replayDrawerOpen || _devToolsDrawerOpen)
+        if (_savesDrawerOpen || _pluginsDrawerOpen || _replayDrawerOpen || _devToolsDrawerOpen)
         {
             _savesDrawerOpen = false;
+            _pluginsDrawerOpen = false;
             _replayDrawerOpen = false;
             _devToolsDrawerOpen = false;
             StateHasChanged();
         }
+    }
+
+    private async Task RestartSessionFromPluginsAsync()
+    {
+        CloseAllDrawers();
+        await RestartSessionAsync();
     }
 
     private string StageBoxClass => _screenFilterPreset switch

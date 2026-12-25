@@ -74,6 +74,47 @@ public sealed class PlatformHostOptions
     /// </summary>
     public bool AllowSoftLimitOverride { get; set; } = false;
 
+    /// <summary>
+    /// Master switch for native <c>.hpx</c> plugins across runtime sessions (default: <see langword="true"/>).
+    /// </summary>
+    public bool AllowNativePlugins { get; set; } = true;
+
+    /// <summary>
+    /// Whether multi-user server sessions may run native <c>.hpx</c> plugins shipped inside uploaded game packages.
+    /// Defaults to <see langword="false"/> on <see cref="PlatformHostMode.MultiUserServer"/> for tenant safety.
+    /// </summary>
+    public bool AllowShippedPluginsOnServer { get; set; } = false;
+
+    /// <summary>
+    /// Whether newly discovered plugins are automatically enabled by default.
+    /// </summary>
+    public bool AutoEnableNewPlugins { get; set; } = true;
+
+    /// <summary>
+    /// When <see langword="true"/>, refuses conflicting plugins unless their manifest explicitly declares the relation.
+    /// </summary>
+    public bool StrictPluginConflicts { get; set; } = false;
+
+    /// <summary>
+    /// When <see langword="true"/>, refuses unsigned or unverified native plugins.
+    /// </summary>
+    public bool RequireVerifiedPlugins { get; set; } = false;
+
+    /// <summary>
+    /// Optional path to a DSSE-signed <c>PluginTrustBundle</c> JSON document.
+    /// </summary>
+    public string? PluginTrustBundlePath { get; set; }
+
+    /// <summary>
+    /// ML-DSA-87 root public key file paths trusted to verify <see cref="PluginTrustBundlePath"/>.
+    /// </summary>
+    public List<string> PluginTrustRootKeyPaths { get; set; } = [];
+
+    /// <summary>
+    /// Optional additional ML-DSA-87 author public key file paths attached to the trust bundle.
+    /// </summary>
+    public List<string> PluginAuthorKeyPaths { get; set; } = [];
+
     public string GetResolvedDataRoot() => Path.GetFullPath(DataRootDirectory);
 
     public string GetDatabaseFilePath() => Path.Combine(GetResolvedDataRoot(), "hypera.db");
@@ -88,6 +129,17 @@ public sealed class PlatformHostOptions
 
     public string GetImeDirectory() => Path.Combine(GetResolvedDataRoot(), "ime");
 
+    public string GetPluginsDirectory() => Path.Combine(GetResolvedDataRoot(), "plugins");
+
     public string GetUserAppSaveDirectory(Guid userId, Guid appId) =>
         Path.Combine(GetResolvedDataRoot(), "saves", userId.ToString("N"), appId.ToString("N"));
+
+    public string GetUserAppPluginsDirectory(Guid userId, Guid appId) =>
+        Path.Combine(GetUserAppSaveDirectory(userId, appId), "plugins");
+
+    public string GetUserAppPluginSettingsPath(Guid userId, Guid appId) =>
+        Path.Combine(GetUserAppSaveDirectory(userId, appId), "plugins.json");
+
+    public string GetUserAppPluginPolicyPath(Guid userId, Guid appId) =>
+        Path.Combine(GetUserAppSaveDirectory(userId, appId), "plugin-policy.json");
 }

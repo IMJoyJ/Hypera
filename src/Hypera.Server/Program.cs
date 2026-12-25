@@ -60,6 +60,23 @@ builder.Services.AddHyperaPlatformCore((sp, options) =>
     options.MaxHepSingleEntryUncompressedBytes = config.GetValue<long?>("Hypera:MaxHepSingleEntryUncompressedBytes");
     options.MaxBytecodeInstructionCount = config.GetValue<int?>("Hypera:MaxBytecodeInstructionCount");
     options.MaxBytecodeStaticVariableCount = config.GetValue<int?>("Hypera:MaxBytecodeStaticVariableCount");
+    options.AllowNativePlugins = config.GetValue("Hypera:AllowNativePlugins", true);
+    options.AllowShippedPluginsOnServer = config.GetValue("Hypera:AllowShippedPluginsOnServer", false);
+    options.AutoEnableNewPlugins = config.GetValue("Hypera:AutoEnableNewPlugins", true);
+    options.StrictPluginConflicts = config.GetValue("Hypera:StrictPluginConflicts", false);
+    options.RequireVerifiedPlugins = config.GetValue("Hypera:RequireVerifiedPlugins", false);
+    options.PluginTrustBundlePath = config["Hypera:PluginTrustBundlePath"];
+    string[]? rootKeys = config.GetSection("Hypera:PluginTrustRootKeyPaths").Get<string[]>();
+    if (rootKeys is { Length: > 0 })
+    {
+        options.PluginTrustRootKeyPaths = [.. rootKeys];
+    }
+
+    string[]? authorKeys = config.GetSection("Hypera:PluginAuthorKeyPaths").Get<string[]>();
+    if (authorKeys is { Length: > 0 })
+    {
+        options.PluginAuthorKeyPaths = [.. authorKeys];
+    }
 });
 
 builder.Services.AddSingleton(sp =>

@@ -1,7 +1,9 @@
+using System.Collections.Immutable;
 using Hypera.Bytecode;
 using Hypera.Compiler;
 using Hypera.Configuration;
 using Hypera.Data;
+using Hypera.Plugins;
 using Hypera.VirtualFs;
 
 namespace Hypera.Cli;
@@ -36,7 +38,8 @@ public static class CliCompilerBridge
         ReduceArgumentOnLoadFlag? reduceArgumentOnLoadOverride = null,
         bool? skiaRealNumericProfileOverride = null,
         DisplayWarningFlag? functionNotFoundWarningOverride = null,
-        CompilerOptionsOverride? compilerOptionsOverride = null)
+        CompilerOptionsOverride? compilerOptionsOverride = null,
+        ImmutableArray<PluginInstruction> providedInstructions = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(gameDirectory);
         bool effectiveIncludeDotDirs = includeDotDirectories || (compilerOptionsOverride?.IncludeDotDirectories == true);
@@ -48,7 +51,8 @@ public static class CliCompilerBridge
             reduceArgumentOnLoadOverride,
             skiaRealNumericProfileOverride,
             functionNotFoundWarningOverride,
-            compilerOptionsOverride);
+            compilerOptionsOverride,
+            providedInstructions);
     }
 
     public static BytecodeModule CompileVfs(
@@ -75,7 +79,8 @@ public static class CliCompilerBridge
         ReduceArgumentOnLoadFlag? reduceArgumentOnLoadOverride = null,
         bool? skiaRealNumericProfileOverride = null,
         DisplayWarningFlag? functionNotFoundWarningOverride = null,
-        CompilerOptionsOverride? compilerOptionsOverride = null)
+        CompilerOptionsOverride? compilerOptionsOverride = null,
+        ImmutableArray<PluginInstruction> providedInstructions = default)
     {
         ArgumentNullException.ThrowIfNull(vfs);
         ConfigLoadResult config = ConfigLoader.Default.Load(vfs);
@@ -95,7 +100,10 @@ public static class CliCompilerBridge
             : config with { CompilerOptions = compilerOptions };
         GameData gameData = CsvGameDataLoader.Default.Load(vfs, compilerOptions);
         CompilerExternalContext external = CompilerExternalContext.FromGameData(gameData, compilerOptions.IgnoreCase);
-        var compiler = new ErbProjectCompiler(compilerOptions, external, effectiveConfig, gameData);
+        var compiler = new ErbProjectCompiler(compilerOptions, external, effectiveConfig, gameData)
+        {
+            ProvidedInstructions = providedInstructions.IsDefault ? [] : providedInstructions,
+        };
         return compiler.CompileProject(vfs, throwOnError: true);
     }
 }

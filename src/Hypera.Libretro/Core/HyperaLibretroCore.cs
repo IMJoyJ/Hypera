@@ -12,6 +12,7 @@ using Hypera.Libretro.Audio;
 using Hypera.Libretro.Input;
 using Hypera.Libretro.Native;
 using Hypera.Persistence;
+using Hypera.Plugins;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
@@ -218,6 +219,8 @@ public sealed partial class HyperaLibretroCore : IDisposable
             };
             owned.Add(mixer);
 
+            PluginResolution pluginResolution = ResolveLibretroPlugins(vfs, fullPath, saveDir);
+
             var loadOptions = new HyperaGameLoadOptions
             {
                 SaveDirectory = saveDir,
@@ -228,7 +231,9 @@ public sealed partial class HyperaLibretroCore : IDisposable
                 MaxSpriteCacheBytes = (long)_options.SpriteCacheBudgetMb * 1024L * 1024L,
                 HepReadOptions = hepReadOptions,
                 BytecodeReadOptions = bytecodeReadOptions,
-                HostEnvironment = new HyperaEnvironment("libretro"),
+                Plugins = pluginResolution.Packages,
+                PluginPolicy = PluginPolicy.Default,
+                HostEnvironment = new HyperaEnvironment("libretro", PluginsAllowed: true),
             };
 
             HyperaGameHost gameHost = HyperaGameHost.LoadFromVfs(
@@ -972,6 +977,83 @@ public sealed partial class HyperaLibretroCore : IDisposable
             _osk.LoadPresetsFromFile(presetsPath);
             _host.Log(LibretroAbi.LogDebug, $"[Hypera] Loaded {_osk.Presets.Count} OSK preset(s) from '{presetsPath}'.");
         }
+    }
+
+    private PluginResolution ResolveLibretroPlugins(IVirtualFileSystem vfs, string fullContentPath, string saveDir)
+    {
+        var sources = new List<PluginSource>();
+        var seenDirs = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        bool saveIsGameDir = Directory.Exists(fullContentPath) &&
+            string.Equals(
+                Path.GetFullPath(saveDir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                Path.GetFullPath(fullContentPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                StringComparison.OrdinalIgnoreCase);
+        if (!saveIsGameDir)
+        {
+            string localPlugins = Path.GetFullPath(Path.Combine(saveDir, "plugins"));
+            if (seenDirs.Add(localPlugins))
+            {
+                sources.Add(PluginSource.FromDirectory(localPlugins));
+            }
+        }
+
+        string? sysDir = _host.GetSystemDirectory();
+        if (!string.IsNullOrWhiteSpace(sysDir))
+        {
+            string globalPlugins = Path.GetFullPath(Path.Combine(sysDir, "hypera", "plugins"));
+            if (seenDirs.Add(globalPlugins))
+            {
+                sources.Add(PluginSource.FromDirectory(globalPlugins));
+            }
+        }
+
+        sources.Add(PluginSource.FromPackage(vfs, "plugins"));
+
+        PluginSettings settings = PluginSettings.Empty;
+        string settingsPath = Path.Combine(saveDir, "plugins.json");
+        bool loadedExisting = false;
+        bool parseFailed = false;
+        if (File.Exists(settingsPath))
+        {
+            try
+            {
+                if (PluginSettings.TryParse(File.ReadAllBytes(settingsPath), settingsPath, out PluginSettings parsed, out _))
+                {
+                    settings = parsed;
+                    loadedExisting = true;
+                }
+                else
+                {
+                    parseFailed = true;
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                parseFailed = true;
+            }
+        }
+
+        PluginCatalog catalog = PluginCatalog.Scan(sources);
+        PluginResolution resolution = PluginSelection.Resolve(catalog.Plugins, settings, PluginPolicy.Default);
+
+        if (!parseFailed && !resolution.Settings.Equals(settings) && (loadedExisting || !catalog.Plugins.IsEmpty))
+        {
+            try
+            {
+                File.WriteAllBytes(settingsPath, resolution.Settings.ToUtf8Json());
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        if (!resolution.Packages.IsEmpty)
+        {
+            _host.Log(LibretroAbi.LogInfo, $"[Hypera] Linked {resolution.Packages.Length} native .hpx plugin(s).");
+        }
+
+        return resolution;
     }
 
     private void RegisterFallbackSystemFonts(FontRegistry fontRegistry)

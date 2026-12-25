@@ -47,6 +47,8 @@ builder.Services.AddSingleton<IVersionResolutionService, BrowserLocalVersionReso
 builder.Services.AddSingleton<IPackagePipelineService, BrowserLocalPackagePipelineService>();
 builder.Services.AddSingleton<IUserSaveService, BrowserLocalUserSaveService>();
 builder.Services.AddSingleton<IBinaryReputationService, BrowserLocalBinaryReputationService>();
+builder.Services.AddSingleton<BrowserLocalPluginManagementService>();
+builder.Services.AddSingleton<IPluginManagementService>(sp => sp.GetRequiredService<BrowserLocalPluginManagementService>());
 builder.Services.AddSingleton<IRuntimeSessionManager, BrowserLocalRuntimeSessionManager>();
 
 builder.Services.AddScoped<IPlayStageSaveStateClient, BrowserLocalSaveStateClient>();

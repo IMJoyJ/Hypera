@@ -17,6 +17,26 @@ public sealed partial class MainForm
 
     private void OnOpenInputSettingsClick(object? sender, EventArgs e) => OpenInputSettingsDialog();
 
+    private void OnOpenPluginManagerClick(object? sender, EventArgs e)
+    {
+        if (_session is null)
+        {
+            MessageBox.Show(
+                this,
+                StandaloneInputLocalization.Get("standalone.plugins.noSession"),
+                StandaloneInputLocalization.Get("standalone.plugins.title"),
+                MessageBoxButtons.OK,
+                MessageBoxIcon.Information);
+            return;
+        }
+
+        using var dlg = new PluginManagerForm(_session);
+        if (dlg.ShowDialog(this) == DialogResult.OK && dlg.ReloadRequested)
+        {
+            RestartCurrentTarget();
+        }
+    }
+
     private void OnScrollToBottomClick(object? sender, EventArgs e) => _skiaView.ScrollToBottom();
 
     private void OnOpenPackageClick(object? sender, EventArgs e) => PromptOpenInitialGame();

@@ -23,10 +23,14 @@ public sealed class BrowserLocalRuntimeSessionManager(
     BrowserStorageBridge bridge,
     IVersionResolutionService versionResolution,
     ISoftLimitApprovalStore softLimitStore,
-    PlatformHostOptions hostOptions) : IRuntimeSessionManager, IDisposable
+    PlatformHostOptions hostOptions,
+    BrowserLocalPluginManagementService pluginManagement) : IRuntimeSessionManager, IDisposable
 {
     private readonly Dictionary<Guid, ManagedBrowserSession> _sessions = [];
     private bool _disposed;
+
+    internal WasmRuntimeSession? TryGetRuntimeSession(Guid sessionId) =>
+        _sessions.TryGetValue(sessionId, out ManagedBrowserSession? managed) ? managed.Runtime : null;
 
     public async Task<RuntimeSessionSnapshot> StartSessionAsync(
         Guid userId,
@@ -58,6 +62,8 @@ public sealed class BrowserLocalRuntimeSessionManager(
             static doc => BrowserLocalStateStore.CloneSettings(doc.Settings),
             cancellationToken);
 
+        BrowserAppPluginLaunchData pluginLaunch = await pluginManagement.LoadLaunchDataAsync(appId, cancellationToken);
+
         var sessionOpts = new WasmSessionOptions
         {
             StepInstructionBudget = settings.MaxStepInstructionsPerTurn,
@@ -67,10 +73,24 @@ public sealed class BrowserLocalRuntimeSessionManager(
             SoftLimitApprovalCallback = ctx => softLimitStore.IsApproved(ctx),
             InitialSaveFiles = initialSaves,
             AutoStartSystemFlow = true,
+            AllowPlugins = pluginLaunch.Policy.AllowPlugins,
+            AllowShippedPlugins = pluginLaunch.Policy.AllowShipped,
+            AutoEnableNewPlugins = pluginLaunch.Policy.AutoEnableNewPlugins,
+            StrictPluginConflicts = pluginLaunch.Policy.StrictConflicts,
+            RequireVerifiedPlugins = pluginLaunch.Policy.RequireVerified,
+            PluginSettings = pluginLaunch.Settings,
+            ExternalPluginArchives = pluginLaunch.ExternalArchives,
+            GlyphRasterizer = OperatingSystem.IsBrowser() ? BrowserWasmGlyphRasterizer.Instance : null,
         };
 
         var hepStream = new MemoryStream(hepBytes, writable: false);
         WasmRuntimeSession runtime = WasmRuntimeSession.OpenHepStream(hepStream, hepStoragePath, leaveOpen: false, sessionOpts);
+
+        if (!runtime.PluginResolution.Settings.Equals(pluginLaunch.Settings) &&
+            !runtime.PluginCatalog.Plugins.IsEmpty)
+        {
+            await pluginManagement.SaveDiscoveredSettingsAsync(appId, runtime.PluginResolution.Settings, cancellationToken);
+        }
 
         // Close any previous session for the same app to keep wasm32 memory bounded
         await StopSessionsForAppAsync(appId, cancellationToken);

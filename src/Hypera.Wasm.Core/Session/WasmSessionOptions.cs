@@ -1,3 +1,5 @@
+using Hypera.Plugins;
+using Hypera.Rendering;
 using Hypera.VirtualFs;
 
 namespace Hypera.Wasm.Session;
@@ -68,4 +70,43 @@ public sealed class WasmSessionOptions
     /// (for example, loaded from browser OPFS or IndexedDB).
     /// </summary>
     public IReadOnlyDictionary<string, byte[]>? InitialSaveFiles { get; init; }
+
+    /// <summary>Master switch for native <c>.hpx</c> plugins (default: <see langword="true"/>).</summary>
+    public bool AllowPlugins { get; init; } = true;
+
+    /// <summary>Whether to load native plugins shipped inside the mounted game archive (default: <see langword="true"/>).</summary>
+    public bool AllowShippedPlugins { get; init; } = true;
+
+    /// <summary>Whether newly discovered plugins are automatically enabled (default: <see langword="true"/>).</summary>
+    public bool AutoEnableNewPlugins { get; init; } = true;
+
+    /// <summary>When <see langword="true"/>, refuses undeclared conflicts between plugins.</summary>
+    public bool StrictPluginConflicts { get; init; }
+
+    /// <summary>When <see langword="true"/>, declares plugin instructions automatically when compiling from source.</summary>
+    public bool DeclarePluginInstructions { get; init; }
+
+    /// <summary>When <see langword="true"/>, refuses unsigned or unverified plugins.</summary>
+    public bool RequireVerifiedPlugins { get; init; }
+
+    /// <summary>Optional persisted <see cref="Hypera.Plugins.PluginSettings"/> controlling enablement and load order.</summary>
+    public PluginSettings? PluginSettings { get; init; }
+
+    /// <summary>Optional externally mounted <c>.hpx</c> archives (for example from OPFS or IndexedDB).</summary>
+    public IReadOnlyList<(string Location, byte[] HpxBytes)>? ExternalPluginArchives { get; init; }
+
+    /// <summary>Optional DSSE-signed <see cref="PluginTrustBundle"/> document bytes.</summary>
+    public byte[]? PluginTrustBundleBytes { get; init; }
+
+    /// <summary>Trusted ML-DSA-87 root public keys for verifying <see cref="PluginTrustBundleBytes"/>.</summary>
+    public IReadOnlyList<byte[]>? PluginTrustRootKeys { get; init; }
+
+    /// <summary>Optional additional ML-DSA-87 author public keys attached to the trust bundle.</summary>
+    public IReadOnlyList<byte[]>? PluginAuthorKeys { get; init; }
+
+    /// <summary>
+    /// Optional host glyph rasterizer (such as browser Worker <c>OffscreenCanvas</c>) for characters
+    /// missing from embedded and game fonts.
+    /// </summary>
+    public IGlyphRasterizer? GlyphRasterizer { get; init; }
 }

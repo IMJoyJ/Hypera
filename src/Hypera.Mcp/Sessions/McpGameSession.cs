@@ -1,6 +1,7 @@
 using Hypera.Database.Sqlite;
 using Hypera.Mcp.Storage;
 using Hypera.Persistence;
+using Hypera.Plugins;
 using Hypera.Runtime;
 using Hypera.VirtualFs;
 
@@ -186,6 +187,8 @@ public sealed partial class McpGameSession : IDisposable
                 activeStorage = cowStorage;
             }
 
+            PluginResolution pluginResolution = ResolveSessionPlugins(packageLease, options.SaveDir);
+
             var loadOptions = new HyperaGameLoadOptions
             {
                 SharedPackage = packageLease.Package,
@@ -195,7 +198,9 @@ public sealed partial class McpGameSession : IDisposable
                 AutoStartSystemFlow = true,
                 HepReadOptions = packageCache.CreateHepReadOptions(effectiveAllowLarge),
                 BytecodeReadOptions = packageCache.CreateBytecodeReadOptions(effectiveAllowLarge),
-                HostEnvironment = new HyperaEnvironment("tool"),
+                Plugins = pluginResolution.Packages,
+                PluginPolicy = PluginPolicy.Default,
+                HostEnvironment = new HyperaEnvironment("tool", PluginsAllowed: true),
             };
 
             host = HyperaGameHost.LoadFromVfs(
@@ -731,5 +736,54 @@ public sealed partial class McpGameSession : IDisposable
         throw new McpSessionException(
             McpErrorCodes.InvalidArgument,
             "storage_mode='direct' requires an explicit save_dir when loading from a .hep/.zip/.heb package.");
+    }
+
+    private static PluginResolution ResolveSessionPlugins(SharedPackageLease lease, string? saveDir)
+    {
+        var sources = new List<PluginSource>();
+        string? settingsDir = null;
+
+        if (!string.IsNullOrWhiteSpace(saveDir))
+        {
+            string fullSaveDir = Path.GetFullPath(saveDir);
+            settingsDir = fullSaveDir;
+            bool isSameAsGameDir = Directory.Exists(lease.CanonicalPath) &&
+                string.Equals(
+                    fullSaveDir.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    Path.GetFullPath(lease.CanonicalPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar),
+                    StringComparison.OrdinalIgnoreCase);
+            if (!isSameAsGameDir)
+            {
+                sources.Add(PluginSource.FromDirectory(Path.Combine(fullSaveDir, "plugins")));
+            }
+        }
+        else if (Directory.Exists(lease.CanonicalPath))
+        {
+            settingsDir = Path.GetFullPath(lease.CanonicalPath);
+        }
+
+        sources.Add(PluginSource.FromPackage(lease.FileSystem, "plugins"));
+
+        PluginSettings settings = PluginSettings.Empty;
+        if (!string.IsNullOrWhiteSpace(settingsDir))
+        {
+            string settingsPath = Path.Combine(settingsDir, "plugins.json");
+            if (File.Exists(settingsPath))
+            {
+                try
+                {
+                    if (PluginSettings.TryParse(File.ReadAllBytes(settingsPath), settingsPath, out PluginSettings parsed, out _))
+                    {
+                        settings = parsed;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                {
+                }
+            }
+        }
+
+        PluginCatalog catalog = PluginCatalog.Scan(sources);
+        return PluginSelection.Resolve(catalog.Plugins, settings, PluginPolicy.Default);
     }
 }

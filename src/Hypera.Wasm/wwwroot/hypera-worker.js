@@ -173,6 +173,149 @@ globalThis.__hyperaCloseChunkHandle = function closeHandle(handleId) {
   closeChunkHandle(handleId);
 };
 
+// Reusable Worker-local OffscreenCanvas backing Hypera.Core's IGlyphRasterizer for missing CJK/emoji/symbol glyphs.
+let glyphCanvas = null;
+let glyphCtx = null;
+
+function buildCssFont(fontFamily, fontSize, styleFlags) {
+  const isBold = (styleFlags & 1) !== 0;
+  const isItalic = (styleFlags & 2) !== 0;
+  const families = [];
+  if (fontFamily && typeof fontFamily === 'string') {
+    const clean = fontFamily.trim().replace(/["\\]/g, '');
+    if (clean) {
+      families.push(`"${clean}"`);
+    }
+  }
+  families.push('"Noto Sans CJK JP"', '"Noto Sans CJK SC"', '"Yu Gothic UI"', '"Meiryo"', '"Microsoft YaHei"', 'system-ui', 'sans-serif');
+  return `${isItalic ? 'italic ' : ''}${isBold ? 'bold ' : ''}${fontSize}px ${families.join(', ')}`;
+}
+
+globalThis.__hyperaRasterizeGlyphRun = function rasterizeGlyphRun(
+  cellsJoined,
+  offsets,
+  fontFamily,
+  fontSize,
+  styleFlags,
+  outlineWidth
+) {
+  if (typeof OffscreenCanvas === 'undefined' || !cellsJoined || !offsets || offsets.length < 2 || fontSize <= 0) {
+    return null;
+  }
+
+  try {
+    const cells = cellsJoined.split('\0');
+    if (cells.length === 0 || offsets.length < cells.length + 1) {
+      return null;
+    }
+
+    if (!glyphCanvas) {
+      glyphCanvas = new OffscreenCanvas(256, 64);
+      glyphCtx = glyphCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!glyphCtx) {
+      return null;
+    }
+
+    const ctx = glyphCtx;
+    const cssFont = buildCssFont(fontFamily, fontSize, styleFlags | 0);
+    ctx.font = cssFont;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+
+    const runEnd = Math.max(fontSize, Number(offsets[cells.length]) || 0);
+    const pad = Math.ceil(Math.max(0, Number(outlineWidth) || 0) * 2) + 4;
+
+    let maxAscent = Math.ceil(fontSize * 0.9);
+    let maxDescent = Math.ceil(fontSize * 0.3);
+    let maxRight = runEnd;
+    let hasNonWhitespace = false;
+
+    for (let i = 0; i < cells.length; i++) {
+      const text = cells[i];
+      if (!text) continue;
+      if (/\S/.test(text)) {
+        hasNonWhitespace = true;
+      }
+      const m = ctx.measureText(text);
+      if (Number.isFinite(m.actualBoundingBoxAscent) && m.actualBoundingBoxAscent > maxAscent) {
+        maxAscent = Math.ceil(m.actualBoundingBoxAscent);
+      }
+      if (Number.isFinite(m.actualBoundingBoxDescent) && m.actualBoundingBoxDescent > maxDescent) {
+        maxDescent = Math.ceil(m.actualBoundingBoxDescent);
+      }
+      const cellRight = (Number(offsets[i]) || 0) + Math.max(m.width || 0, m.actualBoundingBoxRight || 0);
+      if (cellRight > maxRight) {
+        maxRight = cellRight;
+      }
+    }
+
+    const width = Math.max(1, Math.ceil(maxRight + pad * 2));
+    const height = Math.max(1, Math.ceil(maxAscent + maxDescent + pad * 2));
+    if (width * height > 4_000_000) {
+      return null;
+    }
+
+    if (glyphCanvas.width < width || glyphCanvas.height < height) {
+      glyphCanvas.width = Math.max(glyphCanvas.width, width);
+      glyphCanvas.height = Math.max(glyphCanvas.height, height);
+    }
+
+    ctx.clearRect(0, 0, width, height);
+    ctx.font = cssFont;
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#ffffff';
+    ctx.strokeStyle = '#ffffff';
+
+    const originX = pad;
+    const originY = maxAscent + pad;
+    const stroke = Number(outlineWidth) || 0;
+    if (stroke > 0) {
+      ctx.lineJoin = 'round';
+      ctx.lineCap = 'round';
+      ctx.lineWidth = stroke * 2;
+    }
+
+    for (let i = 0; i < cells.length; i++) {
+      const text = cells[i];
+      if (!text) continue;
+      const x = originX + (Number(offsets[i]) || 0);
+      if (stroke > 0) {
+        ctx.strokeText(text, x, originY);
+      } else {
+        ctx.fillText(text, x, originY);
+      }
+    }
+
+    const rgba = ctx.getImageData(0, 0, width, height).data;
+    const pixelCount = width * height;
+    const packed = new Uint8Array(16 + pixelCount);
+    const header = new DataView(packed.buffer, packed.byteOffset, 16);
+    header.setInt32(0, width, true);
+    header.setInt32(4, height, true);
+    header.setInt32(8, originX, true);
+    header.setInt32(12, originY, true);
+
+    let anyInk = false;
+    for (let p = 0; p < pixelCount; p++) {
+      const a = rgba[(p << 2) + 3];
+      packed[16 + p] = a;
+      if (a > 0) {
+        anyInk = true;
+      }
+    }
+
+    if (hasNonWhitespace && !anyInk) {
+      return null;
+    }
+
+    return packed;
+  } catch {
+    return null;
+  }
+};
+
 async function openOpfsSyncHandle(opfsPath) {
   if (typeof opfsPath !== 'string' || !opfsPath.trim()) {
     throw new Error('OPFS path must be a non-empty string.');
@@ -503,6 +646,13 @@ async function dispatchRpc(method, params = {}) {
 
     case 'closeSession':
       return { result: Boolean(exp.CloseSession(params.sessionId)) };
+
+    case 'getPluginReport':
+      return {
+        result: JSON.parse(
+          exp.GetPluginReportJson(params.sessionId, params.languageCode ?? null)
+        ),
+      };
 
     case 'step':
       return { result: JSON.parse(exp.Step(params.sessionId, params.maxInstructions || 0)) };

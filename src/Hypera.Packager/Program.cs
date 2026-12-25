@@ -59,13 +59,15 @@ public static class Program
             RandomMode: launch.RandomMode,
             ExcludePaths: launch.ExcludePaths,
             IncludeDotDirectories: launch.IncludeDotDirectories,
-            CompilerOptionsOverride: launch.CompilerOptionsOverride);
+            CompilerOptionsOverride: launch.CompilerOptionsOverride,
+            IncludePlugins: launch.IncludePlugins);
 
         PackResult result = PackagerService.ExecutePack(request);
         if (result.Success)
         {
+            string pluginText = result.PackedPluginCount > 0 ? $", plugins={result.PackedPluginCount}" : string.Empty;
             stdout.WriteLine(
-                $"[Hypera.Packager] Packed '{result.SourceDirectory}' ({result.EntryCount} entries, {result.OutputSizeBytes} bytes, compiledOnly={launch.CompiledOnly}) -> '{result.OutputHepPath}'.");
+                $"[Hypera.Packager] Packed '{result.SourceDirectory}' ({result.EntryCount} entries, {result.OutputSizeBytes} bytes, compiledOnly={launch.CompiledOnly}{pluginText}) -> '{result.OutputHepPath}'.");
             if (result.WarningCount > 0 || result.InfoCount > 0 || result.SoftLimitWarnings is { Count: > 0 })
             {
                 stdout.WriteLine(DiagnosticFormatter.FormatResult(result, launch.LanguageCode));
@@ -107,6 +109,7 @@ public static class Program
         stdout.WriteLine("  --compiled-only           Strip ERB/ERH/sav/binaries (default)");
         stdout.WriteLine("  --no-compiled-only        Include raw ERB/ERH source files");
         stdout.WriteLine("  --no-compress                     Disable Zstd compression");
+        stdout.WriteLine("  --no-plugins / --include-plugins  Exclude or include shipped native plugins under plugins/ (default: include)");
         stdout.WriteLine("  --profile <debug-unoptimized|debug|release>  Bytecode optimization tier (aliases: o0, o1, debug-optimized; default: debug)");
         stdout.WriteLine("  --debug-unoptimized               Shorthand for --profile debug-unoptimized (O0)");
         stdout.WriteLine("  --release                         Shorthand for --profile release (omits line source map)");

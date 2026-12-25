@@ -5,6 +5,7 @@
 @inject IAuthService AuthService
 @inject IAppCatalogService CatalogService
 @inject IRuntimeSessionManager SessionManager
+@inject IPluginManagementService PluginManagement
 @inject ISoftLimitApprovalStore SoftLimitApprovals
 @inject IPlaySessionActiveTracker PlaySessionTracker
 @inject IOskCandidateEngine OskCandidateEngine
@@ -241,6 +242,17 @@
                 </MudMenu>
 
                 <span class="hypera-play-sep" aria-hidden="true"></span>
+
+                @if (_activeSessionId != Guid.Empty && PluginManagement.IsSupported)
+                {
+                    <MudTooltip Text="@Ui.T("plugins.toolbarTooltip")">
+                        <MudIconButton Icon="@Icons.Material.Filled.Extension"
+                                       Size="Size.Small"
+                                       aria-label="@Ui.T("plugins.toolbarTooltip")"
+                                       Color="@(_pluginsDrawerOpen ? Color.Primary : Color.Default)"
+                                       OnClick="@TogglePluginsDrawer" />
+                    </MudTooltip>
+                }
 
                 @if (_activeSessionId != Guid.Empty)
                 {
@@ -739,6 +751,13 @@
                 <div class="pa-4">
                     <SaveManagerPanel AppId="@AppId" UserId="@Ui.CurrentUser!.Id" />
                 </div>
+            }
+            else if (_pluginsDrawerOpen && PluginManagement.IsSupported && _activeSessionId != Guid.Empty)
+            {
+                <PluginManagerDrawer SessionId="@_activeSessionId"
+                                     UserId="@Ui.CurrentUser!.Id"
+                                     AppId="@AppId"
+                                     OnReloadRequested="@RestartSessionFromPluginsAsync" />
             }
             else if (_replayDrawerOpen && _activeSessionId != Guid.Empty)
             {

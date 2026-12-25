@@ -199,6 +199,10 @@
                     <CheckBox x:Name="IncludeDotDirsCheckBox"
                               IsChecked="False"
                               Style="{StaticResource ModernCheckBoxStyle}"
+                              Margin="0,0,24,6" />
+                    <CheckBox x:Name="IncludePluginsCheckBox"
+                              IsChecked="True"
+                              Style="{StaticResource ModernCheckBoxStyle}"
                               Margin="0,0,0,6" />
                 </WrapPanel>
 

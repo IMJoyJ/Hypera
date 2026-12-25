@@ -55,4 +55,6 @@ namespace Hypera.Wasm.Protocol;
 [JsonSerializable(typeof(WasmSideConsoleResultDto))]
 [JsonSerializable(typeof(WasmOskCandidatePageDto))]
 [JsonSerializable(typeof(WasmFrameRgbaMetaDto))]
+[JsonSerializable(typeof(WasmMountedPluginArchiveDto))]
+[JsonSerializable(typeof(WasmPluginReportDto))]
 public sealed partial class WasmJsonContext : JsonSerializerContext;

@@ -23,6 +23,7 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
     private readonly IBinaryReputationService _binaryReputation;
     private readonly IUserSaveService _saveService;
     private readonly ISoftLimitApprovalStore _softLimitApprovals;
+    private readonly PlatformPluginService _pluginService;
 
     private readonly ConcurrentDictionary<Guid, ManagedSession> _sessionsById = new();
     private readonly ConcurrentDictionary<(Guid UserId, Guid AppId), Guid> _activeSessionByUserApp = new();
@@ -36,7 +37,8 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
         IVersionResolutionService versionResolution,
         IBinaryReputationService binaryReputation,
         IUserSaveService saveService,
-        ISoftLimitApprovalStore? softLimitApprovals = null)
+        ISoftLimitApprovalStore? softLimitApprovals = null,
+        PlatformPluginService? pluginService = null)
     {
         ArgumentNullException.ThrowIfNull(dbFactory);
         ArgumentNullException.ThrowIfNull(hostOptions);
@@ -50,6 +52,7 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
         _binaryReputation = binaryReputation;
         _saveService = saveService;
         _softLimitApprovals = softLimitApprovals ?? new ApprovedResourceLimitStore(hostOptions);
+        _pluginService = pluginService ?? new PlatformPluginService(hostOptions);
     }
 
     public int CachedModuleCount => _packageCache.Count;
@@ -80,6 +83,26 @@ public sealed partial class RuntimeSessionManager : IRuntimeSessionManager, IDis
         _sessionsById.TryGetValue(sessionId, out ManagedSession? session) && !session.IsDisposed
             ? session.Host.Engine
             : null;
+
+    internal bool TryGetSessionPluginState(
+        Guid sessionId,
+        Guid userId,
+        out HyperaGameHost? host,
+        out PlatformPluginResolutionSnapshot? pluginState)
+    {
+        if (_sessionsById.TryGetValue(sessionId, out ManagedSession? session) &&
+            !session.IsDisposed &&
+            session.UserId == userId)
+        {
+            host = session.Host;
+            pluginState = session.PluginState;
+            return true;
+        }
+
+        host = null;
+        pluginState = null;
+        return false;
+    }
 
     public Task<RuntimeSessionSnapshot> StartSessionAsync(
         Guid userId,

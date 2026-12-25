@@ -27,7 +27,8 @@ public sealed record PackagerLaunchOptions(
     string LanguageCode = PackagerStrings.DefaultLanguage,
     string? CliErrorMessage = null,
     bool IncludeDotDirectories = false,
-    CompilerOptionsOverride? CompilerOptionsOverride = null);
+    CompilerOptionsOverride? CompilerOptionsOverride = null,
+    bool IncludePlugins = true);
 
 /// <summary>
 /// Parses command-line arguments for both Windows Explorer <c>%1</c> drag-drop auto-pack
@@ -55,6 +56,8 @@ public static class PackagerCliArgs
         bool compiledOnly = true;
         bool compress = true;
         bool includeDotDirectoriesFlag = false;
+        bool hasIncludePlugins = false;
+        bool hasNoPlugins = false;
         bool hasNewRandom = false;
         bool hasOldRandom = false;
         bool hasSkiaReal = false;
@@ -159,6 +162,18 @@ public static class PackagerCliArgs
                 arg.Equals("--include-vcs", StringComparison.OrdinalIgnoreCase))
             {
                 includeDotDirectoriesFlag = true;
+                continue;
+            }
+
+            if (arg.Equals("--no-plugins", StringComparison.OrdinalIgnoreCase))
+            {
+                hasNoPlugins = true;
+                continue;
+            }
+
+            if (arg.Equals("--include-plugins", StringComparison.OrdinalIgnoreCase))
+            {
+                hasIncludePlugins = true;
                 continue;
             }
 
@@ -430,6 +445,13 @@ public static class PackagerCliArgs
             return Invalid("Cannot specify both '--compact-instructions' and '--no-compact-instructions' at the same time.");
         }
 
+        if (hasIncludePlugins && hasNoPlugins)
+        {
+            return Invalid("Cannot specify both '--include-plugins' and '--no-plugins' at the same time.");
+        }
+
+        bool includePlugins = !hasNoPlugins;
+
         var cliOverlay = new CompilerOptionsOverride
         {
             UseNewRandom = hasNewRandom ? true : hasOldRandom ? false : null,
@@ -480,7 +502,8 @@ public static class PackagerCliArgs
                 ExcludePaths: excludes,
                 LanguageCode: language,
                 IncludeDotDirectories: effectiveIncludeDotDirectories,
-                CompilerOptionsOverride: effectiveOverride);
+                CompilerOptionsOverride: effectiveOverride,
+                IncludePlugins: includePlugins);
         }
 
         if (!string.IsNullOrWhiteSpace(positionalPath))
@@ -501,7 +524,8 @@ public static class PackagerCliArgs
                 ExcludePaths: excludes,
                 LanguageCode: language,
                 IncludeDotDirectories: effectiveIncludeDotDirectories,
-                CompilerOptionsOverride: effectiveOverride);
+                CompilerOptionsOverride: effectiveOverride,
+                IncludePlugins: includePlugins);
         }
 
         return new PackagerLaunchOptions(
@@ -515,7 +539,8 @@ public static class PackagerCliArgs
             ExcludePaths: excludes,
             LanguageCode: language,
             IncludeDotDirectories: effectiveIncludeDotDirectories,
-            CompilerOptionsOverride: effectiveOverride);
+            CompilerOptionsOverride: effectiveOverride,
+            IncludePlugins: includePlugins);
     }
 
     private static bool TryReadOptionValue(

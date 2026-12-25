@@ -28,6 +28,10 @@ public static class DiagnosticFormatter
             sb.AppendLine(result.IncludesPrebuiltBytecode
                 ? PackagerStrings.Format(lang, "SummaryBytecode", result.FunctionCount, result.InstructionCount)
                 : PackagerStrings.Get(lang, "SummaryBytecodeNone"));
+            if (result.PackedPluginCount > 0)
+            {
+                sb.AppendLine(PackagerStrings.Format(lang, "SummaryPlugins", result.PackedPluginCount));
+            }
             sb.AppendLine(PackagerStrings.Format(lang, "SummaryWarnings", result.WarningCount));
             if (result.InfoCount > 0)
             {

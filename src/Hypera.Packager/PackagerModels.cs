@@ -29,7 +29,8 @@ public sealed record PackRequest(
     RandomModeOverride RandomMode = RandomModeOverride.FollowSettingJson,
     IReadOnlyList<string>? ExcludePaths = null,
     bool IncludeDotDirectories = false,
-    CompilerOptionsOverride? CompilerOptionsOverride = null);
+    CompilerOptionsOverride? CompilerOptionsOverride = null,
+    bool IncludePlugins = true);
 
 /// <summary>
 /// Progress notification emitted by <see cref="PackagerService"/> during compile and pack phases.
@@ -67,7 +68,8 @@ public sealed record PackResult(
     string? ErrorMessage = null,
     Exception? Exception = null,
     IReadOnlyList<(string Key, string Value)>? AppliedCompilerOverrides = null,
-    IReadOnlyList<PackSoftLimitWarning>? SoftLimitWarnings = null)
+    IReadOnlyList<PackSoftLimitWarning>? SoftLimitWarnings = null,
+    int PackedPluginCount = 0)
 {
     public bool HasCompileFailure => !Success && Exception is EmueraCompileException;
 

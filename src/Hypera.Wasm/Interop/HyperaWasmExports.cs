@@ -16,7 +16,7 @@ namespace Hypera.Wasm.Interop;
 [SupportedOSPlatform("browser")]
 public static partial class HyperaWasmExports
 {
-    private static readonly WasmSessionRegistry s_registry = new();
+    private static readonly WasmSessionRegistry s_registry = new(defaultGlyphRasterizer: BrowserCanvasGlyphRasterizer.Instance);
 
     // -------------------------------------------------------------------------
     // Runtime & Session Lifecycle
@@ -75,6 +75,10 @@ public static partial class HyperaWasmExports
     [JSExport]
     public static bool CloseSession(int sessionId) =>
         s_registry.CloseSession(sessionId);
+
+    [JSExport]
+    public static string GetPluginReportJson(int sessionId, string? languageCode) =>
+        WasmSessionRegistry.Serialize(s_registry.GetPluginReport(sessionId, languageCode));
 
     // -------------------------------------------------------------------------
     // Execution & Interaction

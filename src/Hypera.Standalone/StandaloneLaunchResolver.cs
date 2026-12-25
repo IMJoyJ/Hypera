@@ -29,7 +29,8 @@ public sealed record StandaloneLaunchOptions(
     int MaxHeadlessSteps,
     bool AutoAdvanceTimedWaits,
     bool AllowLargePackage = false,
-    int DecodeParallelism = 0);
+    int DecodeParallelism = 0,
+    StandalonePluginLaunchOverrides? PluginOverrides = null);
 
 /// <summary>
 /// Resolves what game binary or directory <c>Hypera.Standalone</c> should execute, mirroring
@@ -55,6 +56,12 @@ public static class StandaloneLaunchResolver
         int maxSteps = 2000;
         bool autoAdvanceTimedWaits = true;
         var scriptedInputs = new List<string>();
+        var extraPluginDirs = new List<string>();
+        bool disableAllPlugins = false;
+        bool disableShippedPlugins = false;
+        bool disableGlobalPlugins = false;
+        bool declarePluginInstructions = false;
+        bool strictPluginConflicts = false;
 
         for (int i = 0; i < args.Length; i++)
         {
@@ -89,6 +96,38 @@ public static class StandaloneLaunchResolver
             {
                 autoAdvanceTimedWaits = false;
             }
+            else if (arg.Equals("--no-plugins", StringComparison.OrdinalIgnoreCase))
+            {
+                disableAllPlugins = true;
+            }
+            else if (arg.Equals("--no-shipped-plugins", StringComparison.OrdinalIgnoreCase))
+            {
+                disableShippedPlugins = true;
+            }
+            else if (arg.Equals("--no-global-plugins", StringComparison.OrdinalIgnoreCase))
+            {
+                disableGlobalPlugins = true;
+            }
+            else if (arg.Equals("--declare-plugin-instructions", StringComparison.OrdinalIgnoreCase))
+            {
+                declarePluginInstructions = true;
+            }
+            else if (arg.Equals("--strict-plugin-conflicts", StringComparison.OrdinalIgnoreCase))
+            {
+                strictPluginConflicts = true;
+            }
+            else if (arg.Equals("--plugins-dir", StringComparison.OrdinalIgnoreCase) && i + 1 < args.Length)
+            {
+                extraPluginDirs.Add(Path.GetFullPath(args[++i]));
+            }
+            else if (arg.StartsWith("--plugins-dir=", StringComparison.OrdinalIgnoreCase))
+            {
+                string rawDir = arg["--plugins-dir=".Length..];
+                if (!string.IsNullOrWhiteSpace(rawDir))
+                {
+                    extraPluginDirs.Add(Path.GetFullPath(rawDir));
+                }
+            }
             else if ((arg.Equals("--save-dir", StringComparison.OrdinalIgnoreCase) || arg.Equals("-s", StringComparison.OrdinalIgnoreCase)) &&
                      i + 1 < args.Length)
             {
@@ -115,6 +154,24 @@ public static class StandaloneLaunchResolver
             }
         }
 
+        StandalonePluginLaunchOverrides? pluginOverrides =
+            extraPluginDirs.Count > 0 ||
+            disableAllPlugins ||
+            disableShippedPlugins ||
+            disableGlobalPlugins ||
+            declarePluginInstructions ||
+            strictPluginConflicts
+                ? new StandalonePluginLaunchOverrides
+                {
+                    ExtraPluginDirectories = extraPluginDirs,
+                    DisableAllPlugins = disableAllPlugins,
+                    DisableShippedPlugins = disableShippedPlugins,
+                    DisableGlobalPlugins = disableGlobalPlugins,
+                    DeclarePluginInstructions = declarePluginInstructions,
+                    StrictConflicts = strictPluginConflicts,
+                }
+                : null;
+
         // 1. Highest priority: self-contained HYPRBNDL trailer appended to the running executable
         if (explicitTarget is null &&
             !string.IsNullOrWhiteSpace(processPath) &&
@@ -129,14 +186,14 @@ public static class StandaloneLaunchResolver
                 saveDir,
                 overlayDir,
                 trailer);
-            return new StandaloneLaunchOptions(bundleTarget, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits, allowLargePackage, decodeParallelism);
+            return new StandaloneLaunchOptions(bundleTarget, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits, allowLargePackage, decodeParallelism, pluginOverrides);
         }
 
         // 2. Explicit target passed on command line (or via Explorer drag-and-drop)
         if (!string.IsNullOrWhiteSpace(explicitTarget))
         {
             StandaloneLaunchTarget target = ResolveExplicitPath(explicitTarget, explicitSaveDir, useOverlay);
-            return new StandaloneLaunchOptions(target, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits, allowLargePackage, decodeParallelism);
+            return new StandaloneLaunchOptions(target, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits, allowLargePackage, decodeParallelism, pluginOverrides);
         }
 
         // 3. Auto-discover side-by-side game binary or directory next to the executable
@@ -144,7 +201,7 @@ public static class StandaloneLaunchResolver
             ? Path.GetFileNameWithoutExtension(processPath)
             : null;
         StandaloneLaunchTarget discovered = DiscoverSideBySideTarget(resolvedBaseDir, exeStem, explicitSaveDir, useOverlay);
-        return new StandaloneLaunchOptions(discovered, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits, allowLargePackage, decodeParallelism);
+        return new StandaloneLaunchOptions(discovered, isDebug, useOverlay, headlessSmokePng, scriptedInputs, maxSteps, autoAdvanceTimedWaits, allowLargePackage, decodeParallelism, pluginOverrides);
     }
 
     private static int ParseDecodeParallelism(string raw)

@@ -292,4 +292,149 @@ public sealed class StandaloneHostTests
             SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
         }
     }
+
+    [Fact]
+    public void HyperaStandalone_NativePlugins_ShippedExternalWrapAndPolicyRoundtrip()
+    {
+        if (!OperatingSystem.IsWindows())
+        {
+            return;
+        }
+
+        string cliBinDir = SuiteTestProcessHelper.LocateProjectBinDirectory("Hypera.Cli", "hypera.dll");
+        string standaloneBinDir = SuiteTestProcessHelper.LocateProjectBinDirectory("Hypera.Standalone", "Hypera.Standalone.exe");
+        string hyperaDll = Path.Combine(cliBinDir, "hypera.dll");
+        string workDir = Path.Combine(Path.GetTempPath(), $"hypera_standalone_plugins_{Guid.NewGuid():N}");
+        string sourceDir = Path.Combine(workDir, "GameSource");
+        string distDir = Path.Combine(workDir, "Dist");
+
+        try
+        {
+            Directory.CreateDirectory(Path.Combine(sourceDir, "ERB"));
+            Directory.CreateDirectory(Path.Combine(sourceDir, "plugins", "alice.lantern", "ERB"));
+
+            File.WriteAllText(Path.Combine(sourceDir, "ERB", "EXTENSIONS.ERH"), "#HPR_FUNCS MOOD_NAME(INT level)\n");
+            File.WriteAllText(
+                Path.Combine(sourceDir, "ERB", "Title.erb"),
+                """
+                @SYSTEM_TITLE
+                PRINTFORML HOST=%HPR_ENV_HOST% PLUGINS={HPR_ENV_PLUGINS}
+                IF HPR_HASINSTR("MOOD_NAME")
+                    PRINTFORML MOOD=%MOOD_NAME(1)%
+                ELSE
+                    PRINTL MOOD=none
+                ENDIF
+                QUIT
+                """);
+            File.WriteAllText(
+                Path.Combine(sourceDir, "plugins", "alice.lantern", "plugin.json"),
+                """
+                {
+                  "schema": 1,
+                  "id": "alice.lantern",
+                  "version": "1.0.0",
+                  "name": "Lantern",
+                  "engine": "6.0",
+                  "instructions": [
+                    { "name": "MOOD_NAME", "params": ["INT level"], "returns": "STR", "handler": "LANTERN_MOOD" }
+                  ]
+                }
+                """);
+            File.WriteAllText(
+                Path.Combine(sourceDir, "plugins", "alice.lantern", "ERB", "LANTERN.ERB"),
+                """
+                @LANTERN_MOOD(ARG)
+                #FUNCTIONS
+                RETURNF ARG > 0 ? "at ease" # "gloomy"
+                """);
+
+            SuiteTestProcessHelper.CopyDirectoryRecursive(standaloneBinDir, distDir);
+            string exePath = Path.Combine(distDir, "PluginGame.exe");
+            File.Copy(Path.Combine(distDir, "Hypera.Standalone.exe"), exePath, overwrite: true);
+            string hepPath = Path.Combine(distDir, "PluginGame.hep");
+
+            SuiteTestProcessHelper.RunProcess(
+                "dotnet", [hyperaDll, "pack", sourceDir, "--compiled-only", "-o", hepPath], workDir);
+
+            // 1. Run with shipped .hpx plugin only (auto-discovers PluginGame.hep & creates plugins.json)
+            string out1 = SuiteTestProcessHelper.RunProcess(
+                exePath,
+                ["--headless-smoke", Path.Combine(workDir, "s1.png"), "--no-global-plugins"],
+                distDir);
+            Assert.Contains("SMOKE_OK TargetKind=HepArchive Prebuilt=True", out1);
+            Assert.Contains("NativePlugins=1", out1);
+            Assert.Contains("PLUGINS Active=1 Broken=0 LeftOut=0 Ids=alice.lantern", out1);
+            Assert.Contains("HOST=desktop PLUGINS=1", out1);
+            Assert.Contains("MOOD=at ease", out1);
+            string settingsPath = Path.Combine(distDir, "plugins.json");
+            Assert.True(File.Exists(settingsPath), "Expected Standalone to persist plugins.json upon discovering plugins.");
+
+            // 2. Drop external wrap plugin bob.candle into <SaveDirectory>/plugins -> wraps shipped alice.lantern!
+            string candleDir = Path.Combine(distDir, "plugins", "bob.candle");
+            Directory.CreateDirectory(Path.Combine(candleDir, "ERB"));
+            File.WriteAllText(
+                Path.Combine(candleDir, "plugin.json"),
+                """
+                {
+                  "schema": 1,
+                  "id": "bob.candle",
+                  "version": "1.0.0",
+                  "name": "Candle",
+                  "engine": "6.1",
+                  "requires": { "alice.lantern": "1.0" },
+                  "wraps": [
+                    { "target": "MOOD_NAME", "handler": "CANDLE_MOOD" }
+                  ]
+                }
+                """);
+            File.WriteAllText(
+                Path.Combine(candleDir, "ERB", "CANDLE.ERB"),
+                """
+                @CANDLE_MOOD(LEVEL)
+                #FUNCTIONS
+                #DIM LEVEL
+                HPR_CALL_BASE LEVEL
+                RETURNF RESULTS + " by candlelight"
+                """);
+
+            string out2 = SuiteTestProcessHelper.RunProcess(
+                exePath,
+                ["--headless-smoke", Path.Combine(workDir, "s2.png"), "--no-global-plugins"],
+                distDir);
+            Assert.Contains("NativePlugins=2", out2);
+            Assert.Contains("MOOD=at ease by candlelight", out2);
+
+            // 3. Disable bob.candle in plugins.json -> cleanly falls back to shipped alice.lantern
+            File.WriteAllText(
+                settingsPath,
+                """
+                {
+                  "plugins": [
+                    { "id": "bob.candle", "enabled": false },
+                    { "id": "alice.lantern", "enabled": true }
+                  ]
+                }
+                """);
+            string out3 = SuiteTestProcessHelper.RunProcess(
+                exePath,
+                ["--headless-smoke", Path.Combine(workDir, "s3.png"), "--no-global-plugins"],
+                distDir);
+            Assert.Contains("NativePlugins=1", out3);
+            Assert.Contains("MOOD=at ease", out3);
+            Assert.DoesNotContain("by candlelight", out3);
+
+            // 4. Disable all plugins via --no-plugins -> HPR_ENV_PLUGINS=0 and MOOD=none
+            string out4 = SuiteTestProcessHelper.RunProcess(
+                exePath,
+                ["--headless-smoke", Path.Combine(workDir, "s4.png"), "--no-global-plugins", "--no-plugins"],
+                distDir);
+            Assert.Contains("NativePlugins=0", out4);
+            Assert.Contains("HOST=desktop PLUGINS=0", out4);
+            Assert.Contains("MOOD=none", out4);
+        }
+        finally
+        {
+            SuiteTestProcessHelper.ForceDeleteDirectory(workDir);
+        }
+    }
 }

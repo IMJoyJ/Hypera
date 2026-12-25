@@ -13,6 +13,30 @@ function normalizeBinary(input) {
   throw new TypeError('Expected Uint8Array, ArrayBuffer, or TypedArray.');
 }
 
+function bytesToBase64(bytes) {
+  const arr = normalizeBinary(bytes);
+  let binary = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < arr.length; i += chunk) {
+    binary += String.fromCharCode(...arr.subarray(i, i + chunk));
+  }
+  return btoa(binary);
+}
+
+function normalizePluginMountOptions(mountOptions) {
+  if (!mountOptions || !mountOptions.plugins) {
+    return mountOptions;
+  }
+  const { plugins, ...rest } = mountOptions;
+  const externalPlugins = Array.isArray(plugins)
+    ? plugins.map((p, idx) => ({
+        location: p.location || `plugin-${idx}.hpx`,
+        base64Bytes: typeof p.base64Bytes === 'string' ? p.base64Bytes : bytesToBase64(p.bytes),
+      }))
+    : [];
+  return { ...rest, externalPlugins };
+}
+
 function normalizeInitialSaveEntries(initialSaveFiles) {
   if (!initialSaveFiles) {
     return [];
@@ -131,8 +155,9 @@ export class HyperaRuntime {
 
     const saveEntries = normalizeInitialSaveEntries(initialSaveFiles);
     const wantsAutoStart = mountOptions.autoStartSystemFlow !== false;
+    const normalizedOpts = normalizePluginMountOptions(mountOptions);
     const effectiveMountOptions =
-      saveEntries.length > 0 ? { ...mountOptions, autoStartSystemFlow: false } : mountOptions;
+      saveEntries.length > 0 ? { ...normalizedOpts, autoStartSystemFlow: false } : normalizedOpts;
 
     let mountResult;
     if (source instanceof Blob) {
@@ -166,8 +191,9 @@ export class HyperaRuntime {
     const { initialSaveFiles, pageSize, maxCachedPages, ...mountOptions } = options;
     const saveEntries = normalizeInitialSaveEntries(initialSaveFiles);
     const wantsAutoStart = mountOptions.autoStartSystemFlow !== false;
+    const normalizedOpts = normalizePluginMountOptions(mountOptions);
     const effectiveMountOptions =
-      saveEntries.length > 0 ? { ...mountOptions, autoStartSystemFlow: false } : mountOptions;
+      saveEntries.length > 0 ? { ...normalizedOpts, autoStartSystemFlow: false } : normalizedOpts;
 
     const mountResult = await this._call('mountHepFromOpfs', {
       path: opfsPath,
@@ -199,8 +225,9 @@ export class HyperaRuntime {
 
     const saveEntries = normalizeInitialSaveEntries(initialSaveFiles);
     const wantsAutoStart = mountOptions.autoStartSystemFlow !== false;
+    const normalizedOpts = normalizePluginMountOptions(mountOptions);
     const effectiveMountOptions =
-      saveEntries.length > 0 ? { ...mountOptions, autoStartSystemFlow: false } : mountOptions;
+      saveEntries.length > 0 ? { ...normalizedOpts, autoStartSystemFlow: false } : normalizedOpts;
 
     const mountResult = await this._call('mountHepFromUrl', {
       url,
@@ -224,8 +251,9 @@ export class HyperaRuntime {
     const { initialSaveFiles, transferBuffer = false, ...mountOptions } = options;
     const saveEntries = normalizeInitialSaveEntries(initialSaveFiles);
     const wantsAutoStart = mountOptions.autoStartSystemFlow !== false;
+    const normalizedOpts = normalizePluginMountOptions(mountOptions);
     const effectiveMountOptions =
-      saveEntries.length > 0 ? { ...mountOptions, autoStartSystemFlow: false } : mountOptions;
+      saveEntries.length > 0 ? { ...normalizedOpts, autoStartSystemFlow: false } : normalizedOpts;
 
     let bytes;
     if (source instanceof Blob) {
@@ -541,6 +569,13 @@ export class HyperaSession {
     }
     this._closed = true;
     return this._runtime._call('closeSession', { sessionId: this.sessionId });
+  }
+
+  async getPluginReport(languageCode = null) {
+    return this._runtime._call('getPluginReport', {
+      sessionId: this.sessionId,
+      languageCode,
+    });
   }
 }
 

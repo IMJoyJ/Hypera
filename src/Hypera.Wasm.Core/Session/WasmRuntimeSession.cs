@@ -1,11 +1,15 @@
+using System.Collections.Immutable;
 using System.Diagnostics;
 using System.Globalization;
+using System.Security.Cryptography;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Diagnostics;
+using Hypera.Localization;
 using Hypera.Persistence;
 using Hypera.Persistence.Replay;
 using Hypera.Platform.Services;
+using Hypera.Plugins;
 using Hypera.Rendering;
 using Hypera.Runtime;
 using Hypera.Runtime.Inspection;
@@ -55,12 +59,20 @@ public sealed partial class WasmRuntimeSession : IDisposable
         HyperaGameHost host,
         WebAudioTracker audioTracker,
         InMemoryWritableStorage writableStorage,
-        WasmSessionOptions options)
+        WasmSessionOptions options,
+        PluginPolicy effectivePluginPolicy,
+        PluginCatalog pluginCatalog,
+        PluginResolution pluginResolution,
+        string? pluginWarning)
     {
         Host = host;
         _audioTracker = audioTracker;
         _writableStorage = writableStorage;
         _options = options;
+        EffectivePluginPolicy = effectivePluginPolicy;
+        PluginCatalog = pluginCatalog;
+        PluginResolution = pluginResolution;
+        PluginWarning = pluginWarning;
         _customFonts = DiscoverCustomFonts(host.FileSystem);
         Host.Engine.MaxUndoSteps = Math.Max(0, options.MaxUndoSteps);
     }
@@ -70,6 +82,10 @@ public sealed partial class WasmRuntimeSession : IDisposable
     public InMemoryWritableStorage WritableStorage => _writableStorage;
     public WebAudioTracker AudioTracker => _audioTracker;
     public IReadOnlyList<SessionFontDescriptor> CustomFonts => _customFonts;
+    public PluginPolicy EffectivePluginPolicy { get; }
+    public PluginCatalog PluginCatalog { get; }
+    public PluginResolution PluginResolution { get; }
+    public string? PluginWarning { get; }
     public DateTime CreatedAtUtc => _createdAtUtc;
     public long FrameSequence => _frameSequence;
     public EngineStepStatus EffectiveStatus => _forceFaulted ? EngineStepStatus.Faulted : Host.Engine.Status;
@@ -148,10 +164,14 @@ public sealed partial class WasmRuntimeSession : IDisposable
 
         try
         {
+            (PluginPolicy pluginPolicy, PluginCatalog pluginCatalog, PluginResolution pluginResolution, string? pluginWarning) =
+                ResolvePluginsForVfs(vfs, opts);
+
             var loadOptions = new HyperaGameLoadOptions
             {
                 WritableStorage = writableStorage,
                 AudioBackend = audioTracker,
+                GlyphRasterizer = opts.GlyphRasterizer,
                 UsePrebuiltBytecode = true,
                 AutoStartSystemFlow = opts.AutoStartSystemFlow,
                 RandomSeed = opts.RandomSeed,
@@ -159,11 +179,22 @@ public sealed partial class WasmRuntimeSession : IDisposable
                 MaxSpriteCacheBytes = Math.Max(4L * 1024 * 1024, opts.MaxSpriteCacheBytes),
                 HepReadOptions = BuildHepReadOptions(opts),
                 BytecodeReadOptions = BuildBytecodeReadOptions(opts),
-                HostEnvironment = new HyperaEnvironment("browser"),
+                Plugins = pluginResolution.Packages,
+                PluginPolicy = pluginPolicy,
+                DeclarePluginInstructions = opts.DeclarePluginInstructions,
+                HostEnvironment = new HyperaEnvironment("browser", PluginsAllowed: pluginPolicy.AllowPlugins),
             };
 
             HyperaGameHost host = HyperaGameHost.LoadFromVfs(vfs, ownsVfs, loadOptions);
-            var session = new WasmRuntimeSession(host, audioTracker, writableStorage, opts);
+            var session = new WasmRuntimeSession(
+                host,
+                audioTracker,
+                writableStorage,
+                opts,
+                pluginPolicy,
+                pluginCatalog,
+                pluginResolution,
+                pluginWarning);
             if (opts.AutoStartSystemFlow)
             {
                 session.StepTurn();
@@ -474,6 +505,146 @@ public sealed partial class WasmRuntimeSession : IDisposable
         _cachedFocusableFrameSeq = -1;
         _cachedFocusableButtonGen = -1;
         _cachedFocusableScrollOffset = -1;
+    }
+
+    private static (PluginPolicy Policy, PluginCatalog Catalog, PluginResolution Resolution, string? Warning) ResolvePluginsForVfs(
+        IVirtualFileSystem vfs,
+        WasmSessionOptions opts)
+    {
+        IPluginTrustProvider? trustProvider = TryLoadTrustBundle(opts, out string? warning);
+        var policy = new PluginPolicy
+        {
+            AllowPlugins = opts.AllowPlugins,
+            AllowShipped = opts.AllowShippedPlugins,
+            AutoEnableNewPlugins = opts.AutoEnableNewPlugins,
+            Conflicts = opts.StrictPluginConflicts ? PluginConflictPolicy.Refuse : PluginConflictPolicy.Override,
+            Trust = trustProvider,
+            RequireVerified = opts.RequireVerifiedPlugins,
+        };
+
+        PluginSettings settings = opts.PluginSettings ?? PluginSettings.Empty;
+        if (!policy.AllowPlugins)
+        {
+            return (policy, new PluginCatalog([], []), new PluginResolution([], [], settings), warning);
+        }
+
+        var foundById = new SortedDictionary<string, List<PluginCandidate>>(StringComparer.Ordinal);
+        var broken = ImmutableArray.CreateBuilder<PluginLoadResult>();
+
+        // 1. External in-memory .hpx archives (higher priority than shipped)
+        if (opts.ExternalPluginArchives is { Count: > 0 })
+        {
+            var externalLoaded = new List<PluginPackage>();
+            foreach ((string location, byte[] bytes) in opts.ExternalPluginArchives)
+            {
+                if (bytes is null || bytes.Length == 0)
+                {
+                    continue;
+                }
+
+                string loc = string.IsNullOrWhiteSpace(location) ? "external.hpx" : location;
+                using var ms = new MemoryStream(bytes, writable: false);
+                PluginLoadResult res = PluginPackage.Open(ms, loc);
+                if (res.Package is { } pkg)
+                {
+                    externalLoaded.Add(pkg);
+                }
+                else
+                {
+                    broken.Add(res);
+                }
+            }
+
+            foreach (PluginPackage pkg in externalLoaded
+                .OrderByDescending(static p => p.Version)
+                .ThenBy(static p => p.Location, StringComparer.Ordinal))
+            {
+                if (!foundById.TryGetValue(pkg.Id, out List<PluginCandidate>? copies))
+                {
+                    foundById.Add(pkg.Id, copies = []);
+                }
+
+                copies.Add(new PluginCandidate(pkg, IsShipped: false));
+            }
+        }
+
+        // 2. Shipped plugins inside the mounted VFS
+        if (policy.AllowShipped)
+        {
+            PluginCatalog shippedCatalog = PluginCatalog.Scan([PluginSource.FromPackage(vfs, "plugins")]);
+            broken.AddRange(shippedCatalog.Broken);
+            foreach (PluginCandidate c in shippedCatalog.Plugins)
+            {
+                foreach (PluginCandidate copy in c.Others.Prepend(c))
+                {
+                    if (!foundById.TryGetValue(copy.Package.Id, out List<PluginCandidate>? copies))
+                    {
+                        foundById.Add(copy.Package.Id, copies = []);
+                    }
+
+                    copies.Add(copy);
+                }
+            }
+        }
+
+        var mergedCandidates = ImmutableArray.CreateBuilder<PluginCandidate>(foundById.Count);
+        foreach (List<PluginCandidate> copies in foundById.Values)
+        {
+            mergedCandidates.Add(copies[0] with { Others = [.. copies.Skip(1)] });
+        }
+
+        var catalog = new PluginCatalog(mergedCandidates.ToImmutable(), broken.ToImmutable());
+        PluginResolution resolution = PluginSelection.Resolve(catalog.Plugins, settings, policy);
+        return (policy, catalog, resolution, warning);
+    }
+
+    private static IPluginTrustProvider? TryLoadTrustBundle(WasmSessionOptions opts, out string? warning)
+    {
+        warning = null;
+        if (opts.PluginTrustBundleBytes is not { Length: > 0 })
+        {
+            return null;
+        }
+
+        if (opts.PluginTrustRootKeys is not { Count: > 0 })
+        {
+            warning = "PluginTrustBundleBytes was supplied without any PluginTrustRootKeys.";
+            return null;
+        }
+
+        try
+        {
+            IEnumerable<ReadOnlyMemory<byte>> roots = opts.PluginTrustRootKeys
+                .Where(static k => k is { Length: > 0 })
+                .Select(static k => new ReadOnlyMemory<byte>(k));
+            PluginTrustLoadResult load = PluginTrustBundle.Open(opts.PluginTrustBundleBytes, roots);
+            if (load.Bundle is null)
+            {
+                warning = load.Problem is { } diag
+                    ? $"{diag.Code}: {diag.FormatMessage(HyperaLocalizer.Default)}"
+                    : "Failed to verify plugin trust bundle.";
+                return null;
+            }
+
+            PluginTrustBundle bundle = load.Bundle;
+            if (opts.PluginAuthorKeys is { Count: > 0 })
+            {
+                foreach (byte[] authorKey in opts.PluginAuthorKeys)
+                {
+                    if (authorKey is { Length: > 0 })
+                    {
+                        bundle = bundle.WithPublicKey(authorKey);
+                    }
+                }
+            }
+
+            return bundle;
+        }
+        catch (Exception ex) when (ex is CryptographicException or ArgumentException or FormatException or InvalidDataException)
+        {
+            warning = $"Failed to load plugin trust bundle: {ex.Message}";
+            return null;
+        }
     }
 
     private static HepReadOptions BuildHepReadOptions(WasmSessionOptions opts) =>

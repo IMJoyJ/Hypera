@@ -89,7 +89,8 @@ public static class Program
                 isDebugMode: options.IsDebugMode,
                 enableHardwareAudio: false,
                 hepReadOptions: hepReadOptions,
-                bytecodeReadOptions: bytecodeReadOptions);
+                bytecodeReadOptions: bytecodeReadOptions,
+                pluginOverrides: options.PluginOverrides);
 
             EmueraEngine engine = session.Engine;
             var inputQueue = new Queue<string>(options.ScriptedInputs);
@@ -183,7 +184,8 @@ public static class Program
             Console.WriteLine($"SMOKE_OK TargetKind={options.Target.Kind} Prebuilt={session.Host.LoadedFromPrebuiltBytecode} CompileCache={session.Host.LoadedFromCompileCache} LoadMs={session.LoadElapsedMs} TotalMs={totalSw.ElapsedMilliseconds}");
             Console.WriteLine($"TITLE={session.GetEffectiveWindowTitle()}");
             Console.WriteLine($"STATUS={engine.Status} PendingKind={engine.PendingInputRequest?.Kind.ToString() ?? "None"} Steps={steps} TimedWaits={timedWaitsAdvanced}");
-            Console.WriteLine($"MODULE Functions={session.Host.Module.Functions.Length} Instructions={session.Host.Module.Instructions.Length} CustomFonts={engine.Fonts.CustomFontCount} Sprites={engine.Sprites.Count} IconLoaded={hasIcon}");
+            Console.WriteLine($"MODULE Functions={session.Host.Module.Functions.Length} Instructions={session.Host.Module.Instructions.Length} CustomFonts={engine.Fonts.CustomFontCount} Sprites={engine.Sprites.Count} IconLoaded={hasIcon} NativePlugins={session.Host.Plugins.Length}");
+            Console.WriteLine($"PLUGINS Active={session.Host.Plugins.Length} Broken={session.PluginState.Catalog.Broken.Length} LeftOut={session.PluginState.Resolution.LeftOut.Length} Ids={string.Join(",", session.Host.Plugins.Select(static p => p.Id))}");
             Console.WriteLine($"FRAME Path={pngPath} Size={width}x{height} PngBytes={pngBytes.Length} NonBgPixels={nonBackgroundPixels}");
             Console.WriteLine($"LINES Total={allLines.Count}");
             foreach (string line in allLines.TakeLast(15))

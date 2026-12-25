@@ -49,6 +49,7 @@ public partial class MainWindow : Window
             CompiledOnlyCheckBox.IsChecked = _launchOptions.CompiledOnly;
             CompressCheckBox.IsChecked = _launchOptions.Compress;
             IncludeDotDirsCheckBox.IsChecked = _launchOptions.IncludeDotDirectories || (o?.IncludeDotDirectories == true);
+            IncludePluginsCheckBox.IsChecked = _launchOptions.IncludePlugins;
 
             RandomModeComboBox.SelectedIndex = _launchOptions.RandomMode switch
             {
@@ -194,6 +195,8 @@ public partial class MainWindow : Window
         CompressCheckBox.ToolTip = PackagerStrings.Get(lang, "CompressTooltip");
         IncludeDotDirsCheckBox.Content = PackagerStrings.Get(lang, "IncludeDotDirsLabel");
         IncludeDotDirsCheckBox.ToolTip = PackagerStrings.Get(lang, "IncludeDotDirsTooltip");
+        IncludePluginsCheckBox.Content = PackagerStrings.Get(lang, "IncludePluginsLabel");
+        IncludePluginsCheckBox.ToolTip = PackagerStrings.Get(lang, "IncludePluginsTooltip");
         OptimizationProfileLabelText.Text = PackagerStrings.Get(lang, "OptimizationProfileLabel");
         OptimizationProfileComboBox.ToolTip = PackagerStrings.Get(lang, "OptimizationProfileTooltip");
         OptProfileDebugUnoptimizedItem.Content = PackagerStrings.Get(lang, "OptimizationProfileDebugUnoptimized");
@@ -549,7 +552,8 @@ public partial class MainWindow : Window
             RandomMode: randomMode,
             ExcludePaths: PackagerPathHelper.ParseExcludePaths(ExcludesTextBox.Text),
             IncludeDotDirectories: IncludeDotDirsCheckBox.IsChecked == true,
-            CompilerOptionsOverride: BuildCompilerOptionsOverride());
+            CompilerOptionsOverride: BuildCompilerOptionsOverride(),
+            IncludePlugins: IncludePluginsCheckBox.IsChecked == true);
 
         SetPackingState(true);
         _lastResult = null;
@@ -595,6 +599,7 @@ public partial class MainWindow : Window
         CompiledOnlyCheckBox.IsEnabled = !packing;
         CompressCheckBox.IsEnabled = !packing;
         IncludeDotDirsCheckBox.IsEnabled = !packing;
+        IncludePluginsCheckBox.IsEnabled = !packing;
         OptimizationProfileComboBox.IsEnabled = !packing;
         RandomModeComboBox.IsEnabled = !packing;
         SkiaRealProfileComboBox.IsEnabled = !packing;

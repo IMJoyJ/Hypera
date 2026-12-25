@@ -128,6 +128,11 @@ public sealed partial class RuntimeSessionManager
 
             try
             {
+                PlatformPluginResolutionSnapshot pluginState = _pluginService.ResolveForSession(userId, appId, hepVfs);
+                string hostKind = _hostOptions.HostMode == PlatformHostMode.SingleUserLocalAdmin
+                    ? (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? "mobile" : "desktop")
+                    : "server";
+
                 var loadOptions = new HyperaGameLoadOptions
                 {
                     SaveDirectory = saveRootPath,
@@ -141,10 +146,9 @@ public sealed partial class RuntimeSessionManager
                     MaxSpriteCacheBytes = 16L * 1024 * 1024,
                     HepReadOptions = hepReadOptions,
                     BytecodeReadOptions = bytecodeReadOptions,
-                    HostEnvironment = new HyperaEnvironment(
-                        _hostOptions.HostMode == PlatformHostMode.SingleUserLocalAdmin
-                            ? (OperatingSystem.IsAndroid() || OperatingSystem.IsIOS() ? "mobile" : "desktop")
-                            : "server"),
+                    Plugins = pluginState.Resolution.Packages,
+                    PluginPolicy = pluginState.Policy,
+                    HostEnvironment = new HyperaEnvironment(hostKind, PluginsAllowed: pluginState.Policy.AllowPlugins),
                 };
 
                 host = HyperaGameHost.LoadFromVfs(
@@ -177,7 +181,8 @@ public sealed partial class RuntimeSessionManager
                     maxStepInstructionsPerTurn: maxInstructions,
                     stepWallClockTimeout: _hostOptions.StepWallClockTimeout,
                     pluginManager: pluginManager,
-                    extractedPluginsDir: extractedPluginsTempDir);
+                    extractedPluginsDir: extractedPluginsTempDir,
+                    pluginState: pluginState);
 
                 ExecuteTurnWithBudgetLocked(managed, maxInstructions, _hostOptions.StepWallClockTimeout, effectiveAutoRollback);
                 managed.EnsureInitialFrameSequence();

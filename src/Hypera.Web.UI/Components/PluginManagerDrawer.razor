@@ -1,0 +1,491 @@
+@using Hypera.Platform.Services
+@using Hypera.Web.UI.Services
+@using Microsoft.AspNetCore.Components.Forms
+
+@inject IPluginManagementService PluginService
+@inject UiSessionState Ui
+@inject ISnackbar Snackbar
+
+<div class="pa-4 d-flex flex-column" style="height: 100%; overflow-y: auto;">
+    <div class="hypera-drawer-header">
+        <h2 class="hypera-section-heading">@Ui.T("plugins.title")</h2>
+        @if (_overview is not null)
+        {
+            <MudChip T="string"
+                     Size="Size.Small"
+                     Variant="Variant.Outlined"
+                     Color="@(_overview.Policy.AllowPlugins ? Color.Primary : Color.Default)">
+                @Ui.T("plugins.countBadge", _editablePlugins.Count(static p => p.Enabled).ToString(), _editablePlugins.Count.ToString())
+            </MudChip>
+        }
+    </div>
+
+    <p class="hypera-meta-text mb-3">
+        @Ui.T("plugins.description")
+    </p>
+
+    @if (!string.IsNullOrWhiteSpace(_error))
+    {
+        <MudAlert Severity="Severity.Error" Dense="true" ShowCloseIcon="true" CloseIconClicked="@(() => _error = null)" Class="mb-3">
+            @_error
+        </MudAlert>
+    }
+
+    @if (_overview is { Warning.Length: > 0 })
+    {
+        <MudAlert Severity="Severity.Warning" Dense="true" Class="mb-3">
+            @_overview.Warning
+        </MudAlert>
+    }
+
+    @if (_loading)
+    {
+        <div class="d-flex justify-center pa-6">
+            <MudProgressCircular Indeterminate="true" Size="Size.Small" Color="Color.Primary" />
+        </div>
+    }
+    else if (_overview is null || !_overview.IsSupported)
+    {
+        <MudAlert Severity="Severity.Info" Dense="true">@Ui.T("plugins.unsupported")</MudAlert>
+    }
+    else
+    {
+        @* Policy Section *@
+        <div class="hypera-drawer-section d-flex flex-column gap-1">
+            <div class="d-flex align-center justify-space-between">
+                <h3 class="hypera-subheading">@Ui.T("plugins.policySection")</h3>
+                @if (_overview.Policy.IsMultiUserServer)
+                {
+                    <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="Color.Info">
+                        @Ui.T("plugins.serverManagedBadge")
+                    </MudChip>
+                }
+            </div>
+
+            <div class="d-flex flex-wrap gap-3">
+                <MudSwitch T="bool"
+                           @bind-Value="_allowPlugins"
+                           Label="@Ui.T("plugins.policy.allowPlugins")"
+                           Color="Color.Primary"
+                           Size="Size.Small"
+                           Disabled="@(!_overview.Policy.CanEditPolicy || _busy)" />
+                <MudSwitch T="bool"
+                           @bind-Value="_allowShipped"
+                           Label="@Ui.T("plugins.policy.allowShipped")"
+                           Color="Color.Primary"
+                           Size="Size.Small"
+                           Disabled="@(!_overview.Policy.CanEditPolicy || _busy)" />
+                <MudSwitch T="bool"
+                           @bind-Value="_autoEnableNew"
+                           Label="@Ui.T("plugins.policy.autoEnableNew")"
+                           Color="Color.Primary"
+                           Size="Size.Small"
+                           Disabled="@(!_overview.Policy.CanEditPolicy || _busy)" />
+                <MudSwitch T="bool"
+                           @bind-Value="_strictConflicts"
+                           Label="@Ui.T("plugins.policy.strictConflicts")"
+                           Color="Color.Warning"
+                           Size="Size.Small"
+                           Disabled="@(!_overview.Policy.CanEditPolicy || _busy)" />
+                <MudSwitch T="bool"
+                           @bind-Value="_requireVerified"
+                           Label="@Ui.T("plugins.policy.requireVerified")"
+                           Color="Color.Info"
+                           Size="Size.Small"
+                           Disabled="@(!_overview.Policy.CanEditPolicy || _busy)" />
+            </div>
+        </div>
+
+        @* Installed / Shipped Plugin Order Section *@
+        <div class="hypera-drawer-section d-flex flex-column gap-2">
+            <div class="d-flex align-center justify-space-between flex-wrap gap-2">
+                <h3 class="hypera-subheading">@Ui.T("plugins.listSection")</h3>
+                <div class="d-flex align-center gap-2">
+                    @if (_overview.Policy.CanInstallPackages)
+                    {
+                        <MudFileUpload T="IBrowserFile"
+                                       Accept=".hpx"
+                                       FilesChanged="@OnUploadHpxAsync"
+                                       MaximumFileCount="1">
+                            <ActivatorContent>
+                                <MudButton Variant="Variant.Outlined"
+                                           Color="Color.Primary"
+                                           Size="Size.Small"
+                                           StartIcon="@Icons.Material.Filled.UploadFile"
+                                           Disabled="@_busy">
+                                    @Ui.T("plugins.installHpx")
+                                </MudButton>
+                            </ActivatorContent>
+                        </MudFileUpload>
+                    }
+                    <MudIconButton Icon="@Icons.Material.Filled.Refresh"
+                                   Size="Size.Small"
+                                   title="@Ui.T("plugins.refresh")"
+                                   Disabled="@_busy"
+                                   OnClick="@LoadOverviewAsync" />
+                </div>
+            </div>
+
+            @if (_editablePlugins.Count == 0)
+            {
+                <p class="hypera-meta-text">@Ui.T("plugins.emptyList")</p>
+            }
+            else
+            {
+                <div class="d-flex flex-column gap-2">
+                    @for (int i = 0; i < _editablePlugins.Count; i++)
+                    {
+                        int index = i;
+                        EditablePluginRow row = _editablePlugins[index];
+                        <div class="pa-2 rounded" style="border: 1px solid rgba(148,163,184,0.22); background: rgba(15,23,42,0.45);">
+                            <div class="d-flex align-center justify-space-between gap-2">
+                                <div class="d-flex align-center gap-2" style="min-width: 0;">
+                                    <MudSwitch T="bool"
+                                               Value="@row.Enabled"
+                                               ValueChanged="@(v => ToggleEnabled(index, v))"
+                                               Color="Color.Primary"
+                                               Size="Size.Small"
+                                               Disabled="@_busy" />
+                                    <div class="d-flex flex-column" style="min-width: 0;">
+                                        <div class="d-flex align-center flex-wrap gap-1">
+                                            <MudText Typo="Typo.body2" Style="font-weight: 600;">@row.Source.Name</MudText>
+                                            <MudText Typo="Typo.caption" Color="Color.Secondary">v@(row.Source.Version)</MudText>
+                                            <MudChip T="string" Size="Size.Small" Variant="Variant.Text" Color="@(row.Source.IsShipped ? Color.Default : Color.Info)">
+                                                @(row.Source.IsShipped ? Ui.T("plugins.origin.shipped") : Ui.T("plugins.origin.external"))
+                                            </MudChip>
+                                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@GetBindingColor(row.Source.BindingState)">
+                                                @row.Source.BindingState
+                                            </MudChip>
+                                            <MudChip T="string" Size="Size.Small" Variant="Variant.Outlined" Color="@GetTrustColor(row.Source.Trust.State)">
+                                                @FormatTrustLabel(row.Source.Trust)
+                                            </MudChip>
+                                        </div>
+                                        <MudText Typo="Typo.caption" Color="Color.Secondary" Class="hypera-tabular">
+                                            @row.Source.Id · @Ui.T("plugins.itemStats", row.Source.InstructionCount.ToString(), row.Source.WrapCount.ToString())
+                                        </MudText>
+                                    </div>
+                                </div>
+
+                                <div class="d-flex align-center gap-1">
+                                    <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward"
+                                                   Size="Size.Small"
+                                                   Disabled="@(_busy || index == 0)"
+                                                   OnClick="@(() => MoveRow(index, -1))" />
+                                    <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward"
+                                                   Size="Size.Small"
+                                                   Disabled="@(_busy || index >= _editablePlugins.Count - 1)"
+                                                   OnClick="@(() => MoveRow(index, +1))" />
+                                    @if (row.Source.CanRemove)
+                                    {
+                                        <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline"
+                                                       Size="Size.Small"
+                                                       Color="Color.Error"
+                                                       Disabled="@_busy"
+                                                       OnClick="@(() => RemovePluginAsync(row.Source.Id))" />
+                                    }
+                                </div>
+                            </div>
+
+                            @if (!string.IsNullOrWhiteSpace(row.Source.LeftOutReason))
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Warning" Class="mt-1 d-block">
+                                    @row.Source.LeftOutReason
+                                </MudText>
+                            }
+
+                            @if (row.Source.Trust.ForeignIds.Count > 0)
+                            {
+                                <MudText Typo="Typo.caption" Color="Color.Warning" Class="mt-1 d-block">
+                                    @Ui.T("plugins.foreignIdsWarning", string.Join(", ", row.Source.Trust.ForeignIds))
+                                </MudText>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+
+            <div class="d-flex flex-wrap gap-2 mt-2">
+                <MudButton Variant="Variant.Filled"
+                           Color="Color.Primary"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.Replay"
+                           Disabled="@_busy"
+                           OnClick="@(() => SaveAsync(restartSession: true))">
+                    @Ui.T("plugins.saveAndRestart")
+                </MudButton>
+                <MudButton Variant="Variant.Outlined"
+                           Color="Color.Default"
+                           Size="Size.Small"
+                           StartIcon="@Icons.Material.Filled.Save"
+                           Disabled="@_busy"
+                           OnClick="@(() => SaveAsync(restartSession: false))">
+                    @Ui.T("plugins.saveOnly")
+                </MudButton>
+            </div>
+        </div>
+
+        @* Diagnostics & Broken Plugins *@
+        @if (_overview.Broken.Count > 0 || _overview.Notes.Count > 0 || _overview.Conflicts.Count > 0 || _overview.CrossStateAccesses.Count > 0)
+        {
+            <div class="hypera-drawer-section d-flex flex-column gap-1">
+                <h3 class="hypera-subheading">@Ui.T("plugins.diagnosticsSection")</h3>
+
+                @foreach (PluginBrokenEntryDto broken in _overview.Broken)
+                {
+                    <MudAlert Severity="Severity.Error" Dense="true" Class="mb-1">
+                        <strong>@(broken.Id ?? broken.Location)</strong>
+                        @foreach (string p in broken.Problems)
+                        {
+                            <div>@p</div>
+                        }
+                    </MudAlert>
+                }
+
+                @foreach (string conflict in _overview.Conflicts)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Warning">[conflict] @conflict</MudText>
+                }
+
+                @foreach (string access in _overview.CrossStateAccesses)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Info">[cross-state] @access</MudText>
+                }
+
+                @foreach (string note in _overview.Notes)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">[note] @note</MudText>
+                }
+            </div>
+        }
+
+        @* Live Binding Report *@
+        @if (!string.IsNullOrWhiteSpace(_overview.BindingReportText))
+        {
+            <div class="hypera-drawer-section d-flex flex-column gap-1">
+                <h3 class="hypera-subheading">@Ui.T("plugins.bindingReportSection")</h3>
+                <pre class="pa-2 rounded" style="margin: 0; font-size: 0.78rem; overflow-x: auto; background: rgba(2,6,23,0.65); border: 1px solid rgba(148,163,184,0.2);">@_overview.BindingReportText</pre>
+            </div>
+        }
+    }
+</div>
+
+@code {
+    private sealed class EditablePluginRow(PluginEntryDto source)
+    {
+        public PluginEntryDto Source { get; } = source;
+        public bool Enabled { get; set; } = source.Enabled;
+    }
+
+    [Parameter] public Guid SessionId { get; set; }
+    [Parameter] public Guid UserId { get; set; }
+    [Parameter] public Guid AppId { get; set; }
+    [Parameter] public EventCallback OnReloadRequested { get; set; }
+
+    private PluginOverviewDto? _overview;
+    private readonly List<EditablePluginRow> _editablePlugins = [];
+    private bool _loading = true;
+    private bool _busy;
+    private string? _error;
+
+    private bool _allowPlugins;
+    private bool _allowShipped;
+    private bool _autoEnableNew;
+    private bool _strictConflicts;
+    private bool _requireVerified;
+
+    private Guid _loadedSessionId;
+
+    protected override async Task OnParametersSetAsync()
+    {
+        if (_loadedSessionId != SessionId || _overview is null)
+        {
+            _loadedSessionId = SessionId;
+            await LoadOverviewAsync();
+        }
+    }
+
+    private async Task LoadOverviewAsync()
+    {
+        _loading = true;
+        _error = null;
+        try
+        {
+            _overview = await PluginService.GetOverviewAsync(SessionId, UserId, AppId, Ui.UiLanguage);
+            _editablePlugins.Clear();
+            foreach (PluginEntryDto item in _overview.Plugins)
+            {
+                _editablePlugins.Add(new EditablePluginRow(item));
+            }
+
+            _allowPlugins = _overview.Policy.AllowPlugins;
+            _allowShipped = _overview.Policy.AllowShipped;
+            _autoEnableNew = _overview.Policy.AutoEnableNewPlugins;
+            _strictConflicts = _overview.Policy.StrictConflicts;
+            _requireVerified = _overview.Policy.RequireVerified;
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _loading = false;
+        }
+    }
+
+    private void ToggleEnabled(int index, bool enabled)
+    {
+        if (index >= 0 && index < _editablePlugins.Count)
+        {
+            _editablePlugins[index].Enabled = enabled;
+        }
+    }
+
+    private void MoveRow(int index, int delta)
+    {
+        int target = index + delta;
+        if (index < 0 || index >= _editablePlugins.Count || target < 0 || target >= _editablePlugins.Count)
+        {
+            return;
+        }
+
+        (_editablePlugins[index], _editablePlugins[target]) = (_editablePlugins[target], _editablePlugins[index]);
+    }
+
+    private async Task SaveAsync(bool restartSession)
+    {
+        if (_overview is null || _busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            List<PluginOrderItemUpdate> order = _editablePlugins
+                .Select(static p => new PluginOrderItemUpdate(p.Source.Id, p.Enabled))
+                .ToList();
+            await PluginService.SaveOrderAsync(UserId, AppId, order);
+
+            if (_overview.Policy.CanEditPolicy)
+            {
+                await PluginService.SavePolicyAsync(UserId, AppId, new PluginPolicyUpdateDto(
+                    AllowPlugins: _allowPlugins,
+                    AllowShipped: _allowShipped,
+                    AutoEnableNewPlugins: _autoEnableNew,
+                    StrictConflicts: _strictConflicts,
+                    RequireVerified: _requireVerified));
+            }
+
+            Snackbar.Add(Ui.T("plugins.savedToast"), Severity.Success);
+            if (restartSession && OnReloadRequested.HasDelegate)
+            {
+                await OnReloadRequested.InvokeAsync();
+            }
+            else
+            {
+                await LoadOverviewAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task OnUploadHpxAsync(IBrowserFile? file)
+    {
+        if (file is null || _busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            const long maxBytes = 16L * 1024 * 1024;
+            await using Stream stream = file.OpenReadStream(maxAllowedSize: maxBytes);
+            using var ms = new MemoryStream();
+            await stream.CopyToAsync(ms);
+
+            PluginInstallResultDto result = await PluginService.InstallPluginArchiveAsync(
+                UserId,
+                AppId,
+                file.Name,
+                ms.ToArray());
+
+            if (!result.Succeeded)
+            {
+                _error = result.ErrorMessage ?? Ui.T("plugins.installFailed");
+            }
+            else
+            {
+                Snackbar.Add(Ui.T("plugins.installedToast", result.PluginId ?? file.Name, result.Version ?? string.Empty), Severity.Success);
+                await LoadOverviewAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private async Task RemovePluginAsync(string pluginId)
+    {
+        if (_busy)
+        {
+            return;
+        }
+
+        _busy = true;
+        _error = null;
+        try
+        {
+            bool removed = await PluginService.RemoveInstalledPluginAsync(UserId, AppId, pluginId);
+            if (removed)
+            {
+                Snackbar.Add(Ui.T("plugins.removedToast", pluginId), Severity.Info);
+                await LoadOverviewAsync();
+            }
+        }
+        catch (Exception ex)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _busy = false;
+        }
+    }
+
+    private static Color GetBindingColor(string state) => state switch
+    {
+        "Linked" => Color.Success,
+        "LeftOut" => Color.Warning,
+        "Disabled" => Color.Default,
+        _ => Color.Info,
+    };
+
+    private static Color GetTrustColor(string state) => state switch
+    {
+        "Verified" => Color.Success,
+        "Revoked" or "Tampered" => Color.Error,
+        "UntrustedKey" => Color.Warning,
+        _ => Color.Default,
+    };
+
+    private static string FormatTrustLabel(PluginTrustSummaryDto trust) =>
+        !string.IsNullOrWhiteSpace(trust.AuthorName)
+            ? $"{trust.State}: {trust.AuthorName}"
+            : trust.State;
+}
