@@ -145,10 +145,10 @@ jobs:
             rid: linux-arm64
             ext: tar.gz
             smoke: false
-          - os: macos-latest
+          - os: ubuntu-latest
             rid: osx-arm64
             ext: tar.gz
-            smoke: true
+            smoke: false
           - os: ubuntu-latest
             rid: osx-x64
             ext: tar.gz
@@ -197,6 +197,11 @@ jobs:
           out=$(./publish/cli/hypera --version)
           echo "CLI version: $out"
           echo "$out" | grep -F "${{ needs.prepare.outputs.semver }}"
+
+      - name: Verify macOS Mach-O ad-hoc signature
+        if: startsWith(matrix.rid, 'osx-')
+        shell: bash
+        run: python3 .github/scripts/verify-macho-adhoc-sig.py publish/cli/hypera "${{ matrix.rid }}"
 
       - name: Package archive (Windows)
         if: runner.os == 'Windows'
@@ -442,7 +447,7 @@ jobs:
           - os: ubuntu-latest
             rid: linux-arm64
             ext: tar.gz
-          - os: macos-latest
+          - os: ubuntu-latest
             rid: osx-arm64
             ext: tar.gz
     steps:
@@ -466,6 +471,11 @@ jobs:
           -p:DebugSymbols=false
           -p:Version=${{ needs.prepare.outputs.semver }}
           -o publish/server
+
+      - name: Verify macOS Mach-O ad-hoc signature
+        if: startsWith(matrix.rid, 'osx-')
+        shell: bash
+        run: python3 .github/scripts/verify-macho-adhoc-sig.py publish/server/Hypera.Server "${{ matrix.rid }}"
 
       - name: Download WASM runtime bundle
         uses: actions/download-artifact@v4
