@@ -6,6 +6,8 @@
 @inject IDialogService DialogService
 @inject NavigationManager Navigation
 
+<HyperaPageMeta Title="@(Ui.IsLocalSingleUser ? Ui.T("catalog.libraryTitle") : Ui.T("catalog.title"))" />
+
 <header class="hypera-page-header">
     <div class="hypera-page-title-group">
         <h1 class="hypera-page-title">
@@ -33,17 +35,15 @@
 
             @if (_apps.Any(a => !IsAppPlayable(a)))
             {
-                <div class="hypera-segmented" role="radiogroup" aria-label="@Ui.T("version.status")">
+                <div class="hypera-segmented" role="group" aria-label="@Ui.T("version.status")">
                     <button type="button"
-                            role="radio"
-                            aria-checked="@(!_playableOnly)"
+                            aria-pressed="@AriaHelpers.Bool(!_playableOnly)"
                             class="@(!_playableOnly ? "hypera-segmented-item is-active" : "hypera-segmented-item")"
                             @onclick="@(() => _playableOnly = false)">
                         @Ui.T("catalog.filterAll")
                     </button>
                     <button type="button"
-                            role="radio"
-                            aria-checked="@_playableOnly"
+                            aria-pressed="@AriaHelpers.Bool(_playableOnly)"
                             class="@(_playableOnly ? "hypera-segmented-item is-active" : "hypera-segmented-item")"
                             @onclick="@(() => _playableOnly = true)">
                         @Ui.T("catalog.filterPlayable")
@@ -51,10 +51,9 @@
                 </div>
             }
 
-            <div class="hypera-segmented" role="radiogroup" aria-label="@Ui.T("settings.display")">
+            <div class="hypera-segmented" role="group" aria-label="@Ui.T("settings.display")">
                 <button type="button"
-                        role="radio"
-                        aria-checked="@(!_listView)"
+                        aria-pressed="@AriaHelpers.Bool(!_listView)"
                         class="@(!_listView ? "hypera-segmented-item is-active" : "hypera-segmented-item")"
                         title="@Ui.T("catalog.viewGrid")"
                         @onclick="@(() => _listView = false)">
@@ -62,8 +61,7 @@
                     <span>@Ui.T("catalog.viewGrid")</span>
                 </button>
                 <button type="button"
-                        role="radio"
-                        aria-checked="@_listView"
+                        aria-pressed="@AriaHelpers.Bool(_listView)"
                         class="@(_listView ? "hypera-segmented-item is-active" : "hypera-segmented-item")"
                         title="@Ui.T("catalog.viewList")"
                         @onclick="@(() => _listView = true)">

@@ -73,6 +73,7 @@
   "nav.themeDark": "Dark",
   "nav.themeLight": "Light",
   "nav.language": "Language",
+  "nav.skipToMain": "Skip to main content",
   "auth.confirmPassword": "Confirm Password",
   "auth.firstUserAdminHint": "The first registered user automatically becomes Admin.",
   "auth.registrationClosed": "New user registration is currently disabled.",
@@ -459,5 +460,6 @@
   "plugins.saveOnly": "Save Only",
   "plugins.savedToast": "Plugin settings saved.",
   "plugins.diagnosticsSection": "Diagnostics & Trust Notes",
-  "plugins.bindingReportSection": "Binding & Wrap Report"
+  "plugins.bindingReportSection": "Binding & Wrap Report",
+  "common.actions": "Actions"
 }

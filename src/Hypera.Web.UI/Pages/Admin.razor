@@ -9,6 +9,8 @@
 @inject ISnackbar Snackbar
 @inject IJSRuntime Js
 
+<HyperaPageMeta Title="@Ui.T("admin.title")" />
+
 <header class="hypera-page-header">
     <div class="hypera-page-title-group">
         <h1 class="hypera-page-title">@Ui.T("admin.title")</h1>
@@ -106,10 +108,10 @@ else
                                 <MudSimpleTable Dense="true" Outlined="true">
                                     <thead>
                                         <tr>
-                                            <th>@Ui.T("admin.binaryPath")</th>
-                                            <th>@Ui.T("admin.binaryHash")</th>
-                                            <th style="width: 90px;">@Ui.T("admin.binarySize")</th>
-                                            <th style="width: 110px;">@Ui.T("admin.binaryStatus")</th>
+                                            <th scope="col">@Ui.T("admin.binaryPath")</th>
+                                            <th scope="col">@Ui.T("admin.binaryHash")</th>
+                                            <th scope="col" style="width: 90px;">@Ui.T("admin.binarySize")</th>
+                                            <th scope="col" style="width: 110px;">@Ui.T("admin.binaryStatus")</th>
                                         </tr>
                                     </thead>
                                     <tbody>
@@ -188,12 +190,12 @@ else
             <MudSimpleTable Dense="true" Hover="true" Outlined="true">
                 <thead>
                     <tr>
-                        <th>@Ui.T("admin.sampleFile")</th>
-                        <th>@Ui.T("admin.binaryHash")</th>
-                        <th style="width: 90px;">@Ui.T("admin.binarySize")</th>
-                        <th style="width: 110px;">@Ui.T("admin.binaryStatus")</th>
-                        <th>@Ui.T("admin.reasonNote")</th>
-                        <th style="width: 110px;"></th>
+                        <th scope="col">@Ui.T("admin.sampleFile")</th>
+                        <th scope="col">@Ui.T("admin.binaryHash")</th>
+                        <th scope="col" style="width: 90px;">@Ui.T("admin.binarySize")</th>
+                        <th scope="col" style="width: 110px;">@Ui.T("admin.binaryStatus")</th>
+                        <th scope="col">@Ui.T("admin.reasonNote")</th>
+                        <th scope="col" style="width: 110px;"><span class="hypera-sr-only">@Ui.T("common.actions")</span></th>
                     </tr>
                 </thead>
                 <tbody>
@@ -291,11 +293,11 @@ else
                 <MudSimpleTable Dense="true" Hover="true" Outlined="true">
                     <thead>
                         <tr>
-                            <th>@Ui.T("auth.username")</th>
-                            <th style="width: 100px;">@Ui.T("admin.role")</th>
-                            <th style="width: 100px;">@Ui.T("version.status")</th>
-                            <th style="width: 150px;">@Ui.T("saves.timestamp")</th>
-                            <th style="width: 220px;"></th>
+                            <th scope="col">@Ui.T("auth.username")</th>
+                            <th scope="col" style="width: 100px;">@Ui.T("admin.role")</th>
+                            <th scope="col" style="width: 100px;">@Ui.T("version.status")</th>
+                            <th scope="col" style="width: 150px;">@Ui.T("saves.timestamp")</th>
+                            <th scope="col" style="width: 220px;"><span class="hypera-sr-only">@Ui.T("common.actions")</span></th>
                         </tr>
                     </thead>
                     <tbody>
@@ -352,10 +354,10 @@ else
             <MudSimpleTable Dense="true" Hover="true" Outlined="true">
                 <thead>
                     <tr>
-                        <th>@Ui.T("catalog.appTitle")</th>
-                        <th style="width: 110px;">@Ui.T("version.status")</th>
-                        <th style="width: 110px;">@Ui.T("version.title")</th>
-                        <th style="width: 220px;"></th>
+                        <th scope="col">@Ui.T("catalog.appTitle")</th>
+                        <th scope="col" style="width: 110px;">@Ui.T("version.status")</th>
+                        <th scope="col" style="width: 110px;">@Ui.T("version.title")</th>
+                        <th scope="col" style="width: 220px;"><span class="hypera-sr-only">@Ui.T("common.actions")</span></th>
                     </tr>
                 </thead>
                 <tbody>
