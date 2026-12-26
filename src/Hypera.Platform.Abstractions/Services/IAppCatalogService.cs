@@ -24,6 +24,15 @@ public interface IAppCatalogService
         Guid? viewerUserId,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Checks whether the specified <see cref="GameApp"/> exists and is visible to the viewer
+    /// without loading its version, variant, submission, or binary entry graphs.
+    /// </summary>
+    Task<bool> CanAccessAppAsync(
+        Guid appId,
+        Guid? viewerUserId,
+        CancellationToken cancellationToken = default);
+
     Task<GameApp> CreateAppAsync(
         Guid creatorUserId,
         string title,
