@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using Hypera.Web.UI.Components;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
@@ -10,6 +11,10 @@ namespace Hypera.Platform.Tests;
 
 public sealed class WebUiDocumentMetadataAndLandmarksTests
 {
+    private static readonly Regex s_titleElementRegex = new(
+        @"<title\b[^>]*>.*?</title>",
+        RegexOptions.IgnoreCase | RegexOptions.Singleline | RegexOptions.Compiled);
+
     [Theory]
     [InlineData(null, "Hypera")]
     [InlineData("", "Hypera")]
@@ -29,7 +34,7 @@ public sealed class WebUiDocumentMetadataAndLandmarksTests
     [InlineData("/admin")]
     [InlineData("/login")]
     [InlineData("/register")]
-    public async Task ServerRenderedRoutes_IncludeTitleLangSyncSkipLinkAndMainLandmark(string route)
+    public async Task ServerRenderedRoutes_IncludeSingleTitleLangSyncSkipLinkAndMainLandmark(string route)
     {
         await using var factory = new IsolatedServerFactory();
         using HttpClient client = factory.CreateTestClient();
@@ -38,8 +43,9 @@ public sealed class WebUiDocumentMetadataAndLandmarksTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         string html = await response.Content.ReadAsStringAsync();
-        Assert.Contains("<title>", html, StringComparison.OrdinalIgnoreCase);
-        Assert.Contains("Hypera</title>", html, StringComparison.Ordinal);
+        MatchCollection titleMatches = s_titleElementRegex.Matches(html);
+        Assert.Single(titleMatches);
+        Assert.Contains(" - Hypera</title>", titleMatches[0].Value, StringComparison.Ordinal);
         Assert.Contains("localStorage.getItem(\"hypera.lang\")", html, StringComparison.Ordinal);
         Assert.Contains("href=\"#hypera-main-content\"", html, StringComparison.Ordinal);
         Assert.Contains("<main id=\"hypera-main-content\"", html, StringComparison.Ordinal);
@@ -48,7 +54,7 @@ public sealed class WebUiDocumentMetadataAndLandmarksTests
     }
 
     [Fact]
-    public async Task WasmPlayHtml_IncludesTitleLangSyncSkipLinkMainLandmarkAndH1()
+    public async Task WasmPlayHtml_IncludesTitleZhCnLangSkipLinkMainLandmarkAndH1()
     {
         await using var factory = new IsolatedServerFactory();
         using HttpClient client = factory.CreateTestClient();
@@ -57,9 +63,14 @@ public sealed class WebUiDocumentMetadataAndLandmarksTests
         Assert.Equal(HttpStatusCode.OK, response.StatusCode);
 
         string html = await response.Content.ReadAsStringAsync();
-        Assert.Contains("<title>Client WASM - Hypera</title>", html, StringComparison.Ordinal);
-        Assert.Contains("localStorage.getItem('hypera.lang')", html, StringComparison.Ordinal);
+        MatchCollection titleMatches = s_titleElementRegex.Matches(html);
+        Assert.Single(titleMatches);
+        Assert.Equal("<title>Client WASM - Hypera</title>", titleMatches[0].Value);
+        Assert.Contains("<html lang=\"zh-CN\">", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("localStorage.getItem('hypera.lang')", html, StringComparison.Ordinal);
+        Assert.Contains("color: var(--accent-ink, #041E1C);", html, StringComparison.Ordinal);
         Assert.Contains("href=\"#hypera-main-content\"", html, StringComparison.Ordinal);
+        Assert.Contains(">跳转到主要内容</a>", html, StringComparison.Ordinal);
         Assert.Contains("<main id=\"hypera-main-content\" tabindex=\"-1\">", html, StringComparison.Ordinal);
         Assert.Contains("<h1 id=\"titleLabel\">", html, StringComparison.Ordinal);
     }
