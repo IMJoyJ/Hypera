@@ -212,6 +212,11 @@ public partial class PlayStage
             return;
         }
 
+        if (pending.Kind == InputRequestKind.TimedWait && !pending.CanSkipWithMessageSkip)
+        {
+            return;
+        }
+
         await SubmitResponseAsync(new InputResponse(pending.GenerationId, StringValue: string.Empty));
     }
 

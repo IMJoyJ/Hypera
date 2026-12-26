@@ -471,4 +471,47 @@ public sealed class SaveAndRuntimeSessionTests
         string output = string.Concat(snap.Display.Operations.Select(o => o.Text ?? string.Empty));
         Assert.Contains("PLATFORM_SQL_SCORE=777", output, StringComparison.Ordinal);
     }
+
+    [Fact]
+    public async Task RuntimeSession_NonSkippableTimedWait_IgnoresStageClickUntilTimeout()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+        AppUser admin = (await ws.Auth.RegisterAsync("admin", "AdminPass1!")).User!;
+        GameApp app = await ws.Catalog.CreateAppAsync(admin.Id, "NonSkippableTwaitGame");
+
+        const string erb = """
+            @SYSTEM_TITLE
+            PRINTL BEFORE_TWAIT
+            TWAIT 5000, 1
+            PRINTL AFTER_TWAIT_COMPLETED
+            QUIT
+            """;
+        using MemoryStream zip = PlatformTestWorkspace.CreateZipStream(new Dictionary<string, string>
+        {
+            ["ERB/Title.erb"] = erb,
+        });
+        await ws.UploadAndPublishAsync(admin.Id, admin.Id, app.Id, "v1.0", "ja", zip);
+
+        RuntimeSessionSnapshot started = await ws.Sessions.StartSessionAsync(admin.Id, app.Id);
+        Guid sid = started.Summary.SessionId;
+        Assert.Equal(EngineStepStatus.WaitingInput, started.Summary.EngineStatus);
+        Assert.NotNull(started.Display.PendingInput);
+        Assert.Equal(InputRequestKind.TimedWait, started.Display.PendingInput!.Kind);
+        Assert.False(started.Display.PendingInput.CanSkipWithMessageSkip);
+
+        SessionHitTestActionResult click = await ws.Sessions.HitTestAndClickAsync(
+            sid, admin.Id, 100f, 100f, InputHitTestSlots.MouseButtonLeft, submitIfInteractive: true);
+        Assert.False(click.InputSubmitted);
+
+        RuntimeSessionRenderState? afterClick = await ws.Sessions.GetSessionRenderStateAsync(sid, admin.Id);
+        Assert.NotNull(afterClick);
+        Assert.Equal(EngineStepStatus.WaitingInput, afterClick!.Summary.EngineStatus);
+        Assert.Equal(started.Display.PendingInput.GenerationId, afterClick.PendingInput?.GenerationId);
+
+        RuntimeSessionSnapshot completed = await ws.Sessions.SubmitInputAsync(
+            sid, admin.Id, new InputResponse(started.Display.PendingInput.GenerationId, IsTimeout: true));
+        Assert.Equal(EngineStepStatus.Completed, completed.Summary.EngineStatus);
+        string output = string.Concat(completed.Display.Operations.Select(o => o.Text ?? string.Empty));
+        Assert.Contains("AFTER_TWAIT_COMPLETED", output, StringComparison.Ordinal);
+    }
 }
