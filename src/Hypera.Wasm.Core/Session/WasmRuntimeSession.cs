@@ -380,9 +380,29 @@ public sealed partial class WasmRuntimeSession : IDisposable
         int mouseButton = 0,
         bool submitIfInteractive = true)
     {
+        (ConsoleHitTestResult hit, InputHitTestSlots hitSlots, bool submitted, _) = HitTestAndClickWithScene(
+            logicalX,
+            logicalY,
+            mouseButton,
+            submitIfInteractive,
+            includeDynamicAssetVersions: false);
+        return (hit, hitSlots, submitted);
+    }
+
+    public (ConsoleHitTestResult HitTest, InputHitTestSlots Slots, bool InputSubmitted, ConsoleScene PreClickScene) HitTestAndClickWithScene(
+        float logicalX,
+        float logicalY,
+        int mouseButton = 0,
+        bool submitIfInteractive = true,
+        bool includeDynamicAssetVersions = true)
+    {
         ObjectDisposedException.ThrowIf(_disposed, this);
         EmueraEngine engine = Host.Engine;
-        ConsoleScene scene = engine.ConsoleBuffer.CaptureScene();
+        long effectiveElapsedMs = _animationClock.ElapsedMilliseconds;
+        engine.ElapsedAnimationMs = effectiveElapsedMs;
+        ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(
+            elapsedAnimationMs: effectiveElapsedMs,
+            includeDynamicAssetVersions: includeDynamicAssetVersions);
         ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(
             scene,
             logicalX,
@@ -414,7 +434,7 @@ public sealed partial class WasmRuntimeSession : IDisposable
             }
         }
 
-        return (hit, hitSlots, submitted);
+        return (hit, hitSlots, submitted, scene);
     }
 
     public RuntimeSaveStateExport ExportSaveState(string? summary = null)

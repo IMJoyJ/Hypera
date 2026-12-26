@@ -35,34 +35,11 @@ public sealed partial class RuntimeSessionManager
             }
 
             session.Touch();
-            EmueraEngine engine = session.Host.Engine;
-            long effectiveElapsedMs = elapsedAnimationMs > 0 ? elapsedAnimationMs : session.ElapsedAnimationMs;
-            engine.ElapsedAnimationMs = effectiveElapsedMs;
-            ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(
-                elapsedAnimationMs: effectiveElapsedMs,
-                includeDynamicAssetVersions: true);
-            float[] lineTops = ConsoleHitTester.ComputeVisibleLineTops(scene);
-            WebAudioStateSnapshot audio = session.AudioTracker.CaptureState(afterAudioEventSequence);
-            frameSeq = session.CurrentPublishedFrameSequence;
-            InputRequest? pendingInput = engine.PendingInputRequest;
-            IReadOnlyList<FocusableTargetDto> focusableTargets = session.GetOrComputeFocusableTargetsLocked(scene, frameSeq);
-            bool isButtonOnlyInput = engine.Status == EngineStepStatus.WaitingInput && pendingInput is { IsButtonOnly: true };
-
-            state = new RuntimeSessionRenderState(
-                Summary: session.BuildSummary(),
-                Scene: scene,
-                VisibleLineTops: lineTops,
-                PendingInput: pendingInput,
-                Audio: audio,
-                CustomFonts: session.CustomFonts,
-                FaultMessage: session.EffectiveFaultMessage,
-                AutoRolledBackOnFault: session.LastFaultAutoRolledBack,
-                DynamicAssetVersions: scene.DynamicAssetVersions,
-                ScrollOffsetLines: engine.ConsoleBuffer.ScrollOffsetLines,
-                MaxScrollOffsetLines: engine.ConsoleBuffer.MaxScrollOffsetLines,
-                FrameSequence: frameSeq,
-                FocusableTargets: focusableTargets,
-                IsButtonOnlyInput: isButtonOnlyInput);
+            state = CaptureRenderStateLocked(
+                session,
+                elapsedAnimationMs: elapsedAnimationMs,
+                afterAudioEventSequence: afterAudioEventSequence);
+            frameSeq = state.FrameSequence;
         }
         finally
         {
@@ -75,6 +52,51 @@ public sealed partial class RuntimeSessionManager
         }
 
         return state;
+    }
+
+    private static RuntimeSessionRenderState CaptureRenderStateLocked(
+        ManagedSession session,
+        long elapsedAnimationMs = 0,
+        long afterAudioEventSequence = 0,
+        ConsoleScene? preCapturedScene = null)
+    {
+        EmueraEngine engine = session.Host.Engine;
+        ConsoleScene scene;
+        if (preCapturedScene is not null)
+        {
+            scene = preCapturedScene;
+        }
+        else
+        {
+            long effectiveElapsedMs = elapsedAnimationMs > 0 ? elapsedAnimationMs : session.ElapsedAnimationMs;
+            engine.ElapsedAnimationMs = effectiveElapsedMs;
+            scene = engine.ConsoleBuffer.CaptureScene(
+                elapsedAnimationMs: effectiveElapsedMs,
+                includeDynamicAssetVersions: true);
+        }
+
+        float[] lineTops = ConsoleHitTester.ComputeVisibleLineTops(scene);
+        WebAudioStateSnapshot audio = session.AudioTracker.CaptureState(afterAudioEventSequence);
+        long frameSeq = session.CurrentPublishedFrameSequence;
+        InputRequest? pendingInput = engine.PendingInputRequest;
+        IReadOnlyList<FocusableTargetDto> focusableTargets = session.GetOrComputeFocusableTargetsLocked(scene, frameSeq);
+        bool isButtonOnlyInput = engine.Status == EngineStepStatus.WaitingInput && pendingInput is { IsButtonOnly: true };
+
+        return new RuntimeSessionRenderState(
+            Summary: session.BuildSummary(),
+            Scene: scene,
+            VisibleLineTops: lineTops,
+            PendingInput: pendingInput,
+            Audio: audio,
+            CustomFonts: session.CustomFonts,
+            FaultMessage: session.EffectiveFaultMessage,
+            AutoRolledBackOnFault: session.LastFaultAutoRolledBack,
+            DynamicAssetVersions: scene.DynamicAssetVersions,
+            ScrollOffsetLines: engine.ConsoleBuffer.ScrollOffsetLines,
+            MaxScrollOffsetLines: engine.ConsoleBuffer.MaxScrollOffsetLines,
+            FrameSequence: frameSeq,
+            FocusableTargets: focusableTargets,
+            IsButtonOnlyInput: isButtonOnlyInput);
     }
 
     public ISessionFrameSubscription SubscribeSessionFrames(

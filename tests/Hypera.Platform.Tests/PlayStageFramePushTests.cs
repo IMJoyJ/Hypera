@@ -492,13 +492,37 @@ public sealed class PlayStageFramePushTests
         }
         public Task<SessionAssetPayload?> ReadSessionAssetAsync(Guid sessionId, Guid userId, string assetKey, long elapsedAnimationMs = 0, CancellationToken cancellationToken = default) => inner.ReadSessionAssetAsync(sessionId, userId, assetKey, elapsedAnimationMs, cancellationToken);
         public Task<SessionHitTestActionResult> HitTestAndClickAsync(Guid sessionId, Guid userId, float logicalX, float logicalY, int mouseButton = 0, bool submitIfInteractive = true, CancellationToken cancellationToken = default) => inner.HitTestAndClickAsync(sessionId, userId, logicalX, logicalY, mouseButton, submitIfInteractive, cancellationToken);
+        public async Task<SessionHitTestRenderResult> HitTestAndClickForRenderAsync(Guid sessionId, Guid userId, float logicalX, float logicalY, int mouseButton = 0, bool submitIfInteractive = true, long afterAudioEventSequence = 0, bool acknowledgeFrame = true, CancellationToken cancellationToken = default)
+        {
+            var r = await inner.HitTestAndClickForRenderAsync(sessionId, userId, logicalX, logicalY, mouseButton, submitIfInteractive, afterAudioEventSequence, acknowledgeFrame, cancellationToken);
+            log.Enqueue($"HitTestForRender(submitted={r.InputSubmitted},ack={acknowledgeFrame},seq={r.RenderState.FrameSequence})");
+            return r;
+        }
         public Task<IReadOnlyList<RuntimeSessionSummary>> ListUserSessionsAsync(Guid userId, CancellationToken cancellationToken = default) => inner.ListUserSessionsAsync(userId, cancellationToken);
         public Task<RuntimeSessionSnapshot> SubmitInputAsync(Guid sessionId, Guid userId, InputResponse input, CancellationToken cancellationToken = default) => inner.SubmitInputAsync(sessionId, userId, input, cancellationToken);
+        public async Task<RuntimeSessionRenderState?> SubmitInputForRenderAsync(Guid sessionId, Guid userId, InputResponse input, long afterAudioEventSequence = 0, bool acknowledgeFrame = true, CancellationToken cancellationToken = default)
+        {
+            var r = await inner.SubmitInputForRenderAsync(sessionId, userId, input, afterAudioEventSequence, acknowledgeFrame, cancellationToken);
+            log.Enqueue($"SubmitForRender(ack={acknowledgeFrame},seq={r?.FrameSequence})");
+            return r;
+        }
         public Task<RuntimeSessionSnapshot> UndoSessionAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken = default) => inner.UndoSessionAsync(sessionId, userId, cancellationToken);
+        public async Task<RuntimeSessionRenderState?> UndoSessionForRenderAsync(Guid sessionId, Guid userId, long afterAudioEventSequence = 0, bool acknowledgeFrame = true, CancellationToken cancellationToken = default)
+        {
+            var r = await inner.UndoSessionForRenderAsync(sessionId, userId, afterAudioEventSequence, acknowledgeFrame, cancellationToken);
+            log.Enqueue($"UndoForRender(ack={acknowledgeFrame},seq={r?.FrameSequence})");
+            return r;
+        }
         public Task<RuntimeSaveStateExport> ExportSaveStateAsync(Guid sessionId, Guid userId, string? summary = null, CancellationToken cancellationToken = default) => inner.ExportSaveStateAsync(sessionId, userId, summary, cancellationToken);
         public Task<RuntimeSaveStateImportResult> ImportSaveStateAsync(Guid sessionId, Guid userId, ReadOnlyMemory<byte> hssBytes, bool pushUndo = true, CancellationToken cancellationToken = default) => inner.ImportSaveStateAsync(sessionId, userId, hssBytes, pushUndo, cancellationToken);
         public Task<RuntimeSessionSnapshot> StepYieldedSessionAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken = default) => inner.StepYieldedSessionAsync(sessionId, userId, cancellationToken);
         public Task<RuntimeSessionSnapshot> ScrollSessionAsync(Guid sessionId, Guid userId, int deltaLines, bool scrollToBottom = false, CancellationToken cancellationToken = default) => inner.ScrollSessionAsync(sessionId, userId, deltaLines, scrollToBottom, cancellationToken);
+        public async Task<RuntimeSessionRenderState?> ScrollSessionForRenderAsync(Guid sessionId, Guid userId, int deltaLines, bool scrollToBottom = false, long afterAudioEventSequence = 0, bool acknowledgeFrame = true, CancellationToken cancellationToken = default)
+        {
+            var r = await inner.ScrollSessionForRenderAsync(sessionId, userId, deltaLines, scrollToBottom, afterAudioEventSequence, acknowledgeFrame, cancellationToken);
+            log.Enqueue($"ScrollForRender(ack={acknowledgeFrame},seq={r?.FrameSequence},offset={r?.ScrollOffsetLines})");
+            return r;
+        }
         public Task<bool> SetSessionScrollOffsetAsync(Guid sessionId, Guid userId, int scrollOffsetLines, CancellationToken cancellationToken = default) => inner.SetSessionScrollOffsetAsync(sessionId, userId, scrollOffsetLines, cancellationToken);
         public Task<bool> SetSessionMessageSkipAsync(Guid sessionId, Guid userId, bool enabled, CancellationToken cancellationToken = default)
         {

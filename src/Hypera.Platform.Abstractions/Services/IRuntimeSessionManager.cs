@@ -106,6 +106,12 @@ public sealed record SessionHitTestActionResult(
     bool InputSubmitted,
     RuntimeSessionSnapshot Snapshot);
 
+public sealed record SessionHitTestRenderResult(
+    ConsoleHitTestResult HitTest,
+    InputHitTestSlots HitTestSlots,
+    bool InputSubmitted,
+    RuntimeSessionRenderState RenderState);
+
 public sealed record RuntimeSaveStateExport(
     byte[] HssBytes,
     SaveStateMetadata Metadata,
@@ -209,6 +215,17 @@ public interface IRuntimeSessionManager
         bool submitIfInteractive = true,
         CancellationToken cancellationToken = default);
 
+    Task<SessionHitTestRenderResult> HitTestAndClickForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        float logicalX,
+        float logicalY,
+        int mouseButton = 0,
+        bool submitIfInteractive = true,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<RuntimeSessionSummary>> ListUserSessionsAsync(
         Guid userId,
         CancellationToken cancellationToken = default);
@@ -219,9 +236,24 @@ public interface IRuntimeSessionManager
         InputResponse input,
         CancellationToken cancellationToken = default);
 
+    Task<RuntimeSessionRenderState?> SubmitInputForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        InputResponse input,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default);
+
     Task<RuntimeSessionSnapshot> UndoSessionAsync(
         Guid sessionId,
         Guid userId,
+        CancellationToken cancellationToken = default);
+
+    Task<RuntimeSessionRenderState?> UndoSessionForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
         CancellationToken cancellationToken = default);
 
     Task<RuntimeSaveStateExport> ExportSaveStateAsync(
@@ -247,6 +279,15 @@ public interface IRuntimeSessionManager
         Guid userId,
         int deltaLines,
         bool scrollToBottom = false,
+        CancellationToken cancellationToken = default);
+
+    Task<RuntimeSessionRenderState?> ScrollSessionForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        int deltaLines,
+        bool scrollToBottom = false,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
         CancellationToken cancellationToken = default);
 
     /// <summary>
