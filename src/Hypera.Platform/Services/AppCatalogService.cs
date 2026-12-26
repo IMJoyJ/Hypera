@@ -112,6 +112,44 @@ public sealed class AppCatalogService : IAppCatalogService
         return app;
     }
 
+    public async Task<bool> CanAccessAppAsync(
+        Guid appId,
+        Guid? viewerUserId,
+        CancellationToken cancellationToken = default)
+    {
+        await using HyperaDbContext db = await _dbFactory.CreateDbContextAsync(cancellationToken).ConfigureAwait(false);
+
+        if (_hostOptions.HostMode == PlatformHostMode.SingleUserLocalAdmin)
+        {
+            return await db.GameApps
+                .AsNoTracking()
+                .AnyAsync(a => a.Id == appId, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        if (!viewerUserId.HasValue || viewerUserId.Value == Guid.Empty)
+        {
+            return await db.GameApps
+                .AsNoTracking()
+                .AnyAsync(a => a.Id == appId && !a.IsUnlistedOrDeleted && a.IsPublicPool, cancellationToken)
+                .ConfigureAwait(false);
+        }
+
+        Guid uid = viewerUserId.Value;
+        return await db.GameApps
+            .AsNoTracking()
+            .AnyAsync(
+                a => a.Id == appId && (
+                    (!a.IsUnlistedOrDeleted && a.IsPublicPool)
+                    || db.Users.Any(u =>
+                        u.Id == uid
+                        && !u.IsDisabled
+                        && (u.Role == UserRole.Admin
+                            || (!a.IsUnlistedOrDeleted && a.CreatedByUserId == u.Id)))),
+                cancellationToken)
+            .ConfigureAwait(false);
+    }
+
     public async Task<GameApp> CreateAppAsync(
         Guid creatorUserId,
         string title,
@@ -458,11 +496,6 @@ public sealed class AppCatalogService : IAppCatalogService
         Guid appId,
         CancellationToken cancellationToken = default)
     {
-        if (_sessionManager is not null)
-        {
-            await _sessionManager.StopSessionsForAppAsync(appId, cancellationToken).ConfigureAwait(false);
-        }
-
         List<string> candidateStoragePaths = [];
         await _versionChainGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -484,6 +517,11 @@ public sealed class AppCatalogService : IAppCatalogService
             if (!isAdmin && (app.IsPublicPool || app.CreatedByUserId != actorUserId))
             {
                 throw new UnauthorizedAccessException("Only an administrator can delete this app.");
+            }
+
+            if (_sessionManager is not null)
+            {
+                await _sessionManager.StopSessionsForAppAsync(appId, cancellationToken).ConfigureAwait(false);
             }
 
             List<GameLanguageSubmission> subs = await db.GameLanguageSubmissions

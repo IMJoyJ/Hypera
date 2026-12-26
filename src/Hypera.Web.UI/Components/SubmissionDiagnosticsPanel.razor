@@ -103,19 +103,19 @@ else
                                     <span class="hypera-subheading">@Ui.T("review.diagnostics")</span>
                                     @if (errorCount > 0)
                                     {
-                                        <span class="hypera-meta-text" style="color: #F43F5E; font-weight: 600;">
+                                        <span class="hypera-meta-text" style="color: var(--hypera-status-error); font-weight: 600;">
                                             @errorCount @Ui.T("review.errors")
                                         </span>
                                     }
                                     @if (warnCount > 0)
                                     {
-                                        <span class="hypera-meta-text" style="color: #F59E0B; font-weight: 600;">
+                                        <span class="hypera-meta-text" style="color: var(--hypera-status-warning); font-weight: 600;">
                                             @warnCount @Ui.T("review.warnings")
                                         </span>
                                     }
                                     @if (infoCount > 0)
                                     {
-                                        <span class="hypera-meta-text" style="color: #38BDF8; font-weight: 600;">
+                                        <span class="hypera-meta-text" style="color: var(--hypera-status-info); font-weight: 600;">
                                             @infoCount @Ui.T("review.infos")
                                         </span>
                                     }
@@ -131,15 +131,9 @@ else
                                             DiagnosticSeverity.Warning => "hypera-diag-item hypera-diag-warning",
                                             _ => "hypera-diag-item hypera-diag-info",
                                         };
-                                        string sevColor = d.Severity switch
-                                        {
-                                            DiagnosticSeverity.Error => "#F43F5E",
-                                            DiagnosticSeverity.Warning => "#F59E0B",
-                                            _ => "#38BDF8",
-                                        };
                                         <div class="@sevClass">
                                             <div class="d-flex flex-wrap align-center gap-3">
-                                                <span class="hypera-diag-code" style="color: @sevColor;">@d.Code</span>
+                                                <span class="hypera-diag-code">@d.Code</span>
                                                 @if (!string.IsNullOrWhiteSpace(d.Location))
                                                 {
                                                     <span class="hypera-meta-text hypera-mono">@d.Location</span>

@@ -32,6 +32,12 @@ public sealed class BrowserLocalCatalogService(
             return rec is null ? null : BrowserLocalStateStore.HydrateApp(doc, rec);
         }, cancellationToken);
 
+    public Task<bool> CanAccessAppAsync(
+        Guid appId,
+        Guid? viewerUserId,
+        CancellationToken cancellationToken = default) =>
+        stateStore.ReadAsync(doc => doc.Apps.Any(a => a.Id == appId), cancellationToken);
+
     public Task<GameApp> CreateAppAsync(
         Guid creatorUserId,
         string title,

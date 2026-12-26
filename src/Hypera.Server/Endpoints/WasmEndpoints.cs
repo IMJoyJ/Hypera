@@ -217,8 +217,7 @@ internal static class WasmEndpoints
             return Results.Unauthorized();
         }
 
-        GameApp? app = await catalogService.GetAppDetailAsync(appId, userId, cancellationToken);
-        if (app is null)
+        if (!await catalogService.CanAccessAppAsync(appId, userId, cancellationToken))
         {
             return Results.NotFound();
         }
@@ -251,8 +250,7 @@ internal static class WasmEndpoints
             return Results.BadRequest(new { errorMessage = "Missing 'path' query parameter." });
         }
 
-        GameApp? app = await catalogService.GetAppDetailAsync(appId, userId, cancellationToken);
-        if (app is null)
+        if (!await catalogService.CanAccessAppAsync(appId, userId, cancellationToken))
         {
             return Results.NotFound();
         }
@@ -293,8 +291,7 @@ internal static class WasmEndpoints
             return Results.BadRequest(new { errorMessage = "Missing 'path' query parameter." });
         }
 
-        GameApp? app = await catalogService.GetAppDetailAsync(appId, userId, cancellationToken);
-        if (app is null)
+        if (!await catalogService.CanAccessAppAsync(appId, userId, cancellationToken))
         {
             return Results.NotFound();
         }
@@ -366,8 +363,7 @@ internal static class WasmEndpoints
             return Results.BadRequest(new { errorMessage = "Missing 'path' query parameter." });
         }
 
-        GameApp? app = await catalogService.GetAppDetailAsync(appId, userId, cancellationToken);
-        if (app is null)
+        if (!await catalogService.CanAccessAppAsync(appId, userId, cancellationToken))
         {
             return Results.NotFound();
         }

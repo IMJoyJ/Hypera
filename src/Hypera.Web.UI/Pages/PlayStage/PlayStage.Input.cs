@@ -4,6 +4,7 @@ using Hypera.Input.Models;
 using Hypera.Platform.Services;
 using Hypera.Rendering;
 using Hypera.Runtime;
+using Hypera.Web.UI.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.JSInterop;
 
@@ -224,6 +225,9 @@ public partial class PlayStage
             // Ignore scroll failure
         }
     }
+
+    private Task OnSceneSurfaceButtonClickAsync(PlayStageSceneSurface.StageButtonClickEvent click) =>
+        OnButtonClickAsync(click.Item, click.MouseEvent);
 
     private async Task OnButtonClickAsync(StageRenderItem item, MouseEventArgs e)
     {

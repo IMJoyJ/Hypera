@@ -312,7 +312,6 @@ public partial class PlayStage
         _customCrispFonts.Clear();
         _audioSyncedSessionId = Guid.Empty;
         _lastAudioEventSeq = 0;
-        _hoveredItemKey = null;
         _lastScaledW = 0;
         _lastScaledH = 0;
         _animationClock.Restart();
@@ -495,7 +494,6 @@ public partial class PlayStage
         _activeLanguageCode = state.Summary.LanguageCode;
         _inputText = string.Empty;
         _oneCharText = string.Empty;
-        _hoveredItemKey = null;
         if (state.IsButtonOnlyInput ||
             state.Summary.EngineStatus != EngineStepStatus.WaitingInput ||
             state.PendingInput?.Kind is not (InputRequestKind.IntValue or InputRequestKind.StringValue or InputRequestKind.OneInt or InputRequestKind.OneString))
@@ -508,7 +506,9 @@ public partial class PlayStage
         List<StageRenderItem> items = BuildRenderItems(state.Scene, state.VisibleLineTops);
         IReadOnlyDictionary<string, long>? dynamicVersions = state.Scene.DynamicAssetVersions ?? state.DynamicAssetVersions;
         await EnsureSceneAssetsLoadedAsync(sessionId, userId, items, dynamicVersions);
+        ResolveImageStyles(items, state.Scene.Viewport, _assetCache);
         _renderItems = items;
+        _sceneRenderVersion++;
 
         await SyncWebAudioAsync(sessionId, userId, state.Audio);
         ConfigurePendingTimeout(state.PendingInput);
