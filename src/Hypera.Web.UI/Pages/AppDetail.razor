@@ -10,6 +10,8 @@
 @inject IJSRuntime Js
 @inject NavigationManager Navigation
 
+<HyperaPageMeta Title="@(_app?.Title ?? (_loading ? (Ui.IsLocalSingleUser ? Ui.T("catalog.libraryTitle") : Ui.T("catalog.title")) : "404"))" />
+
 <div class="hypera-back-row">
     <a href="/" class="hypera-back-link">
         <MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" />
