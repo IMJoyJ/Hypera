@@ -48,7 +48,7 @@ public sealed class WebUiLocalesTests
 
             Assert.True(coreKeys.Count >= 300, $"Expected at least 300 core locale keys in {code}, got {coreKeys.Count}.");
             Assert.Equal(145, inputKeys.Count);
-            Assert.Equal(469, webKeys.Count);
+            Assert.Equal(470, webKeys.Count);
             coreKeysByLocale[code] = coreKeys;
             webKeysByLocale[code] = webKeys;
 
@@ -62,6 +62,7 @@ public sealed class WebUiLocalesTests
             Assert.Contains("a11y.moveUp", webKeys);
             Assert.Contains("plugins.enablePlugin", webKeys);
             Assert.Contains("player.volumeSlider", webKeys);
+            Assert.Contains("player.waiting", webKeys);
 
             foreach (string scrollKey in s_scrollInputKeys)
             {

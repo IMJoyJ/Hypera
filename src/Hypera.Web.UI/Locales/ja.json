@@ -181,6 +181,7 @@
   "player.send": "送信",
   "player.pressAnyKey": "任意のキーまたはクリックで続行",
   "player.clickToContinue": "クリックで続行",
+  "player.waiting": "しばらくお待ちください...",
   "player.timeoutRemaining": "残り {0} 秒",
   "player.completed": "終了しました。",
   "player.faulted": "実行エラー",

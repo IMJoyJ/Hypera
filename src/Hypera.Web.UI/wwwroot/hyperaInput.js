@@ -1589,7 +1589,8 @@
                     return;
                 }
 
-                if (s.state.pendingKind === "AnyKey" || s.state.pendingKind === "TimedWait") {
+                if (s.state.pendingKind === "AnyKey" ||
+                    (s.state.pendingKind === "TimedWait" && s.state.canSkipWithMessageSkip)) {
                     if (modern) {
                         if (!ev.repeat && matchesKb("Confirm", ev, code)) {
                             ev.preventDefault();
@@ -2232,7 +2233,8 @@
                 if (!suppressBare && findGpJustPressed("Confirm", unconsumedMask, availablePressed, false, false)) {
                     if (s.state.pendingKind === "MouseClick") {
                         invoke("OnClickLogicalPointAsync", Math.round(s.cursorX), Math.round(s.cursorY), 1);
-                    } else {
+                    } else if (s.state.pendingKind === "AnyKey" ||
+                        (s.state.pendingKind === "TimedWait" && s.state.canSkipWithMessageSkip)) {
                         invoke("OnAdvanceWaitAsync", "");
                     }
                 }

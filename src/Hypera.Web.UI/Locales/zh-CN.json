@@ -181,6 +181,7 @@
   "player.send": "发送",
   "player.pressAnyKey": "按任意键或点击继续",
   "player.clickToContinue": "点击继续",
+  "player.waiting": "请稍候...",
   "player.timeoutRemaining": "剩余 {0} 秒",
   "player.completed": "运行结束。",
   "player.faulted": "运行出错",

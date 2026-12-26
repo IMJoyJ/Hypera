@@ -181,6 +181,7 @@
   "player.send": "Send",
   "player.pressAnyKey": "Press any key or click to continue",
   "player.clickToContinue": "Click to continue",
+  "player.waiting": "Please wait...",
   "player.timeoutRemaining": "{0}s left",
   "player.completed": "Session ended.",
   "player.faulted": "Runtime Error",

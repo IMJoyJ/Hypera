@@ -560,4 +560,55 @@ public sealed class WasmSessionAndProtocolTests
             afterStd.VisibleLines,
             l => l.PlainText.Contains("WSTD R0=77", StringComparison.Ordinal));
     }
+
+    [Fact]
+    public void WasmSession_NonSkippableTimedWait_IgnoresClickAndAdvancesOnTimeout()
+    {
+        const string erb = """
+            @SYSTEM_TITLE
+            PRINTL BEFORE_WASM_TWAIT
+            TWAIT 5000, 1
+            PRINTL AFTER_WASM_TWAIT
+            QUIT
+            """;
+
+        using var ms = new MemoryStream();
+        Hypera.VirtualFs.HepPackageWriter.PackEntriesV2(
+            [
+                ("CSV/GameBase.csv", Encoding.UTF8.GetBytes("コード,775504\nバージョン,1000\nタイトル,NonSkippable TWAIT WASM\n")),
+                ("ERB/SYSTEM.ERB", Encoding.UTF8.GetBytes(erb)),
+            ],
+            ms);
+
+        using var registry = new WasmSessionRegistry();
+        WasmMountResultDto mounted = registry.MountHepBytes(ms.ToArray(), new WasmMountOptionsDto(RandomSeed: 42));
+        Assert.Equal("WaitingInput", mounted.EngineStatus);
+
+        WasmRenderStateDto initial = registry.CaptureRenderState(mounted.SessionId);
+        Assert.Equal("WaitingInput", initial.EngineStatus);
+        Assert.Equal("TimedWait", initial.PendingInput?.Kind);
+        Assert.False(initial.PendingInput?.CanSkipWithMessageSkip);
+
+        WasmHitTestResultDto hit = registry.HitTestAndClick(
+            mounted.SessionId,
+            100f,
+            100f,
+            mouseButton: Hypera.Runtime.InputHitTestSlots.MouseButtonLeft,
+            submitIfInteractive: true);
+        Assert.False(hit.InputSubmitted);
+
+        WasmRenderStateDto afterClick = registry.CaptureRenderState(mounted.SessionId);
+        Assert.Equal("WaitingInput", afterClick.EngineStatus);
+        Assert.Equal(initial.PendingInput?.GenerationId, afterClick.PendingInput?.GenerationId);
+
+        WasmStepResultDto afterTimeout = registry.SubmitInput(
+            mounted.SessionId,
+            new WasmSubmitInputRequestDto(IsTimeout: true));
+        Assert.Equal("Completed", afterTimeout.EngineStatus);
+
+        WasmRenderStateDto finalState = registry.CaptureRenderState(mounted.SessionId);
+        Assert.Contains(
+            finalState.VisibleLines,
+            l => l.PlainText.Contains("AFTER_WASM_TWAIT", StringComparison.Ordinal));
+    }
 }

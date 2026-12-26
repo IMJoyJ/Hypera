@@ -50,6 +50,7 @@ public partial class PlayStage
     private bool _lastPushedStateOskOpen;
     private bool _lastPushedStateIsButtonOnly;
     private bool _lastPushedStateMouseExtended;
+    private bool _lastPushedStateCanSkipWithMessageSkip;
     private bool _lastPushedStateCanUndo;
     private bool _lastPushedStateFullscreen;
     private int _lastPushedStateMaxScroll = -1;
@@ -215,6 +216,7 @@ public partial class PlayStage
         bool oskOpen = IsOskOpen;
         bool isButtonOnly = rs.IsButtonOnlyInput;
         bool mouseExtended = rs.PendingInput?.MouseExtended == true;
+        bool canSkipWithMessageSkip = rs.PendingInput?.CanSkipWithMessageSkip == true;
         bool canUndo = rs.Summary.CanUndo;
         bool isFs = Ui.IsFullscreen;
         int maxScroll = rs.MaxScrollOffsetLines;
@@ -231,6 +233,7 @@ public partial class PlayStage
             || oskOpen != _lastPushedStateOskOpen
             || isButtonOnly != _lastPushedStateIsButtonOnly
             || mouseExtended != _lastPushedStateMouseExtended
+            || canSkipWithMessageSkip != _lastPushedStateCanSkipWithMessageSkip
             || canUndo != _lastPushedStateCanUndo
             || isFs != _lastPushedStateFullscreen
             || maxScroll != _lastPushedStateMaxScroll;
@@ -259,6 +262,7 @@ public partial class PlayStage
         _lastPushedStateOskOpen = oskOpen;
         _lastPushedStateIsButtonOnly = isButtonOnly;
         _lastPushedStateMouseExtended = mouseExtended;
+        _lastPushedStateCanSkipWithMessageSkip = canSkipWithMessageSkip;
         _lastPushedStateCanUndo = canUndo;
         _lastPushedStateFullscreen = isFs;
         _lastPushedStateMaxScroll = maxScroll;
@@ -279,7 +283,7 @@ public partial class PlayStage
             PendingKind: rs.PendingInput?.Kind.ToString(),
             GenerationId: inputGen,
             HasTimeout: rs.PendingInput?.TimeoutMilliseconds is > 0,
-            CanSkipWithMessageSkip: rs.PendingInput?.CanSkipWithMessageSkip == true,
+            CanSkipWithMessageSkip: canSkipWithMessageSkip,
             IsButtonOnly: isButtonOnly,
             MouseExtended: mouseExtended,
             IsTimeoutRefresh: timeoutRefresh,
@@ -1021,7 +1025,8 @@ public partial class PlayStage
             return;
         }
 
-        if (pending.Kind is InputRequestKind.AnyKey or InputRequestKind.TimedWait)
+        if (pending.Kind == InputRequestKind.AnyKey ||
+            (pending.Kind == InputRequestKind.TimedWait && pending.CanSkipWithMessageSkip))
         {
             _userSubmittedSinceLastPrompt = true;
             _lastSubmitWasTimeout = false;

@@ -641,17 +641,28 @@
             }
             else if (pending is not null)
             {
-                <MudText Typo="Typo.caption" Color="Color.Secondary">
-                    @(pending.Kind == InputRequestKind.MouseClick ? Ui.T("player.clickToContinue") : Ui.T("player.pressAnyKey"))
-                </MudText>
-                <MudSpacer />
-                <MudButton Variant="Variant.Text"
-                           Color="Color.Primary"
-                           Size="Size.Small"
-                           Disabled="@_busy"
-                           OnClick="@ContinuePromptAsync">
-                    @Ui.T("player.continue")
-                </MudButton>
+                bool isNonSkippableTimedWait = pending.Kind == InputRequestKind.TimedWait && !pending.CanSkipWithMessageSkip;
+                if (isNonSkippableTimedWait)
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @Ui.T("player.waiting")
+                    </MudText>
+                    <MudSpacer />
+                }
+                else
+                {
+                    <MudText Typo="Typo.caption" Color="Color.Secondary">
+                        @(pending.Kind == InputRequestKind.MouseClick ? Ui.T("player.clickToContinue") : Ui.T("player.pressAnyKey"))
+                    </MudText>
+                    <MudSpacer />
+                    <MudButton Variant="Variant.Text"
+                               Color="Color.Primary"
+                               Size="Size.Small"
+                               Disabled="@_busy"
+                               OnClick="@ContinuePromptAsync">
+                        @Ui.T("player.continue")
+                    </MudButton>
+                }
             }
 
             @if (ShowNavBadge)

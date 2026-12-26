@@ -847,7 +847,8 @@ public sealed partial class WasmRuntimeSession : IDisposable
                 HitTest: mouseSlots);
         }
 
-        if (pending.Kind is InputRequestKind.AnyKey or InputRequestKind.TimedWait)
+        if (pending.Kind == InputRequestKind.AnyKey ||
+            (pending.Kind == InputRequestKind.TimedWait && pending.CanSkipWithMessageSkip))
         {
             return new InputResponse(
                 GenerationId: pending.GenerationId,
@@ -855,6 +856,11 @@ public sealed partial class WasmRuntimeSession : IDisposable
                 IntValue: hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : 0L,
                 StringValue: string.Empty,
                 HitTest: mouseSlots);
+        }
+
+        if (pending.Kind == InputRequestKind.TimedWait)
+        {
+            return null;
         }
 
         bool allowedButton = normalizedButton == InputHitTestSlots.MouseButtonLeft ||
