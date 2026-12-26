@@ -1,0 +1,135 @@
+@using Hypera.Web.UI.Pages
+
+@{
+    CaptureRenderedSnapshot();
+}
+
+@foreach (PlayStage.StageRenderItem item in Items)
+{
+    switch (item.Kind)
+    {
+        case PlayStage.StageItemKind.Image:
+        {
+            bool isHovered = _hoveredItemKey == item.Key && !string.IsNullOrEmpty(item.HoverAssetKey);
+            string? src = isHovered ? item.ResolvedHoverAssetUrl : item.ResolvedAssetUrl;
+            string imgStyle = isHovered ? (item.HoverInlineStyle ?? item.InlineStyle) : item.InlineStyle;
+
+            if (!string.IsNullOrEmpty(src))
+            {
+                <img @key="item.Key"
+                     class="@item.CssClass"
+                     src="@src"
+                     style="@imgStyle"
+                     title="@item.Tooltip"
+                     alt=""
+                     @onmouseenter="@(() => OnItemHover(item, true))"
+                     @onmouseleave="@(() => OnItemHover(item, false))" />
+            }
+
+            break;
+        }
+
+        case PlayStage.StageItemKind.Shape:
+            if (item.Button is { IsButton: true })
+            {
+                <div @key="item.Key"
+                     class="@item.CssClass"
+                     style="@item.InlineStyle"
+                     title="@item.Tooltip"
+                     @onclick="@(e => HandleButtonClickAsync(item, e))"
+                     @onclick:stopPropagation="true"></div>
+            }
+            else
+            {
+                <div @key="item.Key"
+                     class="@item.CssClass"
+                     style="@item.InlineStyle"
+                     title="@item.Tooltip"></div>
+            }
+
+            break;
+
+        case PlayStage.StageItemKind.DivBox:
+            <div @key="item.Key"
+                 class="@item.CssClass"
+                 style="@item.InlineStyle"></div>
+            break;
+
+        case PlayStage.StageItemKind.Text:
+            <span @key="item.Key"
+                  class="@item.CssClass"
+                  style="@item.InlineStyle"
+                  title="@item.Tooltip">@item.Text</span>
+            break;
+
+        case PlayStage.StageItemKind.Button:
+            <span @key="item.Key"
+                  class="@item.CssClass"
+                  style="@item.InlineStyle"
+                  title="@item.Tooltip"
+                  @onclick="@(e => HandleButtonClickAsync(item, e))"
+                  @onclick:stopPropagation="true">@item.Text</span>
+            break;
+    }
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public IReadOnlyList<PlayStage.StageRenderItem> Items { get; set; } = [];
+
+    [Parameter]
+    public LogicalViewport Viewport { get; set; }
+
+    [Parameter]
+    public long SceneRenderVersion { get; set; }
+
+    [Parameter]
+    public EventCallback<StageButtonClickEvent> OnButtonClick { get; set; }
+
+    private IReadOnlyList<PlayStage.StageRenderItem>? _lastItems;
+    private IReadOnlyList<PlayStage.StageRenderItem>? _lastRenderedItems;
+    private string? _hoveredItemKey;
+    private long _lastRenderedVersion = -1;
+    private LogicalViewport? _lastRenderedViewport;
+    private string? _lastRenderedHoveredItemKey;
+
+    protected override void OnParametersSet()
+    {
+        if (!ReferenceEquals(_lastItems, Items))
+        {
+            _lastItems = Items;
+            _hoveredItemKey = null;
+        }
+    }
+
+    protected override bool ShouldRender() =>
+        _lastRenderedVersion != SceneRenderVersion
+        || _lastRenderedViewport != Viewport
+        || !ReferenceEquals(_lastRenderedItems, Items)
+        || !string.Equals(_lastRenderedHoveredItemKey, _hoveredItemKey, StringComparison.Ordinal);
+
+    private void CaptureRenderedSnapshot()
+    {
+        _lastRenderedVersion = SceneRenderVersion;
+        _lastRenderedViewport = Viewport;
+        _lastRenderedItems = Items;
+        _lastRenderedHoveredItemKey = _hoveredItemKey;
+    }
+
+    private void OnItemHover(PlayStage.StageRenderItem item, bool entering)
+    {
+        if (string.IsNullOrEmpty(item.HoverAssetKey))
+        {
+            return;
+        }
+
+        _hoveredItemKey = entering ? item.Key : (_hoveredItemKey == item.Key ? null : _hoveredItemKey);
+    }
+
+    private Task HandleButtonClickAsync(PlayStage.StageRenderItem item, MouseEventArgs e) =>
+        OnButtonClick.InvokeAsync(new StageButtonClickEvent(item, e));
+
+    public readonly record struct StageButtonClickEvent(
+        PlayStage.StageRenderItem Item,
+        MouseEventArgs MouseEvent);
+}
