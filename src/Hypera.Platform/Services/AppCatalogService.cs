@@ -496,11 +496,6 @@ public sealed class AppCatalogService : IAppCatalogService
         Guid appId,
         CancellationToken cancellationToken = default)
     {
-        if (_sessionManager is not null)
-        {
-            await _sessionManager.StopSessionsForAppAsync(appId, cancellationToken).ConfigureAwait(false);
-        }
-
         List<string> candidateStoragePaths = [];
         await _versionChainGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -522,6 +517,11 @@ public sealed class AppCatalogService : IAppCatalogService
             if (!isAdmin && (app.IsPublicPool || app.CreatedByUserId != actorUserId))
             {
                 throw new UnauthorizedAccessException("Only an administrator can delete this app.");
+            }
+
+            if (_sessionManager is not null)
+            {
+                await _sessionManager.StopSessionsForAppAsync(appId, cancellationToken).ConfigureAwait(false);
             }
 
             List<GameLanguageSubmission> subs = await db.GameLanguageSubmissions
