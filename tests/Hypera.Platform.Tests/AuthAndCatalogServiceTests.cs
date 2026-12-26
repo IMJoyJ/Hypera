@@ -581,6 +581,113 @@ public sealed class AuthAndCatalogServiceTests
         }
     }
 
+    [Fact]
+    public async Task AuthHttpEndpoints_ForwardedHeaders_FailsClosedOnInvalidProxiesOrExplicitDisable()
+    {
+        // 1. Unparseable/typo KnownProxies and KnownNetworks must fail closed (ignore X-Forwarded-For even when Enabled=true)
+        await using (var invalidProxyFactory = new IsolatedAuthServerFactory(
+            new Dictionary<string, string?>
+            {
+                ["Hypera:AuthRateLimitPermitLimit"] = "2",
+                ["Hypera:AuthRateLimitWindowSeconds"] = "60",
+                ["Hypera:ForwardedHeaders:Enabled"] = "true",
+                ["Hypera:ForwardedHeaders:KnownProxies:0"] = "not-an-ip",
+                ["Hypera:ForwardedHeaders:KnownNetworks:0"] = "bad-cidr",
+            },
+            enableTestPeerIpHeader: true))
+        {
+            using HttpClient client = invalidProxyFactory.CreateCookieClient();
+            for (int i = 0; i < 2; i++)
+            {
+                using HttpResponseMessage resp = await PostJsonWithProxyHeadersAsync(
+                    client,
+                    "/api/auth/register",
+                    peerIp: "10.0.0.9",
+                    forwardedFor: $"198.51.100.{i + 10}");
+                Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            }
+
+            using HttpResponseMessage spoofedResp = await PostJsonWithProxyHeadersAsync(
+                client,
+                "/api/auth/register",
+                peerIp: "10.0.0.9",
+                forwardedFor: "198.51.100.99");
+            Assert.Equal(HttpStatusCode.TooManyRequests, spoofedResp.StatusCode);
+        }
+
+        // 2. Explicit Enabled=false must override configured KnownProxies
+        await using (var disabledFactory = new IsolatedAuthServerFactory(
+            new Dictionary<string, string?>
+            {
+                ["Hypera:AuthRateLimitPermitLimit"] = "2",
+                ["Hypera:AuthRateLimitWindowSeconds"] = "60",
+                ["Hypera:ForwardedHeaders:Enabled"] = "false",
+                ["Hypera:ForwardedHeaders:KnownProxies:0"] = "10.0.0.5",
+            },
+            enableTestPeerIpHeader: true))
+        {
+            using HttpClient client = disabledFactory.CreateCookieClient();
+            for (int i = 0; i < 2; i++)
+            {
+                using HttpResponseMessage resp = await PostJsonWithProxyHeadersAsync(
+                    client,
+                    "/api/auth/register",
+                    peerIp: "10.0.0.5",
+                    forwardedFor: $"198.51.100.{i + 20}");
+                Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            }
+
+            using HttpResponseMessage ignoredResp = await PostJsonWithProxyHeadersAsync(
+                client,
+                "/api/auth/register",
+                peerIp: "10.0.0.5",
+                forwardedFor: "198.51.100.88");
+            Assert.Equal(HttpStatusCode.TooManyRequests, ignoredResp.StatusCode);
+        }
+
+        // 3. Enabled=true with no overrides trusts only loopback (127.0.0.1), not arbitrary peers
+        await using (var loopbackOnlyFactory = new IsolatedAuthServerFactory(
+            new Dictionary<string, string?>
+            {
+                ["Hypera:AuthRateLimitPermitLimit"] = "2",
+                ["Hypera:AuthRateLimitWindowSeconds"] = "60",
+                ["Hypera:ForwardedHeaders:Enabled"] = "true",
+            },
+            enableTestPeerIpHeader: true))
+        {
+            using HttpClient client = loopbackOnlyFactory.CreateCookieClient();
+
+            // Non-loopback peer cannot spoof X-Forwarded-For
+            for (int i = 0; i < 2; i++)
+            {
+                using HttpResponseMessage resp = await PostJsonWithProxyHeadersAsync(
+                    client,
+                    "/api/auth/register",
+                    peerIp: "10.0.0.7",
+                    forwardedFor: $"203.0.113.{i + 30}");
+                Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            }
+
+            using HttpResponseMessage nonLoopbackSpoofResp = await PostJsonWithProxyHeadersAsync(
+                client,
+                "/api/auth/register",
+                peerIp: "10.0.0.7",
+                forwardedFor: "203.0.113.99");
+            Assert.Equal(HttpStatusCode.TooManyRequests, nonLoopbackSpoofResp.StatusCode);
+
+            // Loopback peer 127.0.0.1 IS trusted to forward distinct client IPs
+            for (int i = 0; i < 3; i++)
+            {
+                using HttpResponseMessage resp = await PostJsonWithProxyHeadersAsync(
+                    client,
+                    "/api/auth/register",
+                    peerIp: "127.0.0.1",
+                    forwardedFor: $"203.0.113.{i + 50}");
+                Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            }
+        }
+    }
+
     private static Task<HttpResponseMessage> PostJsonWithProxyHeadersAsync(
         HttpClient client,
         string path,

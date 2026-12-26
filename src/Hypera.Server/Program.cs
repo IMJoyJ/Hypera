@@ -163,48 +163,66 @@ builder.Services.AddAuthorization();
 builder.Services.Configure<ForwardedHeadersOptions>(options =>
 {
     IConfigurationSection forwardedSection = builder.Configuration.GetSection("Hypera:ForwardedHeaders");
-    bool enabled = forwardedSection.GetValue("Enabled", false);
+    bool? explicitEnabled = forwardedSection.GetValue<bool?>("Enabled");
     string[]? knownProxies = forwardedSection.GetSection("KnownProxies").Get<string[]>();
     string[]? knownNetworks = forwardedSection.GetSection("KnownNetworks").Get<string[]>();
     bool hasExplicitProxiesOrNetworks =
         (knownProxies is { Length: > 0 }) || (knownNetworks is { Length: > 0 });
 
-    if (!enabled && !hasExplicitProxiesOrNetworks)
+    if (explicitEnabled == false || (explicitEnabled is null && !hasExplicitProxiesOrNetworks))
     {
         options.ForwardedHeaders = ForwardedHeaders.None;
         return;
     }
 
-    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
-    options.ForwardLimit = Math.Clamp(forwardedSection.GetValue("ForwardLimit", 1), 1, 16);
-
     if (hasExplicitProxiesOrNetworks)
     {
-        options.KnownProxies.Clear();
-        options.KnownIPNetworks.Clear();
-
+        var parsedProxies = new List<IPAddress>();
         if (knownProxies is not null)
         {
             foreach (string entry in knownProxies)
             {
                 if (IPAddress.TryParse(entry?.Trim(), out IPAddress? proxyIp))
                 {
-                    options.KnownProxies.Add(proxyIp);
+                    parsedProxies.Add(proxyIp);
                 }
             }
         }
 
+        var parsedNetworks = new List<System.Net.IPNetwork>();
         if (knownNetworks is not null)
         {
             foreach (string entry in knownNetworks)
             {
                 if (System.Net.IPNetwork.TryParse(entry?.Trim(), out System.Net.IPNetwork network))
                 {
-                    options.KnownIPNetworks.Add(network);
+                    parsedNetworks.Add(network);
                 }
             }
         }
+
+        if (parsedProxies.Count == 0 && parsedNetworks.Count == 0)
+        {
+            options.ForwardedHeaders = ForwardedHeaders.None;
+            return;
+        }
+
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+
+        foreach (IPAddress proxyIp in parsedProxies)
+        {
+            options.KnownProxies.Add(proxyIp);
+        }
+
+        foreach (System.Net.IPNetwork network in parsedNetworks)
+        {
+            options.KnownIPNetworks.Add(network);
+        }
     }
+
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = Math.Clamp(forwardedSection.GetValue("ForwardLimit", 1), 1, 16);
 });
 
 builder.Services.AddRateLimiter(options =>
