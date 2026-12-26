@@ -11,6 +11,35 @@ namespace Hypera.Web.UI.Pages;
 
 public partial class PlayStage
 {
+    private static readonly int[] s_timeoutAnnouncementThresholdsSeconds = [60, 30, 15, 10, 5, 3, 2, 1];
+    private static readonly TimeSpan s_timeoutAnnouncementThrottle = TimeSpan.FromMilliseconds(900);
+
+    internal static bool TrySelectTimeoutAnnouncementSeconds(
+        double totalSeconds,
+        double remainingSeconds,
+        ref int lastAnnouncedThresholdSeconds,
+        out int thresholdSeconds)
+    {
+        int selected = -1;
+        foreach (int threshold in s_timeoutAnnouncementThresholdsSeconds)
+        {
+            if (threshold <= totalSeconds && remainingSeconds <= threshold)
+            {
+                selected = threshold;
+            }
+        }
+
+        if (selected > 0 && selected < lastAnnouncedThresholdSeconds)
+        {
+            lastAnnouncedThresholdSeconds = selected;
+            thresholdSeconds = selected;
+            return true;
+        }
+
+        thresholdSeconds = 0;
+        return false;
+    }
+
     private void ConfigurePendingTimeout(InputRequest? pending)
     {
         if (pending is null || !pending.TimeoutMilliseconds.HasValue || pending.TimeoutMilliseconds.Value <= 0)
@@ -27,7 +56,8 @@ public partial class PlayStage
         CancelTimeout();
         _timeoutGenId = pending.GenerationId;
         long totalMs = pending.TimeoutMilliseconds.Value;
-        _remainingSeconds = totalMs / 1000.0;
+        double totalSeconds = totalMs / 1000.0;
+        _remainingSeconds = totalSeconds;
         bool showBadge = pending.Kind != InputRequestKind.TimedWait || totalMs >= 1000;
         _showTimeoutBadge = showBadge;
         _timeoutCts = new CancellationTokenSource();
@@ -53,6 +83,7 @@ public partial class PlayStage
 
                 var sw = Stopwatch.StartNew();
                 int lastDisplayedTenths = (int)Math.Ceiling(totalMs / 100.0);
+                int lastAnnouncedThresholdSeconds = int.MaxValue;
                 while (true)
                 {
                     long leftMs = totalMs - sw.ElapsedMilliseconds;
@@ -68,7 +99,17 @@ public partial class PlayStage
                         break;
                     }
 
-                    _remainingSeconds = leftMs / 1000.0;
+                    double remainingSeconds = leftMs / 1000.0;
+                    _remainingSeconds = remainingSeconds;
+                    if (!ct.IsCancellationRequested &&
+                        TrySelectTimeoutAnnouncementSeconds(totalSeconds, remainingSeconds, ref lastAnnouncedThresholdSeconds, out int thresholdSeconds))
+                    {
+                        LiveAnnouncer.AnnouncePolite(
+                            Ui.T("player.timeoutRemaining", thresholdSeconds.ToString(CultureInfo.InvariantCulture)),
+                            throttle: s_timeoutAnnouncementThrottle,
+                            throttleKey: "playstage.timeout");
+                    }
+
                     int tenths = (int)Math.Ceiling(leftMs / 100.0);
                     if (tenths != lastDisplayedTenths)
                     {
