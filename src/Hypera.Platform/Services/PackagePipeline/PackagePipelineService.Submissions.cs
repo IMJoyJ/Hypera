@@ -99,7 +99,11 @@ public sealed partial class PackagePipelineService
                 throw new InvalidDataException("Uploaded .zip archive cannot be empty.");
             }
 
-            scannedBinaries = InspectZipAndScanBinaries(sourceFullPath, submissionId, scanBinaries);
+            scannedBinaries = InspectZipAndScanBinaries(
+                sourceFullPath,
+                submissionId,
+                scanBinaries,
+                _softLimitApprovals.CreateHepReadOptions());
         }
         catch
         {
@@ -334,7 +338,12 @@ public sealed partial class PackagePipelineService
                     throw new InvalidDataException("Selected .zip archive cannot be empty.");
                 }
 
-                scannedBinaries = InspectZipAndScanBinaries(sourceFullPath, submissionId, scanBinaries);
+                scannedBinaries = InspectZipAndScanBinaries(
+                    sourceFullPath,
+                    submissionId,
+                    scanBinaries,
+                    _softLimitApprovals.CreateHepReadOptions(),
+                    packagePath: fullFilePath);
             }
             catch
             {

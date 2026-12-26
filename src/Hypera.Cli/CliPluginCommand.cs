@@ -1522,7 +1522,7 @@ internal static class CliPluginCommand
 
         if (ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
         {
-            return new ZipArchiveVfs(fullPath);
+            return new ZipArchiveVfs(fullPath, options: hepReadOptions);
         }
 
         if (ext.Equals(".heb", StringComparison.OrdinalIgnoreCase))

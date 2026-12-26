@@ -127,7 +127,11 @@ public sealed partial class WasmRuntimeSession : IDisposable
     {
         ArgumentNullException.ThrowIfNull(zipStream);
         WasmSessionOptions opts = options ?? new WasmSessionOptions();
-        var vfs = new ZipArchiveVfs(zipStream, rootDescription, leaveOpen);
+        var vfs = new ZipArchiveVfs(
+            zipStream,
+            rootDescription,
+            leaveOpen,
+            options: BuildHepReadOptions(opts));
         try
         {
             return OpenVfs(vfs, ownsVfs: true, opts);
