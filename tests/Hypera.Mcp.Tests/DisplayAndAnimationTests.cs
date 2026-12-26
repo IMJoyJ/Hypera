@@ -301,7 +301,7 @@ public sealed class DisplayAndAnimationTests
             GCLEAR 5, 0xFF336699
             SPRITECREATE "dyn_card", 5
             HTML_PRINT "<img src='hero_icon' width='32px' height='32px'> <button value='7'><img src='dyn_card' width='64px' height='48px'></button>"
-            CBGSETBUTTONSPRITE 77, "dyn_card", "dyn_card", 10, 20, 0, "Card Button"
+            CBGSETBUTTONSPRITE 77, "dyn_card", "dyn_card", 10, 20, -1, "Card Button"
             SETBGIMAGE hero_icon, 5, 100
             PRINTL INITIAL_LINE
             FOR LOCAL, 0, 46
@@ -331,7 +331,7 @@ public sealed class DisplayAndAnimationTests
         Assert.False(boot.ScreenRedrawn);
         Assert.Contains("[IMG src=\"hero_icon\" 32x32 -> resources/hero.png]", boot.FormattedOutput);
         Assert.Contains("[IMG_BTN value=7 src=\"dyn_card\" 64x48 -> G:5]", boot.FormattedOutput);
-        Assert.Contains("[CBG_BTN value=77 pos=(10,20) depth=0 src=\"dyn_card\" tooltip=\"Card Button\"]", boot.FormattedOutput);
+        Assert.Contains("[CBG_BTN value=77 pos=(10,20) depth=-1 src=\"dyn_card\" tooltip=\"Card Button\"]", boot.FormattedOutput);
         Assert.Contains("[BG] hero_icon", boot.FormattedOutput);
         // 46 regular buttons (0..45) + button 77 (CBG) = 47 total -> capped at 40 in turn footer!
         Assert.Contains("more, call get_screen)", boot.FormattedOutput);

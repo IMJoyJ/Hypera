@@ -304,7 +304,7 @@ public sealed class PlayStageSceneSurfaceTests
                 LOCAL = GCREATE(2, 64, 48)
                 LOCAL = GCLEAR(2, 0xFF445566)
                 LOCAL = SPRITECREATE("HOVER_SPR", 2, 0, 0, 64, 48)
-                LOCAL = CBGSETBUTTONSPRITE(10, "NORMAL_SPR", "HOVER_SPR", 10, 20, 0)
+                LOCAL = CBGSETBUTTONSPRITE(10, "NORMAL_SPR", "HOVER_SPR", 10, 20, -1)
                 PRINTL HOVER_READY
                 INPUT
                 QUIT
