@@ -43,6 +43,8 @@
                 <button type="button"
                         tabindex="-1"
                         class="@(Session.RomajiMode ? "hypera-osk-tab hypera-osk-tab-toggle-on" : "hypera-osk-tab")"
+                        aria-label="@Ui.T("settings.input.osk.romajiToggle")"
+                        aria-pressed="@Session.RomajiMode"
                         title="@Ui.T("settings.input.osk.romajiToggle")"
                         @onmousedown:preventDefault="true"
                         @onclick="@(() => OnToggleRomaji.InvokeAsync())">
@@ -53,10 +55,11 @@
             <button type="button"
                     tabindex="-1"
                     class="hypera-osk-close"
+                    aria-label="@Ui.T("settings.input.osk.close")"
                     title="@Ui.T("settings.input.osk.close")"
                     @onmousedown:preventDefault="true"
                     @onclick="@(() => OnCloseRequested.InvokeAsync())">
-                ✕
+                <span aria-hidden="true">✕</span>
             </button>
         </div>
 
@@ -82,10 +85,11 @@
                                 tabindex="-1"
                                 class="hypera-osk-page-btn"
                                 disabled="@(Session.CandidatePageCount <= 1)"
+                                aria-label="@Ui.T("settings.input.osk.prevPage")"
                                 title="@Ui.T("settings.input.osk.prevPage")"
                                 @onmousedown:preventDefault="true"
                                 @onclick="@(() => OnPrevCandidatePage.InvokeAsync())">
-                            ‹
+                            <span aria-hidden="true">‹</span>
                         </button>
 
                         @for (int i = 0; i < Session.Candidates.Count; i++)
@@ -105,10 +109,11 @@
                                 tabindex="-1"
                                 class="hypera-osk-page-btn"
                                 disabled="@(Session.CandidatePageCount <= 1)"
+                                aria-label="@Ui.T("settings.input.osk.nextPage")"
                                 title="@Ui.T("settings.input.osk.nextPage")"
                                 @onmousedown:preventDefault="true"
                                 @onclick="@(() => OnNextCandidatePage.InvokeAsync())">
-                            ›
+                            <span aria-hidden="true">›</span>
                         </button>
 
                         @if (Session.CandidatePageCount > 0)
@@ -141,11 +146,13 @@
                         OskKey key = row[colIdx];
                         bool isFocused = !Session.InCandidateBar && rowIdx == Session.Row && colIdx == Session.Col;
                         string flexStyle = string.Create(CultureInfo.InvariantCulture, $"flex:{Math.Max(0.5f, key.Weight):0.##} 1 0%;");
+                        string? keyTooltip = GetKeyTooltip(key);
                         <button type="button"
                                 tabindex="-1"
                                 class="@BuildKeyClass(key, isFocused)"
                                 style="@flexStyle"
-                                title="@GetKeyTooltip(key)"
+                                aria-label="@keyTooltip"
+                                title="@keyTooltip"
                                 @onmousedown:preventDefault="true"
                                 @onclick="@(() => OnKeyClicked.InvokeAsync((rowIdx, colIdx)))">
                             @GetKeyLabel(key)

@@ -188,13 +188,14 @@
                         <MudText Typo="Typo.caption" Style="font-weight: 600;">
                             @Ui.T("settings.input.gamepad.analogDeadzone"): @_draft.AnalogDeadzone.ToString("0.00", CultureInfo.InvariantCulture)
                         </MudText>
-                        <MudSlider T="float"
-                                   @bind-Value="_draft.AnalogDeadzone"
-                                   Min="InputPreferences.MinAnalogDeadzone"
-                                   Max="InputPreferences.MaxAnalogDeadzone"
-                                   Step="0.01f"
-                                   Size="Size.Small"
-                                   Disabled="@(!_draft.GamepadEnabled)" />
+                        <HyperaLabeledSlider T="float"
+                                             AriaLabel="@Ui.T("settings.input.gamepad.analogDeadzone")"
+                                             @bind-Value="_draft.AnalogDeadzone"
+                                             Min="InputPreferences.MinAnalogDeadzone"
+                                             Max="InputPreferences.MaxAnalogDeadzone"
+                                             Step="0.01f"
+                                             Size="Size.Small"
+                                             Disabled="@(!_draft.GamepadEnabled)" />
                         <MudText Typo="Typo.caption" Color="Color.Secondary">
                             @Ui.T("settings.input.gamepad.analogDeadzoneHint", _draft.AnalogDeadzone.ToString("0.00", CultureInfo.InvariantCulture))
                         </MudText>
@@ -204,13 +205,14 @@
                         <MudText Typo="Typo.caption" Style="font-weight: 600;">
                             @Ui.T("settings.input.gamepad.virtualCursorSpeed"): @((int)MathF.Round(_draft.VirtualCursorSpeed))
                         </MudText>
-                        <MudSlider T="float"
-                                   @bind-Value="_draft.VirtualCursorSpeed"
-                                   Min="InputPreferences.MinVirtualCursorSpeed"
-                                   Max="InputPreferences.MaxVirtualCursorSpeed"
-                                   Step="25f"
-                                   Size="Size.Small"
-                                   Disabled="@(!_draft.GamepadEnabled)" />
+                        <HyperaLabeledSlider T="float"
+                                             AriaLabel="@Ui.T("settings.input.gamepad.virtualCursorSpeed")"
+                                             @bind-Value="_draft.VirtualCursorSpeed"
+                                             Min="InputPreferences.MinVirtualCursorSpeed"
+                                             Max="InputPreferences.MaxVirtualCursorSpeed"
+                                             Step="25f"
+                                             Size="Size.Small"
+                                             Disabled="@(!_draft.GamepadEnabled)" />
                         <MudText Typo="Typo.caption" Color="Color.Secondary">
                             @Ui.T("settings.input.gamepad.virtualCursorSpeedHint")
                         </MudText>
@@ -344,18 +346,20 @@
                                                 }
                                                 else
                                                 {
-                                                    <MudIconButton Icon="@Icons.Material.Filled.Add"
-                                                                   Size="Size.Small"
-                                                                   Style="padding: 2px;"
-                                                                   title="@Ui.T("settings.input.binding.add")"
-                                                                   OnClick="@(() => BeginKeyboardCaptureAsync(act))" />
+                                                    <HyperaIconButton Icon="@Icons.Material.Filled.Add"
+                                                                      Size="Size.Small"
+                                                                      Style="padding: 2px;"
+                                                                      AriaLabel="@Ui.T("settings.input.binding.add")"
+                                                                      TooltipText="@Ui.T("settings.input.binding.add")"
+                                                                      OnClick="@(() => BeginKeyboardCaptureAsync(act))" />
                                                     @if (kbList.Count > 0)
                                                     {
-                                                        <MudIconButton Icon="@Icons.Material.Filled.Clear"
-                                                                       Size="Size.Small"
-                                                                       Style="padding: 2px;"
-                                                                       title="@Ui.T("settings.input.binding.clear")"
-                                                                       OnClick="@(() => ClearKeyboardAction(act))" />
+                                                        <HyperaIconButton Icon="@Icons.Material.Filled.Clear"
+                                                                          Size="Size.Small"
+                                                                          Style="padding: 2px;"
+                                                                          AriaLabel="@Ui.T("settings.input.binding.clear")"
+                                                                          TooltipText="@Ui.T("settings.input.binding.clear")"
+                                                                          OnClick="@(() => ClearKeyboardAction(act))" />
                                                     }
                                                 }
                                             </div>
@@ -393,20 +397,22 @@
                                                 }
                                                 else
                                                 {
-                                                    <MudIconButton Icon="@Icons.Material.Filled.Add"
-                                                                   Size="Size.Small"
-                                                                   Style="padding: 2px;"
-                                                                   Disabled="@(!_draft.GamepadEnabled)"
-                                                                   title="@Ui.T("settings.input.binding.add")"
-                                                                   OnClick="@(() => BeginGamepadCaptureAsync(act))" />
+                                                    <HyperaIconButton Icon="@Icons.Material.Filled.Add"
+                                                                      Size="Size.Small"
+                                                                      Style="padding: 2px;"
+                                                                      Disabled="@(!_draft.GamepadEnabled)"
+                                                                      AriaLabel="@Ui.T("settings.input.binding.add")"
+                                                                      TooltipText="@Ui.T("settings.input.binding.add")"
+                                                                      OnClick="@(() => BeginGamepadCaptureAsync(act))" />
                                                     @if (gpList.Count > 0)
                                                     {
-                                                        <MudIconButton Icon="@Icons.Material.Filled.Clear"
-                                                                       Size="Size.Small"
-                                                                       Style="padding: 2px;"
-                                                                       Disabled="@(!_draft.GamepadEnabled)"
-                                                                       title="@Ui.T("settings.input.binding.clear")"
-                                                                       OnClick="@(() => ClearGamepadAction(act))" />
+                                                        <HyperaIconButton Icon="@Icons.Material.Filled.Clear"
+                                                                          Size="Size.Small"
+                                                                          Style="padding: 2px;"
+                                                                          Disabled="@(!_draft.GamepadEnabled)"
+                                                                          AriaLabel="@Ui.T("settings.input.binding.clear")"
+                                                                          TooltipText="@Ui.T("settings.input.binding.clear")"
+                                                                          OnClick="@(() => ClearGamepadAction(act))" />
                                                     }
                                                 }
                                             </div>

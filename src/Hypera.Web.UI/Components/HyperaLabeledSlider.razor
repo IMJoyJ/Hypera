@@ -1,0 +1,71 @@
+@using System.Numerics
+@typeparam T where T : struct, INumber<T>
+
+<label class="@WrapperClass" style="@Style">
+    <span style="position:absolute;width:1px;height:1px;padding:0;margin:-1px;overflow:hidden;clip:rect(0,0,0,0);white-space:nowrap;border:0;">@AriaLabel</span>
+    <MudSlider T="T"
+               Value="@Value"
+               ValueChanged="@ValueChanged"
+               Min="@Min"
+               Max="@Max"
+               Step="@Step"
+               Size="@Size"
+               Color="@Color"
+               Disabled="@Disabled"
+               @attributes="MergedAttributes" />
+</label>
+
+@code {
+    [Parameter, EditorRequired]
+    public string AriaLabel { get; set; } = string.Empty;
+
+    [Parameter]
+    public T Value { get; set; } = default!;
+
+    [Parameter]
+    public EventCallback<T> ValueChanged { get; set; }
+
+    [Parameter]
+    public T Min { get; set; } = default!;
+
+    [Parameter]
+    public T Max { get; set; } = default!;
+
+    [Parameter]
+    public T Step { get; set; } = T.One;
+
+    [Parameter]
+    public Size Size { get; set; } = Size.Small;
+
+    [Parameter]
+    public Color Color { get; set; } = Color.Primary;
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    [Parameter]
+    public string? Style { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)]
+    public Dictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private string WrapperClass => string.IsNullOrWhiteSpace(Class)
+        ? "d-block mud-width-full"
+        : $"d-block {Class}";
+
+    private IReadOnlyDictionary<string, object> MergedAttributes
+    {
+        get
+        {
+            var attrs = AdditionalAttributes is not null
+                ? new Dictionary<string, object>(AdditionalAttributes, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+
+            attrs["aria-label"] = AriaLabel;
+            return attrs;
+        }
+    }
+}

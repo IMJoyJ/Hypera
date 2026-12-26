@@ -459,5 +459,15 @@
   "plugins.saveOnly": "仅保存",
   "plugins.savedToast": "已保存插件配置。",
   "plugins.diagnosticsSection": "诊断与信任记录",
-  "plugins.bindingReportSection": "绑定与覆写报告"
+  "plugins.bindingReportSection": "绑定与覆写报告",
+  "a11y.moveUp": "上移",
+  "a11y.moveDown": "下移",
+  "a11y.remove": "移除",
+  "admin.toggleReputationStatus": "切换信任状态",
+  "plugins.enablePlugin": "启用 {0}",
+  "plugins.removePlugin": "移除插件",
+  "player.inputLabel": "游戏输入",
+  "player.volumeSlider": "主音量",
+  "replay.seekSlider": "回放时间轴",
+  "devtools.editValueAria": "{0} 的值"
 }

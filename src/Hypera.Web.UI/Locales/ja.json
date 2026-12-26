@@ -459,5 +459,15 @@
   "plugins.saveOnly": "保存のみ",
   "plugins.savedToast": "プラグイン設定を保存しました。",
   "plugins.diagnosticsSection": "診断・信頼メモ",
-  "plugins.bindingReportSection": "バインド・ラップレポート"
+  "plugins.bindingReportSection": "バインド・ラップレポート",
+  "a11y.moveUp": "上へ移動",
+  "a11y.moveDown": "下へ移動",
+  "a11y.remove": "削除",
+  "admin.toggleReputationStatus": "信頼状態を切り替え",
+  "plugins.enablePlugin": "{0} を有効化",
+  "plugins.removePlugin": "プラグインを削除",
+  "player.inputLabel": "ゲーム入力",
+  "player.volumeSlider": "マスター音量",
+  "replay.seekSlider": "リプレイタイムライン",
+  "devtools.editValueAria": "{0} の値"
 }

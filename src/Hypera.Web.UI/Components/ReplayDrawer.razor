@@ -115,13 +115,14 @@
                     _status.KeyframeCount.ToString(CultureInfo.InvariantCulture))
             </span>
 
-            <MudSlider T="int"
-                       Value="@_seekSliderValue"
-                       ValueChanged="@OnSeekSliderChangedAsync"
-                       Min="0"
-                       Max="@Math.Max(1, _status.TotalInputCount)"
-                       Disabled="@(_busy || _status.TotalInputCount <= 0)"
-                       Size="Size.Small" />
+            <HyperaLabeledSlider T="int"
+                                 AriaLabel="@Ui.T("replay.seekSlider")"
+                                 Value="@_seekSliderValue"
+                                 ValueChanged="@OnSeekSliderChangedAsync"
+                                 Min="0"
+                                 Max="@Math.Max(1, _status.TotalInputCount)"
+                                 Disabled="@(_busy || _status.TotalInputCount <= 0)"
+                                 Size="Size.Small" />
 
             <div class="d-flex flex-wrap align-center gap-2">
                 <MudButton Variant="Variant.Filled"

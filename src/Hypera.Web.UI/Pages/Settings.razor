@@ -66,19 +66,25 @@
                                     </span>
                                 </div>
                                 <div class="d-flex align-center gap-1">
-                                    <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward"
-                                                   Size="Size.Small"
-                                                   Disabled="@(index == 0)"
-                                                   OnClick="@(() => MoveLanguage(index, index - 1))" />
-                                    <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward"
-                                                   Size="Size.Small"
-                                                   Disabled="@(index == _knownLanguages.Count - 1)"
-                                                   OnClick="@(() => MoveLanguage(index, index + 1))" />
-                                    <MudIconButton Icon="@Icons.Material.Filled.Close"
-                                                   Size="Size.Small"
-                                                   Color="Color.Error"
-                                                   Disabled="@(_knownLanguages.Count <= 1)"
-                                                   OnClick="@(() => RemoveLanguage(index))" />
+                                    <HyperaIconButton Icon="@Icons.Material.Filled.ArrowUpward"
+                                                      Size="Size.Small"
+                                                      AriaLabel="@Ui.T("a11y.moveUp")"
+                                                      TooltipText="@Ui.T("a11y.moveUp")"
+                                                      Disabled="@(index == 0)"
+                                                      OnClick="@(() => MoveLanguage(index, index - 1))" />
+                                    <HyperaIconButton Icon="@Icons.Material.Filled.ArrowDownward"
+                                                      Size="Size.Small"
+                                                      AriaLabel="@Ui.T("a11y.moveDown")"
+                                                      TooltipText="@Ui.T("a11y.moveDown")"
+                                                      Disabled="@(index == _knownLanguages.Count - 1)"
+                                                      OnClick="@(() => MoveLanguage(index, index + 1))" />
+                                    <HyperaIconButton Icon="@Icons.Material.Filled.Close"
+                                                      Size="Size.Small"
+                                                      Color="Color.Error"
+                                                      AriaLabel="@Ui.T("a11y.remove")"
+                                                      TooltipText="@Ui.T("a11y.remove")"
+                                                      Disabled="@(_knownLanguages.Count <= 1)"
+                                                      OnClick="@(() => RemoveLanguage(index))" />
                                 </div>
                             </div>
                         }

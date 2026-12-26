@@ -14,10 +14,11 @@
             </span>
         </div>
 
-        <MudIconButton Icon="@Icons.Material.Filled.Refresh"
-                       Size="Size.Small"
-                       OnClick="@LoadFilesAsync"
-                       title="@Ui.T("app.refresh")" />
+        <HyperaIconButton Icon="@Icons.Material.Filled.Refresh"
+                          Size="Size.Small"
+                          AriaLabel="@Ui.T("app.refresh")"
+                          TooltipText="@Ui.T("app.refresh")"
+                          OnClick="@LoadFilesAsync" />
     </div>
 
     <div class="d-flex flex-wrap align-center gap-2">
@@ -103,18 +104,20 @@
                         <td>@FormatHelpers.FormatUtc(file.LastModifiedUtc)</td>
                         <td>
                             <div class="d-flex justify-end gap-1">
-                                <MudIconButton Icon="@Icons.Material.Filled.Download"
-                                               Size="Size.Small"
-                                               Color="Color.Primary"
-                                               title="@Ui.T("saves.download")"
-                                               Disabled="@_busy"
-                                               OnClick="@(() => DownloadSingleFileAsync(file))" />
-                                <MudIconButton Icon="@Icons.Material.Filled.Delete"
-                                               Size="Size.Small"
-                                               Color="Color.Error"
-                                               title="@Ui.T("app.delete")"
-                                               Disabled="@_busy"
-                                               OnClick="@(() => DeleteFileAsync(file))" />
+                                <HyperaIconButton Icon="@Icons.Material.Filled.Download"
+                                                  Size="Size.Small"
+                                                  Color="Color.Primary"
+                                                  AriaLabel="@Ui.T("saves.download")"
+                                                  TooltipText="@Ui.T("saves.download")"
+                                                  Disabled="@_busy"
+                                                  OnClick="@(() => DownloadSingleFileAsync(file))" />
+                                <HyperaIconButton Icon="@Icons.Material.Filled.Delete"
+                                                  Size="Size.Small"
+                                                  Color="Color.Error"
+                                                  AriaLabel="@Ui.T("app.delete")"
+                                                  TooltipText="@Ui.T("app.delete")"
+                                                  Disabled="@_busy"
+                                                  OnClick="@(() => DeleteFileAsync(file))" />
                             </div>
                         </td>
                     </tr>

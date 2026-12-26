@@ -28,7 +28,8 @@
                               Variant="Variant.Outlined"
                               Margin="Margin.Dense"
                               Immediate="true"
-                              Clearable="true" />
+                              Clearable="true"
+                              UserAttributes="@(new Dictionary<string, object> { ["aria-label"] = Ui.T("app.search") })" />
             </div>
 
             @if (_apps.Any(a => !IsAppPlayable(a)))
@@ -174,22 +175,22 @@ else if (_listView)
                 <div class="hypera-game-row-actions">
                     @if (Ui.IsAuthenticated)
                     {
-                        <MudTooltip Text="@Ui.T("saves.title")">
-                            <MudIconButton Icon="@Icons.Material.Filled.Save"
-                                           Size="Size.Small"
-                                           Color="Color.Secondary"
-                                           Href="@($"/apps/{app.Id}/saves")" />
-                        </MudTooltip>
+                        <HyperaIconButton Icon="@Icons.Material.Filled.Save"
+                                          Size="Size.Small"
+                                          Color="Color.Secondary"
+                                          AriaLabel="@Ui.T("saves.title")"
+                                          TooltipText="@Ui.T("saves.title")"
+                                          Href="@($"/apps/{app.Id}/saves")" />
                     }
 
                     @if (ClientWasm.IsAvailable && !ClientWasm.PreferClientWasmByDefault && playable && Ui.IsAuthenticated)
                     {
-                        <MudTooltip Text="@Ui.T("app.playWasmTooltip")">
-                            <MudIconButton Icon="@Icons.Material.Filled.Bolt"
-                                           Size="Size.Small"
-                                           Color="Color.Secondary"
-                                           OnClick="@(() => Navigation.NavigateTo(ClientWasm.BuildClientPlayUrl(app.Id), forceLoad: true))" />
-                        </MudTooltip>
+                        <HyperaIconButton Icon="@Icons.Material.Filled.Bolt"
+                                          Size="Size.Small"
+                                          Color="Color.Secondary"
+                                          AriaLabel="@Ui.T("app.playWasm")"
+                                          TooltipText="@Ui.T("app.playWasmTooltip")"
+                                          OnClick="@(() => Navigation.NavigateTo(ClientWasm.BuildClientPlayUrl(app.Id), forceLoad: true))" />
                     }
 
                     @if (ClientWasm.PreferClientWasmByDefault)
@@ -283,22 +284,22 @@ else
                     <div class="d-flex align-center gap-1">
                         @if (Ui.IsAuthenticated)
                         {
-                            <MudTooltip Text="@Ui.T("saves.title")">
-                                <MudIconButton Icon="@Icons.Material.Filled.Save"
-                                               Size="Size.Small"
-                                               Color="Color.Secondary"
-                                               Href="@($"/apps/{app.Id}/saves")" />
-                            </MudTooltip>
+                            <HyperaIconButton Icon="@Icons.Material.Filled.Save"
+                                              Size="Size.Small"
+                                              Color="Color.Secondary"
+                                              AriaLabel="@Ui.T("saves.title")"
+                                              TooltipText="@Ui.T("saves.title")"
+                                              Href="@($"/apps/{app.Id}/saves")" />
                         }
 
                         @if (ClientWasm.IsAvailable && !ClientWasm.PreferClientWasmByDefault && playable && Ui.IsAuthenticated)
                         {
-                            <MudTooltip Text="@Ui.T("app.playWasmTooltip")">
-                                <MudIconButton Icon="@Icons.Material.Filled.Bolt"
-                                               Size="Size.Small"
-                                               Color="Color.Secondary"
-                                               OnClick="@(() => Navigation.NavigateTo(ClientWasm.BuildClientPlayUrl(app.Id), forceLoad: true))" />
-                            </MudTooltip>
+                            <HyperaIconButton Icon="@Icons.Material.Filled.Bolt"
+                                              Size="Size.Small"
+                                              Color="Color.Secondary"
+                                              AriaLabel="@Ui.T("app.playWasm")"
+                                              TooltipText="@Ui.T("app.playWasmTooltip")"
+                                              OnClick="@(() => Navigation.NavigateTo(ClientWasm.BuildClientPlayUrl(app.Id), forceLoad: true))" />
                         }
 
                         @if (ClientWasm.PreferClientWasmByDefault)
