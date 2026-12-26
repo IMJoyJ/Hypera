@@ -15,6 +15,15 @@
             } catch (_) {
                 document.documentElement.dataset.theme = "dark";
             }
+            try {
+                var l = (localStorage.getItem("hypera.lang") || "").trim().replace(/_/g, "-");
+                if (l) {
+                    var lc = l.toLowerCase();
+                    document.documentElement.lang = lc === "zh-cn" ? "zh-CN" : (lc === "en" || lc === "ja" ? lc : (/^[a-z]{2,3}(-[a-z0-9]{2,8})*$/.test(lc) ? l : "ja"));
+                }
+            } catch (_) {
+                document.documentElement.lang = "ja";
+            }
         })();
     </script>
     <link rel="manifest" href="manifest.webmanifest" />

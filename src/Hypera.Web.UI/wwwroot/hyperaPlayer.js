@@ -517,11 +517,12 @@
         },
 
         focusElement(el) {
-            if (el && typeof el.focus === "function") {
+            const target = typeof el === "string" ? document.getElementById(el) : el;
+            if (target && typeof target.focus === "function") {
                 try {
-                    el.focus({ preventScroll: true });
+                    target.focus({ preventScroll: true });
                 } catch (_) {
-                    el.focus();
+                    target.focus();
                 }
             }
         },
@@ -540,6 +541,47 @@
             } catch (_) {
                 // Ignore storage quota / privacy restrictions
             }
+        },
+
+        setDocumentLang(localeCode) {
+            let normalized = "ja";
+            if (typeof localeCode === "string") {
+                const trimmed = localeCode.trim().replace(/_/g, "-");
+                if (trimmed) {
+                    const parts = trimmed.split("-").filter(Boolean);
+                    if (parts.length > 0 && /^[a-z]{2,3}$/i.test(parts[0])) {
+                        const formatted = parts.map((part, idx) => {
+                            if (idx === 0) {
+                                return part.toLowerCase();
+                            }
+                            if (part.length === 2 && /^[a-z]{2}$/i.test(part)) {
+                                return part.toUpperCase();
+                            }
+                            if (part.length === 4 && /^[a-z]{4}$/i.test(part)) {
+                                return part[0].toUpperCase() + part.slice(1).toLowerCase();
+                            }
+                            return part.toLowerCase();
+                        }).join("-");
+                        if (/^[a-z]{2,3}(-[A-Za-z0-9]{2,8})*$/.test(formatted)) {
+                            normalized = formatted;
+                        }
+                    }
+                }
+            }
+
+            try {
+                document.documentElement.lang = normalized;
+            } catch (_) {
+                // Ignore DOM access errors
+            }
+
+            try {
+                window.localStorage.setItem("hypera.lang", normalized);
+            } catch (_) {
+                // Ignore storage quota / privacy restrictions
+            }
+
+            return normalized;
         },
 
         setThemeAttribute(isDark) {
