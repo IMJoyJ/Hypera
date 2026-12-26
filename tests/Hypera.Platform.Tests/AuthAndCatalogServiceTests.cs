@@ -1,7 +1,15 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text.Json;
+using System.Text.RegularExpressions;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
 using Hypera.Platform.Services;
+using Microsoft.AspNetCore.Hosting;
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
 
@@ -201,5 +209,267 @@ public sealed class AuthAndCatalogServiceTests
 
         await ws.Pipeline.ApproveSubmissionAsync(admin.Id, forkCompiled.Id);
         Assert.Contains(await ws.Catalog.ListVisibleAppsAsync(null), a => a.Id == forkResult.App.Id);
+    }
+
+    [Fact]
+    public async Task RegisterAsync_RejectsPasswordsShorterThanEightChars_WhileLegacyShortPasswordCanStillAuthenticate()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+
+        AuthResult fourChar = await ws.Auth.RegisterAsync("short4", "abcd");
+        Assert.False(fourChar.Succeeded);
+        Assert.Equal("invalid_password", fourChar.ErrorCode);
+
+        AuthResult sevenChar = await ws.Auth.RegisterAsync("short7", "1234567");
+        Assert.False(sevenChar.Succeeded);
+        Assert.Equal("invalid_password", sevenChar.ErrorCode);
+
+        AuthResult eightChar = await ws.Auth.RegisterAsync("valid8", "12345678");
+        Assert.True(eightChar.Succeeded);
+        Assert.NotNull(eightChar.User);
+
+        // Existing legacy user with a 4-character password hash must still be able to authenticate.
+        await using (AsyncServiceScope scope = ws.Services.CreateAsyncScope())
+        {
+            HyperaDbContext db = scope.ServiceProvider.GetRequiredService<HyperaDbContext>();
+            var legacyUser = new AppUser
+            {
+                Id = Guid.NewGuid(),
+                Username = "legacy_user",
+                PasswordHash = AuthService.HashPassword("abcd"),
+                Role = UserRole.User,
+                IsDisabled = false,
+                UiLanguage = AppUser.DefaultLanguageCode,
+                VersionStrategy = VersionResolutionStrategy.KnownLanguagePriority,
+                CreatedAtUtc = DateTime.UtcNow,
+            };
+            legacyUser.SetKnownLanguages([AppUser.DefaultLanguageCode]);
+            db.Users.Add(legacyUser);
+            await db.SaveChangesAsync();
+        }
+
+        AuthResult legacyLogin = await ws.Auth.AuthenticateAsync("legacy_user", "abcd");
+        Assert.True(legacyLogin.Succeeded);
+        Assert.Equal("legacy_user", legacyLogin.User?.Username);
+    }
+
+    [Fact]
+    public async Task AuthenticateAsync_TracksFailedAttemptsPerUsername_LocksOutTemporarily_AndResetsAfterExpiryOrSuccess()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        IDbContextFactory<HyperaDbContext> dbFactory = ws.Services.GetRequiredService<IDbContextFactory<HyperaDbContext>>();
+        var auth = new AuthService(dbFactory, clock);
+
+        Assert.True((await auth.RegisterAsync("target_user", "StrongPass1!")).Succeeded);
+        Assert.True((await auth.RegisterAsync("other_user", "StrongPass2!")).Succeeded);
+
+        for (int i = 0; i < AuthService.MaxFailedLoginAttempts; i++)
+        {
+            AuthResult failed = await auth.AuthenticateAsync("target_user", "WrongPass!");
+            Assert.False(failed.Succeeded);
+            Assert.Equal("invalid_credentials", failed.ErrorCode);
+        }
+
+        // Subsequent attempt is locked out even with the correct password and different username casing.
+        AuthResult locked = await auth.AuthenticateAsync("TARGET_USER", "StrongPass1!");
+        Assert.False(locked.Succeeded);
+        Assert.Equal("account_locked", locked.ErrorCode);
+
+        // Other usernames remain unaffected by per-username lockout.
+        AuthResult otherLogin = await auth.AuthenticateAsync("other_user", "StrongPass2!");
+        Assert.True(otherLogin.Succeeded);
+
+        // After the temporary lockout window elapses, valid login succeeds and resets the failure counter.
+        clock.Advance(TimeSpan.FromSeconds(65));
+        AuthResult recovered = await auth.AuthenticateAsync("target_user", "StrongPass1!");
+        Assert.True(recovered.Succeeded);
+
+        // A single failed attempt after recovery does not immediately re-lock.
+        AuthResult oneFailure = await auth.AuthenticateAsync("target_user", "WrongPass!");
+        Assert.False(oneFailure.Succeeded);
+        Assert.Equal("invalid_credentials", oneFailure.ErrorCode);
+    }
+
+    [Fact]
+    public async Task AuthHttpEndpoints_EnforceLogoutMethodAndCsrf_PasswordMinimum_AndLoginThrottling()
+    {
+        await using var factory = new IsolatedAuthServerFactory();
+        using HttpClient client = factory.CreateCookieClient();
+
+        // 1. 4-character password registration must fail with HTTP 400
+        HttpResponseMessage weakRegResp = await client.PostAsJsonAsync(
+            "/api/auth/register",
+            new { username = "qauser", password = "abcd" });
+        Assert.Equal(HttpStatusCode.BadRequest, weakRegResp.StatusCode);
+        using (JsonDocument weakDoc = JsonDocument.Parse(await weakRegResp.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("invalid_password", weakDoc.RootElement.GetProperty("errorCode").GetString());
+        }
+
+        // Register a valid user so the client holds an authenticated Hypera.Auth session cookie
+        HttpResponseMessage validRegResp = await client.PostAsJsonAsync(
+            "/api/auth/register",
+            new { username = "validuser", password = "ValidPass123!" });
+        Assert.Equal(HttpStatusCode.OK, validRegResp.StatusCode);
+
+        // 2. GET /api/auth/logout must return HTTP 405 and must NOT clear Hypera.Auth
+        HttpResponseMessage getLogoutResp = await client.GetAsync("/api/auth/logout");
+        Assert.Equal(HttpStatusCode.MethodNotAllowed, getLogoutResp.StatusCode);
+        AssertDoesNotClearAuthCookie(getLogoutResp);
+
+        // 3. POST /api/auth/logout without a valid antiforgery token must be rejected (HTTP 400) and must NOT clear Hypera.Auth
+        using var emptyForm = new FormUrlEncodedContent([]);
+        HttpResponseMessage postLogoutNoToken = await client.PostAsync("/api/auth/logout", emptyForm);
+        Assert.Equal(HttpStatusCode.BadRequest, postLogoutNoToken.StatusCode);
+        AssertDoesNotClearAuthCookie(postLogoutNoToken);
+
+        HttpResponseMessage postLogoutJsonNoToken = await client.PostAsJsonAsync("/api/auth/logout", new { });
+        Assert.Equal(HttpStatusCode.BadRequest, postLogoutJsonNoToken.StatusCode);
+        AssertDoesNotClearAuthCookie(postLogoutJsonNoToken);
+
+        // 4. POST /api/auth/logout WITH a valid antiforgery token from MainLayout's <AntiforgeryToken /> must succeed
+        HttpResponseMessage homeResp = await client.GetAsync("/");
+        Assert.Equal(HttpStatusCode.OK, homeResp.StatusCode);
+        string homeHtml = await homeResp.Content.ReadAsStringAsync();
+        Match tokenMatch = Regex.Match(
+            homeHtml,
+            """name="__RequestVerificationToken"[^>]*value="([^"]+)""",
+            RegexOptions.IgnoreCase);
+        Assert.True(tokenMatch.Success, "Expected MainLayout to render a hidden __RequestVerificationToken input.");
+        string antiforgeryToken = WebUtility.HtmlDecode(tokenMatch.Groups[1].Value);
+
+        using var validLogoutForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["__RequestVerificationToken"] = antiforgeryToken,
+        });
+        HttpResponseMessage validLogoutResp = await client.PostAsync("/api/auth/logout", validLogoutForm);
+        Assert.Equal(HttpStatusCode.Redirect, validLogoutResp.StatusCode);
+        Assert.Equal("/login", validLogoutResp.Headers.Location?.OriginalString);
+        Assert.True(
+            validLogoutResp.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? logoutCookies) &&
+            logoutCookies.Any(c => c.StartsWith("Hypera.Auth=;", StringComparison.Ordinal)),
+            "Expected valid POST /api/auth/logout to clear the Hypera.Auth cookie.");
+
+        // 5. 15 consecutive invalid logins must trigger HTTP 429 (via lockout and/or IP rate limiting)
+        int tooManyRequestsCount = 0;
+        for (int i = 0; i < 15; i++)
+        {
+            HttpResponseMessage loginResp = await client.PostAsJsonAsync(
+                "/api/auth/login",
+                new { username = "qauser", password = "wrong" });
+            if (loginResp.StatusCode == HttpStatusCode.TooManyRequests)
+            {
+                tooManyRequestsCount++;
+            }
+        }
+
+        Assert.True(tooManyRequestsCount > 0, "Expected repeated invalid login attempts to trigger HTTP 429.");
+    }
+
+    [Fact]
+    public async Task AuthHttpEndpoints_PerIpRateLimiter_Returns429OnRegisterBurst()
+    {
+        await using var factory = new IsolatedAuthServerFactory(new Dictionary<string, string?>
+        {
+            ["Hypera:AuthRateLimitPermitLimit"] = "3",
+            ["Hypera:AuthRateLimitWindowSeconds"] = "60",
+        });
+        using HttpClient client = factory.CreateCookieClient();
+
+        HttpStatusCode[] statuses = new HttpStatusCode[4];
+        for (int i = 0; i < statuses.Length; i++)
+        {
+            HttpResponseMessage resp = await client.PostAsJsonAsync(
+                "/api/auth/register",
+                new { username = $"burst_user_{i}", password = "abcd" });
+            statuses[i] = resp.StatusCode;
+        }
+
+        Assert.Equal(HttpStatusCode.BadRequest, statuses[0]);
+        Assert.Equal(HttpStatusCode.BadRequest, statuses[1]);
+        Assert.Equal(HttpStatusCode.BadRequest, statuses[2]);
+        Assert.Equal(HttpStatusCode.TooManyRequests, statuses[3]);
+    }
+
+    private static void AssertDoesNotClearAuthCookie(HttpResponseMessage response)
+    {
+        if (response.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? setCookies))
+        {
+            Assert.DoesNotContain(setCookies, c => c.StartsWith("Hypera.Auth=", StringComparison.Ordinal));
+        }
+    }
+
+    private sealed class ManualTimeProvider(DateTimeOffset initialUtc) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = initialUtc;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan delta) => _utcNow += delta;
+    }
+
+    private sealed class IsolatedAuthServerFactory(IReadOnlyDictionary<string, string?>? extraConfig = null)
+        : WebApplicationFactory<Program>, IAsyncDisposable
+    {
+        private readonly string _dataRoot = Path.Combine(
+            Path.GetTempPath(),
+            "hypera_auth_sec_" + Guid.NewGuid().ToString("N"));
+
+        public HttpClient CreateCookieClient()
+        {
+            Directory.CreateDirectory(_dataRoot);
+            return CreateClient(new WebApplicationFactoryClientOptions
+            {
+                AllowAutoRedirect = false,
+                HandleCookies = true,
+            });
+        }
+
+        protected override void ConfigureWebHost(IWebHostBuilder builder)
+        {
+            Directory.CreateDirectory(_dataRoot);
+            builder.UseEnvironment("Testing");
+            builder.ConfigureAppConfiguration((_, config) =>
+            {
+                var settings = new Dictionary<string, string?>
+                {
+                    ["Hypera:DataRoot"] = _dataRoot,
+                };
+                if (extraConfig is not null)
+                {
+                    foreach (KeyValuePair<string, string?> kv in extraConfig)
+                    {
+                        settings[kv.Key] = kv.Value;
+                    }
+                }
+
+                config.AddInMemoryCollection(settings);
+            });
+        }
+
+        public override async ValueTask DisposeAsync()
+        {
+            await base.DisposeAsync();
+            SqliteConnection.ClearAllPools();
+
+            for (int attempt = 0; attempt < 5; attempt++)
+            {
+                try
+                {
+                    if (Directory.Exists(_dataRoot))
+                    {
+                        Directory.Delete(_dataRoot, recursive: true);
+                    }
+
+                    break;
+                }
+                catch (IOException)
+                {
+                    await Task.Delay(50);
+                }
+            }
+        }
     }
 }

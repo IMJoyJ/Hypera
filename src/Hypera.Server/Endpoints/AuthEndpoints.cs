@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Hypera.Platform.Services;
 using Hypera.Server.Auth;
+using Microsoft.AspNetCore.Antiforgery;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
 
@@ -8,19 +9,28 @@ namespace Hypera.Server.Endpoints;
 
 internal static class AuthEndpoints
 {
+    public const string AuthRateLimitPolicyName = "auth";
+
     public static IEndpointRouteBuilder MapAuthEndpoints(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapPost("/api/auth/login", HandleLoginAsync)
             .AllowAnonymous()
-            .DisableAntiforgery();
+            .DisableAntiforgery()
+            .RequireRateLimiting(AuthRateLimitPolicyName);
 
         endpoints.MapPost("/api/auth/register", HandleRegisterAsync)
             .AllowAnonymous()
-            .DisableAntiforgery();
+            .DisableAntiforgery()
+            .RequireRateLimiting(AuthRateLimitPolicyName);
 
-        endpoints.MapMethods("/api/auth/logout", ["POST", "GET"], (Delegate)HandleLogoutAsync)
-            .AllowAnonymous()
-            .DisableAntiforgery();
+        endpoints.MapPost("/api/auth/logout", HandleLogoutAsync)
+            .AllowAnonymous();
+
+        endpoints.MapMethods("/api/auth/logout", ["GET", "HEAD", "PUT", "DELETE", "PATCH"], (HttpContext httpContext) =>
+        {
+            httpContext.Response.Headers.Allow = HttpMethods.Post;
+            return Results.StatusCode(StatusCodes.Status405MethodNotAllowed);
+        }).AllowAnonymous();
 
         return endpoints;
     }
@@ -46,9 +56,12 @@ internal static class AuthEndpoints
         if (!result.Succeeded || result.User is null)
         {
             string code = string.IsNullOrWhiteSpace(result.ErrorCode) ? "invalid_credentials" : result.ErrorCode;
-            int status = string.Equals(code, "user_disabled", StringComparison.OrdinalIgnoreCase)
-                ? StatusCodes.Status403Forbidden
-                : StatusCodes.Status401Unauthorized;
+            int status = code.ToLowerInvariant() switch
+            {
+                "user_disabled" => StatusCodes.Status403Forbidden,
+                "account_locked" => StatusCodes.Status429TooManyRequests,
+                _ => StatusCodes.Status401Unauthorized,
+            };
             return FailAuthResponse(isJson, status, code, "/login", redirectTarget);
         }
 
@@ -122,8 +135,23 @@ internal static class AuthEndpoints
         return Results.LocalRedirect(redirectTarget);
     }
 
-    private static async Task<IResult> HandleLogoutAsync(HttpContext httpContext)
+    private static async Task<IResult> HandleLogoutAsync(
+        HttpContext httpContext,
+        IAntiforgery antiforgery)
     {
+        try
+        {
+            await antiforgery.ValidateRequestAsync(httpContext);
+        }
+        catch (AntiforgeryValidationException)
+        {
+            return Results.Json(new
+            {
+                succeeded = false,
+                errorCode = "invalid_antiforgery_token",
+            }, statusCode: StatusCodes.Status400BadRequest);
+        }
+
         await httpContext.SignOutAsync(CookieAuthenticationDefaults.AuthenticationScheme);
 
         string? returnUrl = httpContext.Request.Query["returnUrl"].FirstOrDefault();

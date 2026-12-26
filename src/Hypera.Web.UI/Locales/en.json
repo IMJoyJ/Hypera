@@ -80,7 +80,7 @@
   "auth.accountDisabled": "This account is disabled.",
   "auth.usernameTaken": "Username is already taken.",
   "auth.passwordMismatch": "Passwords do not match.",
-  "auth.passwordTooShort": "Password is required.",
+  "auth.passwordTooShort": "Password must be at least 8 characters.",
   "auth.usernameRequired": "Username is required.",
   "auth.switchToRegister": "Create account",
   "auth.switchToLogin": "Sign in",

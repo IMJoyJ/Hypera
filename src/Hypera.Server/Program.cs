@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Threading.RateLimiting;
 using Hypera.Localization;
 using Hypera.Platform;
 using Hypera.Platform.Domain;
@@ -155,6 +157,42 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     });
 
 builder.Services.AddAuthorization();
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out TimeSpan retryAfter))
+        {
+            context.HttpContext.Response.Headers.RetryAfter =
+                Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        }
+
+        await context.HttpContext.Response.WriteAsJsonAsync(new
+        {
+            succeeded = false,
+            errorCode = "rate_limited",
+        }, cancellationToken);
+    };
+
+    options.AddPolicy(AuthEndpoints.AuthRateLimitPolicyName, httpContext =>
+    {
+        IConfiguration config = httpContext.RequestServices.GetRequiredService<IConfiguration>();
+        int permitLimit = Math.Clamp(config.GetValue("Hypera:AuthRateLimitPermitLimit", 10), 1, 10_000);
+        int windowSeconds = Math.Clamp(config.GetValue("Hypera:AuthRateLimitWindowSeconds", 60), 1, 3600);
+        string partitionKey = httpContext.Connection.RemoteIpAddress?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = permitLimit,
+            Window = TimeSpan.FromSeconds(windowSeconds),
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = 0,
+            AutoReplenishment = true,
+        });
+    });
+});
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<AuthenticationStateProvider, HyperaRevalidatingAuthenticationStateProvider>();
 
@@ -230,6 +268,7 @@ if (wasmHostOptions.IsAvailable && !string.IsNullOrWhiteSpace(wasmHostOptions.Ru
     }
 }
 
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
