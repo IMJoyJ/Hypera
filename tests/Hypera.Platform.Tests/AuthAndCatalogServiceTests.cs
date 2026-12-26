@@ -327,4 +327,55 @@ public sealed class AuthAndCatalogServiceTests
             Assert.False(await localWs.Catalog.CanAccessAppAsync(missingAppId, localAdmin.Id));
         }
     }
+
+    [Fact]
+    public async Task DeleteAppAsync_AuthorizesCallerBeforeStoppingActiveRuntimeSessions()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+
+        AppUser admin = (await ws.Auth.RegisterAsync("admin", "AdminPass1!")).User!;
+        AppUser creator = (await ws.Auth.RegisterAsync("creator", "CreatorPass1!")).User!;
+        AppUser outsider = (await ws.Auth.RegisterAsync("outsider", "OutsiderPass1!")).User!;
+        AppUser disabledUser = (await ws.Auth.RegisterAsync("disabled", "DisabledPass1!")).User!;
+        AppUser victim = (await ws.Auth.RegisterAsync("victim", "VictimPass1!")).User!;
+
+        await ws.Auth.SetUserDisabledAsync(admin.Id, disabledUser.Id, isDisabled: true);
+
+        GameApp app = await ws.Catalog.CreateAppAsync(creator.Id, "PublicPoolSessionApp");
+        using MemoryStream zip = PlatformTestWorkspace.CreateMinimalPlayableGameZip("PUBLIC_POOL_SESSION");
+        await ws.UploadAndPublishAsync(creator.Id, admin.Id, app.Id, "v1.0", "ja", zip);
+
+        RuntimeSessionSnapshot victimSession = await ws.Sessions.StartSessionAsync(victim.Id, app.Id);
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Non-admin creator cannot delete a public-pool app and must not stop active sessions.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => ws.Catalog.DeleteAppAsync(creator.Id, app.Id));
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Unrelated non-admin user cannot delete the app and must not stop active sessions.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => ws.Catalog.DeleteAppAsync(outsider.Id, app.Id));
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Disabled user fails EnsureActiveUserAsync before touching sessions.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => ws.Catalog.DeleteAppAsync(disabledUser.Id, app.Id));
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Unknown actor fails EnsureActiveUserAsync before touching sessions.
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => ws.Catalog.DeleteAppAsync(Guid.NewGuid(), app.Id));
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Deleting a non-existent app returns cleanly without disturbing active sessions of other apps.
+        await ws.Catalog.DeleteAppAsync(admin.Id, Guid.NewGuid());
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Authorized admin deletion stops active sessions and removes the app.
+        await ws.Catalog.DeleteAppAsync(admin.Id, app.Id);
+        Assert.Null(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+        Assert.Null(await ws.Catalog.GetAppDetailAsync(app.Id, admin.Id));
+
+        // Private app creator can still delete their own private app cleanly.
+        GameApp privateApp = await ws.Catalog.CreateAppAsync(creator.Id, "PrivateCreatorApp");
+        await ws.Catalog.DeleteAppAsync(creator.Id, privateApp.Id);
+        Assert.Null(await ws.Catalog.GetAppDetailAsync(privateApp.Id, creator.Id));
+    }
 }
