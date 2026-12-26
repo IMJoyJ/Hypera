@@ -460,5 +460,6 @@
   "plugins.saveOnly": "Save Only",
   "plugins.savedToast": "Plugin settings saved.",
   "plugins.diagnosticsSection": "Diagnostics & Trust Notes",
-  "plugins.bindingReportSection": "Binding & Wrap Report"
+  "plugins.bindingReportSection": "Binding & Wrap Report",
+  "common.actions": "Actions"
 }

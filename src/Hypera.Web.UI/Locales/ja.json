@@ -460,5 +460,6 @@
   "plugins.saveOnly": "保存のみ",
   "plugins.savedToast": "プラグイン設定を保存しました。",
   "plugins.diagnosticsSection": "診断・信頼メモ",
-  "plugins.bindingReportSection": "バインド・ラップレポート"
+  "plugins.bindingReportSection": "バインド・ラップレポート",
+  "common.actions": "操作"
 }
