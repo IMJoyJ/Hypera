@@ -29,7 +29,7 @@
                     <button type="button"
                             tabindex="-1"
                             role="tab"
-                            aria-selected="@isActive"
+                            aria-selected="@AriaHelpers.Bool(isActive)"
                             class="@(isActive ? "hypera-osk-tab hypera-osk-tab-active" : "hypera-osk-tab")"
                             @onmousedown:preventDefault="true"
                             @onclick="@(() => OnTabSelected.InvokeAsync(capturedTab))">

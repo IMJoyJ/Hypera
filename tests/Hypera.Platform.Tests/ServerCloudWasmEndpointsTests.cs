@@ -1,14 +1,19 @@
+using System.Collections.Concurrent;
+using System.Data.Common;
 using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
+using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
 using Hypera.Platform.Services;
 using Hypera.Wasm.Protocol;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Xunit;
@@ -246,6 +251,153 @@ public sealed class ServerCloudWasmEndpointsTests
             (await userClient.GetAsync($"/api/wasm/saves/{app.Id:D}/file?path={Uri.EscapeDataString(dirty[0].RelativePath)}")).StatusCode);
     }
 
+    [Fact]
+    public async Task CloudSaveEndpoints_ExecuteSingleCatalogVisibilityQuery_AndRejectInaccessibleAppsWith404()
+    {
+        await using var factory = new IsolatedCloudWasmServerFactory(executionMode: "Hybrid", createMockWasmRuntime: true);
+        using HttpClient adminClient = factory.CreateCookieClient();
+        using HttpClient aliceClient = factory.CreateCookieClient();
+        using HttpClient bobClient = factory.CreateCookieClient();
+
+        await RegisterAndLoginAsync(adminClient, "admin_q", "Pass123456!");
+        await RegisterAndLoginAsync(aliceClient, "alice_q", "Pass123456!");
+        await RegisterAndLoginAsync(bobClient, "bob_q", "Pass123456!");
+
+        (GameApp publicApp, _) = await SeedCompiledAppAsync(
+            factory.Services,
+            uploaderUsername: "admin_q",
+            title: "Public Query Count Game",
+            approve: true);
+        (GameApp privateApp, _) = await SeedCompiledAppAsync(
+            factory.Services,
+            uploaderUsername: "alice_q",
+            title: "Alice Private Query Count Game",
+            approve: false);
+
+        Guid aliceId;
+        using (IServiceScope scope = factory.Services.CreateScope())
+        {
+            IAuthService auth = scope.ServiceProvider.GetRequiredService<IAuthService>();
+            IAppCatalogService catalog = scope.ServiceProvider.GetRequiredService<IAppCatalogService>();
+            aliceId = (await auth.ListUsersAsync()).Single(u => u.Username == "alice_q").Id;
+
+            // Before-and-after direct comparison: GetAppDetailAsync runs 6 SQLite queries (including split graph tables),
+            // whereas CanAccessAppAsync executes exactly 1 SQLite query and never touches Versions/Variants/Submissions/BinaryEntries.
+            factory.SqlRecorder.Clear();
+            GameApp? detail = await catalog.GetAppDetailAsync(publicApp.Id, aliceId);
+            Assert.NotNull(detail);
+            string[] detailQueries = factory.SqlRecorder.Snapshot();
+            Assert.Equal(6, detailQueries.Length);
+            Assert.Contains(detailQueries, q => q.Contains("GameVersions", StringComparison.Ordinal));
+            Assert.Contains(detailQueries, q => q.Contains("GameLanguageVariants", StringComparison.Ordinal));
+            Assert.Contains(detailQueries, q => q.Contains("GameLanguageSubmissions", StringComparison.Ordinal));
+            Assert.Contains(detailQueries, q => q.Contains("SubmissionBinaryEntries", StringComparison.Ordinal));
+
+            factory.SqlRecorder.Clear();
+            Assert.True(await catalog.CanAccessAppAsync(publicApp.Id, aliceId));
+            string[] canAccessQueries = factory.SqlRecorder.Snapshot();
+            Assert.Single(canAccessQueries);
+            AssertNoGraphTableQueries(canAccessQueries);
+        }
+
+        // 1. PUT /api/wasm/saves/{appId}/file -> 1 catalog visibility query (zero graph table queries)
+        factory.SqlRecorder.Clear();
+        using (var putContent = new ByteArrayContent(Encoding.UTF8.GetBytes("save-payload")))
+        {
+            putContent.Headers.ContentType = new MediaTypeHeaderValue("application/octet-stream");
+            using HttpResponseMessage putResp = await aliceClient.PutAsync(
+                $"/api/wasm/saves/{publicApp.Id:D}/file?path=slot1.sav",
+                putContent);
+            Assert.Equal(HttpStatusCode.OK, putResp.StatusCode);
+        }
+
+        string[] putQueries = factory.SqlRecorder.Snapshot();
+        Assert.Equal(1, putQueries.Count(q => q.Contains("GameApps", StringComparison.Ordinal)));
+        AssertNoGraphTableQueries(putQueries);
+
+        // 2. GET /api/wasm/saves/{appId} -> 1 catalog visibility query (+ 1 cookie auth validation query), zero graph table queries
+        factory.SqlRecorder.Clear();
+        using (HttpResponseMessage listResp = await aliceClient.GetAsync($"/api/wasm/saves/{publicApp.Id:D}"))
+        {
+            Assert.Equal(HttpStatusCode.OK, listResp.StatusCode);
+        }
+
+        string[] listQueries = factory.SqlRecorder.Snapshot();
+        Assert.Equal(2, listQueries.Length);
+        Assert.Single(listQueries, q => q.Contains("GameApps", StringComparison.Ordinal));
+        AssertNoGraphTableQueries(listQueries);
+
+        // 3. GET /api/wasm/saves/{appId}/file -> 1 catalog visibility query (+ 1 cookie auth validation query), zero graph table queries
+        factory.SqlRecorder.Clear();
+        using (HttpResponseMessage getResp = await aliceClient.GetAsync($"/api/wasm/saves/{publicApp.Id:D}/file?path=slot1.sav"))
+        {
+            Assert.Equal(HttpStatusCode.OK, getResp.StatusCode);
+            Assert.Equal("save-payload", await getResp.Content.ReadAsStringAsync());
+        }
+
+        string[] getQueries = factory.SqlRecorder.Snapshot();
+        Assert.Equal(2, getQueries.Length);
+        Assert.Single(getQueries, q => q.Contains("GameApps", StringComparison.Ordinal));
+        AssertNoGraphTableQueries(getQueries);
+
+        // 4. DELETE /api/wasm/saves/{appId}/file -> 1 catalog visibility query (+ 1 cookie auth validation query), zero graph table queries
+        factory.SqlRecorder.Clear();
+        using (HttpResponseMessage delResp = await aliceClient.DeleteAsync($"/api/wasm/saves/{publicApp.Id:D}/file?path=slot1.sav"))
+        {
+            Assert.Equal(HttpStatusCode.NoContent, delResp.StatusCode);
+        }
+
+        string[] delQueries = factory.SqlRecorder.Snapshot();
+        Assert.Equal(2, delQueries.Length);
+        Assert.Single(delQueries, q => q.Contains("GameApps", StringComparison.Ordinal));
+        AssertNoGraphTableQueries(delQueries);
+
+        // 5. Inaccessible apps (private app for non-owner, missing app) return 404 with 1 catalog visibility query
+        Guid missingAppId = Guid.NewGuid();
+        foreach (Guid blockedAppId in new[] { privateApp.Id, missingAppId })
+        {
+            factory.SqlRecorder.Clear();
+            Assert.Equal(HttpStatusCode.NotFound, (await bobClient.GetAsync($"/api/wasm/saves/{blockedAppId:D}")).StatusCode);
+            string[] blockedList = factory.SqlRecorder.Snapshot();
+            Assert.Equal(2, blockedList.Length);
+            Assert.Single(blockedList, q => q.Contains("GameApps", StringComparison.Ordinal));
+            AssertNoGraphTableQueries(blockedList);
+
+            factory.SqlRecorder.Clear();
+            Assert.Equal(HttpStatusCode.NotFound, (await bobClient.GetAsync($"/api/wasm/saves/{blockedAppId:D}/file?path=slot1.sav")).StatusCode);
+            string[] blockedGet = factory.SqlRecorder.Snapshot();
+            Assert.Equal(2, blockedGet.Length);
+            Assert.Single(blockedGet, q => q.Contains("GameApps", StringComparison.Ordinal));
+            AssertNoGraphTableQueries(blockedGet);
+
+            factory.SqlRecorder.Clear();
+            using (var content = new ByteArrayContent(Encoding.UTF8.GetBytes("blocked")))
+            {
+                Assert.Equal(HttpStatusCode.NotFound, (await bobClient.PutAsync($"/api/wasm/saves/{blockedAppId:D}/file?path=slot1.sav", content)).StatusCode);
+            }
+
+            string[] blockedPut = factory.SqlRecorder.Snapshot();
+            Assert.Equal(2, blockedPut.Length);
+            Assert.Single(blockedPut, q => q.Contains("GameApps", StringComparison.Ordinal));
+            AssertNoGraphTableQueries(blockedPut);
+
+            factory.SqlRecorder.Clear();
+            Assert.Equal(HttpStatusCode.NotFound, (await bobClient.DeleteAsync($"/api/wasm/saves/{blockedAppId:D}/file?path=slot1.sav")).StatusCode);
+            string[] blockedDel = factory.SqlRecorder.Snapshot();
+            Assert.Equal(2, blockedDel.Length);
+            Assert.Single(blockedDel, q => q.Contains("GameApps", StringComparison.Ordinal));
+            AssertNoGraphTableQueries(blockedDel);
+        }
+    }
+
+    private static void AssertNoGraphTableQueries(string[] queries)
+    {
+        Assert.DoesNotContain(queries, q => q.Contains("GameVersions", StringComparison.Ordinal));
+        Assert.DoesNotContain(queries, q => q.Contains("GameLanguageVariants", StringComparison.Ordinal));
+        Assert.DoesNotContain(queries, q => q.Contains("GameLanguageSubmissions", StringComparison.Ordinal));
+        Assert.DoesNotContain(queries, q => q.Contains("SubmissionBinaryEntries", StringComparison.Ordinal));
+    }
+
     private static async Task RegisterAndLoginAsync(HttpClient client, string username, string password)
     {
         using var regResp = await client.PostAsJsonAsync("/api/auth/register", new
@@ -319,6 +471,8 @@ public sealed class ServerCloudWasmEndpointsTests
 
         public string? MockRuntimeDir { get; private set; }
 
+        public RecordingSqlCommandInterceptor SqlRecorder { get; } = new();
+
         public HttpClient CreateCookieClient()
         {
             Directory.CreateDirectory(DataRoot);
@@ -353,6 +507,10 @@ public sealed class ServerCloudWasmEndpointsTests
                     ["Hypera:WasmRuntimeDirectory"] = MockRuntimeDir,
                 });
             });
+            builder.ConfigureServices(services =>
+            {
+                services.ConfigureDbContext<HyperaDbContext>(options => options.AddInterceptors(SqlRecorder));
+            });
         }
 
         public override async ValueTask DisposeAsync()
@@ -375,6 +533,58 @@ public sealed class ServerCloudWasmEndpointsTests
                     await Task.Delay(100);
                 }
             }
+        }
+    }
+
+    private sealed class RecordingSqlCommandInterceptor : DbCommandInterceptor
+    {
+        private readonly ConcurrentQueue<string> _commands = new();
+
+        public void Clear()
+        {
+            while (_commands.TryDequeue(out _))
+            {
+            }
+        }
+
+        public string[] Snapshot() => _commands.ToArray();
+
+        public override InterceptionResult<DbDataReader> ReaderExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result)
+        {
+            _commands.Enqueue(command.CommandText);
+            return base.ReaderExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            _commands.Enqueue(command.CommandText);
+            return base.ReaderExecutingAsync(command, eventData, result, cancellationToken);
+        }
+
+        public override InterceptionResult<object> ScalarExecuting(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<object> result)
+        {
+            _commands.Enqueue(command.CommandText);
+            return base.ScalarExecuting(command, eventData, result);
+        }
+
+        public override ValueTask<InterceptionResult<object>> ScalarExecutingAsync(
+            DbCommand command,
+            CommandEventData eventData,
+            InterceptionResult<object> result,
+            CancellationToken cancellationToken = default)
+        {
+            _commands.Enqueue(command.CommandText);
+            return base.ScalarExecutingAsync(command, eventData, result, cancellationToken);
         }
     }
 }
