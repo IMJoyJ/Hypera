@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Configuration;
@@ -402,6 +403,47 @@ public sealed class Phase4ResourceLimitsAndCompilerOptionsTests
             Assert.Equal(DiagnosticSeverity.Info, info.Severity);
             Assert.Contains("ForceDiscardDeadArgParams", info.FormattedMessage, StringComparison.Ordinal);
         }
+    }
+
+    [Fact]
+    public async Task PackagePipelineService_SubmitZipPackageAsync_RejectsSingleEntryExceeding256MiB()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+        AppUser uploader = (await ws.Auth.RegisterAsync("zipbomb_uploader", "UploadPass1!")).User!;
+        GameApp app = await ws.Catalog.CreateAppAsync(uploader.Id, "ZipBombTestApp");
+        GameVersion ver = await ws.Catalog.InsertVersionAsync(uploader.Id, app.Id, "v1.0");
+
+        long oversizedBytes = PackagePipelineService.MaxSingleEntryUncompressedBytes + (1024L * 1024L);
+        Assert.Equal(PackagePipelineService.MaxSingleEntryUncompressedBytes, HepReadOptions.Default.MaxSingleEntryUncompressedBytes);
+
+        using var zipStream = new MemoryStream();
+        using (var zip = new ZipArchive(zipStream, ZipArchiveMode.Create, leaveOpen: true))
+        {
+            ZipArchiveEntry entry = zip.CreateEntry("ERB/oversized.erb", CompressionLevel.SmallestSize);
+            using Stream es = entry.Open();
+            byte[] spaces = new byte[64 * 1024];
+            Array.Fill(spaces, (byte)' ');
+            long remaining = oversizedBytes;
+            while (remaining > 0)
+            {
+                int toWrite = (int)Math.Min(spaces.Length, remaining);
+                es.Write(spaces, 0, toWrite);
+                remaining -= toWrite;
+            }
+        }
+
+        zipStream.Position = 0;
+
+        InvalidDataException ex = await Assert.ThrowsAsync<InvalidDataException>(
+            () => ws.Pipeline.SubmitZipPackageAsync(new PackageUploadRequest(
+                VersionId: ver.Id,
+                LanguageCode: "en",
+                UploadedByUserId: uploader.Id,
+                AllowSourceDownload: false,
+                ZipArchiveStream: zipStream,
+                DeclaredByteLength: zipStream.Length)));
+
+        Assert.Contains("per-entry limit", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
     private static void TryDeleteDir(string path)

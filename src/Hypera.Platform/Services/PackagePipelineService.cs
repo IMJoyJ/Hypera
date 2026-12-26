@@ -17,6 +17,7 @@ namespace Hypera.Platform.Services;
 public sealed partial class PackagePipelineService : IPackagePipelineService, IAsyncDisposable, IDisposable
 {
     public const int MaxZipEntryCount = 50_000;
+    public const long MaxSingleEntryUncompressedBytes = 256L * 1024 * 1024; // 256 MiB
     public const long MaxUncompressedTotalBytes = 8L * 1024 * 1024 * 1024; // 8 GiB
 
     private static readonly HashSet<string> ScannedBinaryExtensions = new(StringComparer.OrdinalIgnoreCase)

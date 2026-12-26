@@ -87,6 +87,12 @@ public sealed partial class PackagePipelineService
                 throw new InvalidDataException($"Invalid negative uncompressed length in archive entry '{entry.FullName}'.");
             }
 
+            if (entry.Length > MaxSingleEntryUncompressedBytes)
+            {
+                throw new InvalidDataException(
+                    $"Archive entry '{entry.FullName}' declared uncompressed size ({entry.Length} bytes) exceeds per-entry limit of {MaxSingleEntryUncompressedBytes} bytes (zip bomb protection).");
+            }
+
             declaredUncompressedTotal += entry.Length;
             if (declaredUncompressedTotal > MaxUncompressedTotalBytes)
             {
@@ -116,6 +122,12 @@ public sealed partial class PackagePipelineService
                 }
 
                 entryActualBytes += read;
+                if (entryActualBytes > MaxSingleEntryUncompressedBytes)
+                {
+                    throw new InvalidDataException(
+                        $"Archive entry '{entry.FullName}' decompressed payload exceeds per-entry limit of {MaxSingleEntryUncompressedBytes} bytes (zip bomb protection).");
+                }
+
                 actualUncompressedTotal += read;
                 if (actualUncompressedTotal > MaxUncompressedTotalBytes)
                 {

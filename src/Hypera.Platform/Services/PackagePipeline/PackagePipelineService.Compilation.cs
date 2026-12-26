@@ -262,7 +262,7 @@ public sealed partial class PackagePipelineService
     {
         if (!string.IsNullOrWhiteSpace(sourceZipFullPath) && File.Exists(sourceZipFullPath))
         {
-            return new ZipArchiveVfs(sourceZipFullPath);
+            return new ZipArchiveVfs(sourceZipFullPath, options: _softLimitApprovals.CreateHepReadOptions());
         }
 
         if (!string.IsNullOrWhiteSpace(localSourcePath))
@@ -282,7 +282,7 @@ public sealed partial class PackagePipelineService
 
                 if (ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
                 {
-                    return new ZipArchiveVfs(localSourcePath);
+                    return new ZipArchiveVfs(localSourcePath, options: _softLimitApprovals.CreateHepReadOptions());
                 }
             }
         }

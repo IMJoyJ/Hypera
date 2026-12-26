@@ -526,7 +526,11 @@ public sealed class SharedPackageCache : IDisposable
                 case PackageSourceKind.ZipArchive:
                 {
                     byte[] raw = ReadAllBytesNonLocking(key.CanonicalPath);
-                    vfs = new ZipArchiveVfs(new MemoryStream(raw, writable: false), key.CanonicalPath, leaveOpen: false);
+                    vfs = new ZipArchiveVfs(
+                        new MemoryStream(raw, writable: false),
+                        key.CanonicalPath,
+                        leaveOpen: false,
+                        options: hepOptions);
                     package = HyperaGameHost.LoadSharedPackage(
                         vfs,
                         usePrebuiltBytecode: true,
