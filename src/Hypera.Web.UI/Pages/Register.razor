@@ -58,6 +58,7 @@
                           Margin="Margin.Dense"
                           Immediate="true"
                           Disabled="@(!CanRegister)"
+                          UserAttributes="@s_usernameAttrs"
                           Class="mb-3" />
 
             <MudTextField @bind-Value="_password"
@@ -67,6 +68,7 @@
                           InputType="InputType.Password"
                           Immediate="true"
                           Disabled="@(!CanRegister)"
+                          UserAttributes="@s_newPasswordAttrs"
                           Class="mb-3" />
 
             <MudTextField @bind-Value="_confirmPassword"
@@ -78,6 +80,7 @@
                           Disabled="@(!CanRegister)"
                           Error="@PasswordMismatch"
                           ErrorText="@(PasswordMismatch ? Ui.T("auth.passwordMismatch") : null)"
+                          UserAttributes="@s_newPasswordAttrs"
                           Class="mb-4" />
 
             <MudButton ButtonType="ButtonType.Submit"
@@ -103,6 +106,9 @@
 
     [SupplyParameterFromQuery(Name = "returnUrl")]
     public string? ReturnUrl { get; set; }
+
+    private static readonly Dictionary<string, object> s_usernameAttrs = new() { ["autocomplete"] = "username" };
+    private static readonly Dictionary<string, object> s_newPasswordAttrs = new() { ["autocomplete"] = "new-password" };
 
     private bool _loading = true;
     private bool _isFirstUser;

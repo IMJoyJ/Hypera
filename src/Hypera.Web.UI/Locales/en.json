@@ -462,5 +462,15 @@
   "plugins.savedToast": "Plugin settings saved.",
   "plugins.diagnosticsSection": "Diagnostics & Trust Notes",
   "plugins.bindingReportSection": "Binding & Wrap Report",
-  "common.actions": "Actions"
+  "common.actions": "Actions",
+  "a11y.moveUp": "Move up",
+  "a11y.moveDown": "Move down",
+  "a11y.remove": "Remove",
+  "admin.toggleReputationStatus": "Toggle trust status",
+  "plugins.enablePlugin": "Enable {0}",
+  "plugins.removePlugin": "Remove plugin",
+  "player.inputLabel": "Game input",
+  "player.volumeSlider": "Master volume",
+  "replay.seekSlider": "Replay timeline",
+  "devtools.editValueAria": "Value for {0}"
 }
