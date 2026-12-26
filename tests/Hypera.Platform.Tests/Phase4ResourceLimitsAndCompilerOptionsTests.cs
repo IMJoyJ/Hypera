@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.IO.Compression;
 using System.Text;
 using Hypera.Bytecode;
 using Hypera.Configuration;
@@ -401,6 +402,160 @@ public sealed class Phase4ResourceLimitsAndCompilerOptionsTests
             LocalizedDiagnosticEntry info = Assert.Single(formatted, static d => d.Code == "ERA1902");
             Assert.Equal(DiagnosticSeverity.Info, info.Severity);
             Assert.Contains("ForceDiscardDeadArgParams", info.FormattedMessage, StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public async Task PackagePipelineService_ZipSingleEntrySoftLimit_FailsClosedByDefault_AndHonorsOverridesAndApprovals()
+    {
+        long oversizedBytes = HepReadOptions.Default.MaxSingleEntryUncompressedBytes + (1024L * 1024L);
+        string tempZipPath = Path.Combine(Path.GetTempPath(), $"hypera_oversized_entry_{Guid.NewGuid():N}.zip");
+        try
+        {
+            using (var zipFs = new FileStream(tempZipPath, FileMode.Create, FileAccess.Write, FileShare.None))
+            using (var zip = new ZipArchive(zipFs, ZipArchiveMode.Create, leaveOpen: false))
+            {
+                ZipArchiveEntry csvEntry = zip.CreateEntry("CSV/GameBase.csv", CompressionLevel.SmallestSize);
+                using (var writer = new StreamWriter(csvEntry.Open(), Encoding.UTF8))
+                {
+                    writer.Write("タイトル,ZipLimitTestApp\nバージョン,1000\n");
+                }
+
+                ZipArchiveEntry erbEntry = zip.CreateEntry("ERB/SYSTEM.ERB", CompressionLevel.SmallestSize);
+                using (var writer = new StreamWriter(erbEntry.Open(), Encoding.UTF8))
+                {
+                    writer.Write("@SYSTEM_TITLE\nPRINTL OK\nQUIT\n");
+                }
+
+                ZipArchiveEntry largeEntry = zip.CreateEntry("resources/large.txt", CompressionLevel.SmallestSize);
+                using Stream es = largeEntry.Open();
+                byte[] spaces = new byte[64 * 1024];
+                Array.Fill(spaces, (byte)' ');
+                long remaining = oversizedBytes;
+                while (remaining > 0)
+                {
+                    int toWrite = (int)Math.Min(spaces.Length, remaining);
+                    es.Write(spaces, 0, toWrite);
+                    remaining -= toWrite;
+                }
+            }
+
+            // 1. MultiUserServer default: unapproved > 256 MiB entry fails closed with ResourceLimitExceededException
+            await using (PlatformTestWorkspace serverWs = await PlatformTestWorkspace.CreateAsync(
+                PlatformHostMode.MultiUserServer,
+                opts => opts.AllowSoftLimitOverride = false))
+            {
+                AppUser uploader = (await serverWs.Auth.RegisterAsync("zipbomb_uploader", "UploadPass1!")).User!;
+                GameApp app = await serverWs.Catalog.CreateAppAsync(uploader.Id, "ZipBombTestApp");
+                GameVersion ver = await serverWs.Catalog.InsertVersionAsync(uploader.Id, app.Id, "v1.0");
+
+                await using (var uploadStream = File.OpenRead(tempZipPath))
+                {
+                    ResourceLimitExceededException ex = await Assert.ThrowsAsync<ResourceLimitExceededException>(
+                        () => serverWs.Pipeline.SubmitZipPackageAsync(new PackageUploadRequest(
+                            VersionId: ver.Id,
+                            LanguageCode: "en",
+                            UploadedByUserId: uploader.Id,
+                            AllowSourceDownload: false,
+                            ZipArchiveStream: uploadStream,
+                            DeclaredByteLength: uploadStream.Length)));
+
+                    Assert.Equal(ResourceLimitKind.HepSingleEntryUncompressedBytes, ex.Context.Kind);
+                    Assert.Equal(HepReadOptions.Default.MaxSingleEntryUncompressedBytes, ex.Context.LimitBytesOrCount);
+                    Assert.Equal(oversizedBytes, ex.Context.ActualBytesOrCount);
+                    Assert.Equal("resources/large.txt", ex.Context.EntryPath);
+                }
+
+                // 2. Operator override via PlatformHostOptions.MaxHepSingleEntryUncompressedBytes allows upload
+                PlatformHostOptions serverOpts = serverWs.Services.GetRequiredService<PlatformHostOptions>();
+                serverOpts.MaxHepSingleEntryUncompressedBytes = oversizedBytes + (1024L * 1024L);
+                await using (var uploadStream = File.OpenRead(tempZipPath))
+                {
+                    GameLanguageSubmission sub = await serverWs.Pipeline.SubmitZipPackageAsync(new PackageUploadRequest(
+                        VersionId: ver.Id,
+                        LanguageCode: "en",
+                        UploadedByUserId: uploader.Id,
+                        AllowSourceDownload: false,
+                        ZipArchiveStream: uploadStream,
+                        DeclaredByteLength: uploadStream.Length));
+                    Assert.NotEqual(Guid.Empty, sub.Id);
+                }
+
+                // 3. Operator override via PlatformHostOptions.AllowSoftLimitOverride = true allows upload under default cap
+                serverOpts.MaxHepSingleEntryUncompressedBytes = null;
+                serverOpts.AllowSoftLimitOverride = true;
+                await using (var uploadStream = File.OpenRead(tempZipPath))
+                {
+                    GameLanguageSubmission sub = await serverWs.Pipeline.SubmitZipPackageAsync(new PackageUploadRequest(
+                        VersionId: ver.Id,
+                        LanguageCode: "ja",
+                        UploadedByUserId: uploader.Id,
+                        AllowSourceDownload: false,
+                        ZipArchiveStream: uploadStream,
+                        DeclaredByteLength: uploadStream.Length));
+                    Assert.NotEqual(Guid.Empty, sub.Id);
+                }
+            }
+
+            // 4. SingleUserLocalAdmin: SubmitLocalFileAsync fails closed until approved via ISoftLimitApprovalStore
+            await using (PlatformTestWorkspace localWs = await PlatformTestWorkspace.CreateAsync(
+                PlatformHostMode.SingleUserLocalAdmin,
+                opts => opts.AllowSoftLimitOverride = false))
+            {
+                AppUser admin = await localWs.Auth.GetOrEnsureLocalAdminAsync();
+                GameApp app = await localWs.Catalog.CreateAppAsync(admin.Id, "LocalZipLimitApp");
+                GameVersion ver = await localWs.Catalog.InsertVersionAsync(admin.Id, app.Id, "v1.0");
+                ISoftLimitApprovalStore approvals = localWs.Services.GetRequiredService<ISoftLimitApprovalStore>();
+
+                ResourceLimitExceededException localEx = await Assert.ThrowsAsync<ResourceLimitExceededException>(
+                    () => localWs.Pipeline.SubmitLocalFileAsync(new LocalPackageFileImportRequest(
+                        VersionId: ver.Id,
+                        LanguageCode: "ja",
+                        UploadedByUserId: admin.Id,
+                        FilePath: tempZipPath)));
+
+                Assert.Equal(ResourceLimitKind.HepSingleEntryUncompressedBytes, localEx.Context.Kind);
+                Assert.Equal(Path.GetFullPath(tempZipPath), localEx.Context.PackagePath);
+                Assert.Equal(oversizedBytes, localEx.Context.ActualBytesOrCount);
+
+                approvals.ApproveOnce(localEx.Context);
+                GameLanguageSubmission approvedSub = await localWs.Pipeline.SubmitLocalFileAsync(new LocalPackageFileImportRequest(
+                    VersionId: ver.Id,
+                    LanguageCode: "ja",
+                    UploadedByUserId: admin.Id,
+                    FilePath: tempZipPath));
+                Assert.NotEqual(Guid.Empty, approvedSub.Id);
+
+                approvals.ClearOneTimeApprovals();
+                await Assert.ThrowsAsync<ResourceLimitExceededException>(
+                    () => localWs.Pipeline.SubmitLocalFileAsync(new LocalPackageFileImportRequest(
+                        VersionId: ver.Id,
+                        LanguageCode: "ja",
+                        UploadedByUserId: admin.Id,
+                        FilePath: tempZipPath)));
+
+                approvals.RememberApproval(localEx.Context);
+                GameLanguageSubmission rememberedSub = await localWs.Pipeline.SubmitLocalFileAsync(new LocalPackageFileImportRequest(
+                    VersionId: ver.Id,
+                    LanguageCode: "ja",
+                    UploadedByUserId: admin.Id,
+                    FilePath: tempZipPath));
+                Assert.NotEqual(Guid.Empty, rememberedSub.Id);
+            }
+        }
+        finally
+        {
+            try
+            {
+                if (File.Exists(tempZipPath))
+                {
+                    File.Delete(tempZipPath);
+                }
+            }
+            catch (IOException)
+            {
+                // Ignore transient cleanup lock in temp folder.
+            }
         }
     }
 

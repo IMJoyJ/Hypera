@@ -118,11 +118,12 @@
                             </ActivatorContent>
                         </MudFileUpload>
                     }
-                    <MudIconButton Icon="@Icons.Material.Filled.Refresh"
-                                   Size="Size.Small"
-                                   title="@Ui.T("plugins.refresh")"
-                                   Disabled="@_busy"
-                                   OnClick="@LoadOverviewAsync" />
+                    <HyperaIconButton Icon="@Icons.Material.Filled.Refresh"
+                                      Size="Size.Small"
+                                      AriaLabel="@Ui.T("plugins.refresh")"
+                                      TooltipText="@Ui.T("plugins.refresh")"
+                                      Disabled="@_busy"
+                                      OnClick="@LoadOverviewAsync" />
                 </div>
             </div>
 
@@ -145,7 +146,8 @@
                                                ValueChanged="@(v => ToggleEnabled(index, v))"
                                                Color="Color.Primary"
                                                Size="Size.Small"
-                                               Disabled="@_busy" />
+                                               Disabled="@_busy"
+                                               aria-label="@Ui.T("plugins.enablePlugin", row.Source.Name)" />
                                     <div class="d-flex flex-column" style="min-width: 0;">
                                         <div class="d-flex align-center flex-wrap gap-1">
                                             <MudText Typo="Typo.body2" Style="font-weight: 600;">@row.Source.Name</MudText>
@@ -167,21 +169,27 @@
                                 </div>
 
                                 <div class="d-flex align-center gap-1">
-                                    <MudIconButton Icon="@Icons.Material.Filled.ArrowUpward"
-                                                   Size="Size.Small"
-                                                   Disabled="@(_busy || index == 0)"
-                                                   OnClick="@(() => MoveRow(index, -1))" />
-                                    <MudIconButton Icon="@Icons.Material.Filled.ArrowDownward"
-                                                   Size="Size.Small"
-                                                   Disabled="@(_busy || index >= _editablePlugins.Count - 1)"
-                                                   OnClick="@(() => MoveRow(index, +1))" />
+                                    <HyperaIconButton Icon="@Icons.Material.Filled.ArrowUpward"
+                                                      Size="Size.Small"
+                                                      AriaLabel="@Ui.T("a11y.moveUp")"
+                                                      TooltipText="@Ui.T("a11y.moveUp")"
+                                                      Disabled="@(_busy || index == 0)"
+                                                      OnClick="@(() => MoveRow(index, -1))" />
+                                    <HyperaIconButton Icon="@Icons.Material.Filled.ArrowDownward"
+                                                      Size="Size.Small"
+                                                      AriaLabel="@Ui.T("a11y.moveDown")"
+                                                      TooltipText="@Ui.T("a11y.moveDown")"
+                                                      Disabled="@(_busy || index >= _editablePlugins.Count - 1)"
+                                                      OnClick="@(() => MoveRow(index, +1))" />
                                     @if (row.Source.CanRemove)
                                     {
-                                        <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline"
-                                                       Size="Size.Small"
-                                                       Color="Color.Error"
-                                                       Disabled="@_busy"
-                                                       OnClick="@(() => RemovePluginAsync(row.Source.Id))" />
+                                        <HyperaIconButton Icon="@Icons.Material.Filled.DeleteOutline"
+                                                          Size="Size.Small"
+                                                          Color="Color.Error"
+                                                          AriaLabel="@Ui.T("plugins.removePlugin")"
+                                                          TooltipText="@Ui.T("plugins.removePlugin")"
+                                                          Disabled="@_busy"
+                                                          OnClick="@(() => RemovePluginAsync(row.Source.Id))" />
                                     }
                                 </div>
                             </div>

@@ -18,16 +18,69 @@ public sealed partial class WasmRuntimeSession
         string versionLabel = "local",
         string languageCode = "ja",
         long elapsedAnimationMs = 0,
+        long afterAudioEventSequence = 0) =>
+        CaptureRenderStateCore(
+            sessionId,
+            userId,
+            appId,
+            versionId,
+            versionLabel,
+            languageCode,
+            elapsedAnimationMs,
+            afterAudioEventSequence,
+            preCapturedScene: null);
+
+    public RuntimeSessionRenderState CaptureRenderState(
+        Guid sessionId,
+        Guid userId,
+        Guid appId,
+        Guid versionId,
+        ConsoleScene preCapturedScene,
+        string versionLabel = "local",
+        string languageCode = "ja",
         long afterAudioEventSequence = 0)
+    {
+        ArgumentNullException.ThrowIfNull(preCapturedScene);
+        return CaptureRenderStateCore(
+            sessionId,
+            userId,
+            appId,
+            versionId,
+            versionLabel,
+            languageCode,
+            elapsedAnimationMs: 0,
+            afterAudioEventSequence,
+            preCapturedScene);
+    }
+
+    private RuntimeSessionRenderState CaptureRenderStateCore(
+        Guid sessionId,
+        Guid userId,
+        Guid appId,
+        Guid versionId,
+        string versionLabel,
+        string languageCode,
+        long elapsedAnimationMs,
+        long afterAudioEventSequence,
+        ConsoleScene? preCapturedScene)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         EmueraEngine engine = Host.Engine;
-        long effectiveElapsedMs = elapsedAnimationMs > 0 ? elapsedAnimationMs : _animationClock.ElapsedMilliseconds;
-        engine.ElapsedAnimationMs = effectiveElapsedMs;
-        ConsoleScene scene = engine.ConsoleBuffer.CaptureScene(
-            elapsedAnimationMs: effectiveElapsedMs,
-            includeDynamicAssetVersions: true);
+        ConsoleScene scene;
+        if (preCapturedScene is not null)
+        {
+            scene = preCapturedScene;
+        }
+        else
+        {
+            long effectiveElapsedMs = elapsedAnimationMs > 0 ? elapsedAnimationMs : _animationClock.ElapsedMilliseconds;
+            engine.ElapsedAnimationMs = effectiveElapsedMs;
+            scene = engine.ConsoleBuffer.CaptureScene(
+                elapsedAnimationMs: effectiveElapsedMs,
+                includeDynamicAssetVersions: true);
+        }
+
         float[] lineTops = ConsoleHitTester.ComputeVisibleLineTops(scene);
         WebAudioStateSnapshot audio = _audioTracker.CaptureState(afterAudioEventSequence);
         InputRequest? pendingInput = engine.PendingInputRequest;

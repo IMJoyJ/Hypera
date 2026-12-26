@@ -39,6 +39,7 @@
                           Margin="Margin.Dense"
                           Immediate="true"
                           Required="true"
+                          UserAttributes="@s_usernameAttrs"
                           Class="mb-3" />
 
             <MudTextField @bind-Value="_password"
@@ -48,6 +49,7 @@
                           InputType="InputType.Password"
                           Immediate="true"
                           Required="true"
+                          UserAttributes="@s_currentPasswordAttrs"
                           Class="mb-4" />
 
             <MudButton ButtonType="ButtonType.Submit"
@@ -73,6 +75,9 @@
 
     [SupplyParameterFromQuery(Name = "returnUrl")]
     public string? ReturnUrl { get; set; }
+
+    private static readonly Dictionary<string, object> s_usernameAttrs = new() { ["autocomplete"] = "username" };
+    private static readonly Dictionary<string, object> s_currentPasswordAttrs = new() { ["autocomplete"] = "current-password" };
 
     private string _username = string.Empty;
     private string _password = string.Empty;

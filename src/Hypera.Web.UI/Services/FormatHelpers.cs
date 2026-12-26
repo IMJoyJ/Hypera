@@ -128,6 +128,7 @@ public static class FormatHelpers
             "username_taken" or "duplicate_username" or "username_exists" => ui.T("auth.usernameTaken"),
             "invalid_username" or "username_required" => ui.T("auth.usernameRequired"),
             "invalid_password" or "password_required" or "password_too_short" => ui.T("auth.passwordTooShort"),
+            "account_locked" or "rate_limited" => ui.T("auth.tooManyAttempts"),
             _ => errorCode,
         };
     }

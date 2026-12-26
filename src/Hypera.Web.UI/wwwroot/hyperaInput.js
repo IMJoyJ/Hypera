@@ -1959,6 +1959,15 @@
                         invoke("OnClickLogicalPointAsync", pos.lx, pos.ly, 0x400000);
                     }
                 }
+            } else if (ev.button === 3 || ev.button === 4) {
+                if (s.state.engineStatus === "WaitingInput" && s.state.pendingKind === "MouseClick" && !s.paused && !isCapturingBinding) {
+                    const pos = mapStageEventToLogical(ev);
+                    if (pos) {
+                        ev.preventDefault();
+                        s.inputSubmittedSinceLastPrompt = true;
+                        invoke("OnClickLogicalPointAsync", pos.lx, pos.ly, ev.button === 3 ? 0x800000 : 0x1000000);
+                    }
+                }
             }
         }
 

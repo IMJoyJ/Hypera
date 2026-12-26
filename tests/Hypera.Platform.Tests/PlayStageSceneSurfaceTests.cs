@@ -1219,6 +1219,16 @@ public sealed class PlayStageSceneSurfaceTests
         }
         public Task<SessionHitTestActionResult> HitTestAndClickAsync(Guid sessionId, Guid userId, float logicalX, float logicalY, int mouseButton = 0, bool submitIfInteractive = true, CancellationToken cancellationToken = default) =>
             inner.HitTestAndClickAsync(sessionId, userId, logicalX, logicalY, mouseButton, submitIfInteractive, cancellationToken);
+        public async Task<SessionHitTestRenderResult> HitTestAndClickForRenderAsync(Guid sessionId, Guid userId, float logicalX, float logicalY, int mouseButton = 0, bool submitIfInteractive = true, long afterAudioEventSequence = 0, bool acknowledgeFrame = true, CancellationToken cancellationToken = default)
+        {
+            SessionHitTestRenderResult result = await inner.HitTestAndClickForRenderAsync(sessionId, userId, logicalX, logicalY, mouseButton, submitIfInteractive, afterAudioEventSequence, acknowledgeFrame, cancellationToken);
+            if (transformState is not null && transformState(result.RenderState) is { } transformed)
+            {
+                return result with { RenderState = transformed };
+            }
+
+            return result;
+        }
 
         public Task<bool> UpdatePointerHoverAsync(Guid sessionId, Guid userId, float logicalX, float logicalY, bool isInsideViewport = true, CancellationToken cancellationToken = default) =>
             inner.UpdatePointerHoverAsync(sessionId, userId, logicalX, logicalY, isInsideViewport, cancellationToken);
@@ -1226,8 +1236,18 @@ public sealed class PlayStageSceneSurfaceTests
             inner.ListUserSessionsAsync(userId, cancellationToken);
         public Task<RuntimeSessionSnapshot> SubmitInputAsync(Guid sessionId, Guid userId, InputResponse input, CancellationToken cancellationToken = default) =>
             inner.SubmitInputAsync(sessionId, userId, input, cancellationToken);
+        public async Task<RuntimeSessionRenderState?> SubmitInputForRenderAsync(Guid sessionId, Guid userId, InputResponse input, long afterAudioEventSequence = 0, bool acknowledgeFrame = true, CancellationToken cancellationToken = default)
+        {
+            RuntimeSessionRenderState? state = await inner.SubmitInputForRenderAsync(sessionId, userId, input, afterAudioEventSequence, acknowledgeFrame, cancellationToken);
+            return transformState is not null ? transformState(state) : state;
+        }
         public Task<RuntimeSessionSnapshot> UndoSessionAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken = default) =>
             inner.UndoSessionAsync(sessionId, userId, cancellationToken);
+        public async Task<RuntimeSessionRenderState?> UndoSessionForRenderAsync(Guid sessionId, Guid userId, long afterAudioEventSequence = 0, bool acknowledgeFrame = true, CancellationToken cancellationToken = default)
+        {
+            RuntimeSessionRenderState? state = await inner.UndoSessionForRenderAsync(sessionId, userId, afterAudioEventSequence, acknowledgeFrame, cancellationToken);
+            return transformState is not null ? transformState(state) : state;
+        }
         public Task<RuntimeSaveStateExport> ExportSaveStateAsync(Guid sessionId, Guid userId, string? summary = null, CancellationToken cancellationToken = default) =>
             inner.ExportSaveStateAsync(sessionId, userId, summary, cancellationToken);
         public Task<RuntimeSaveStateImportResult> ImportSaveStateAsync(Guid sessionId, Guid userId, ReadOnlyMemory<byte> hssBytes, bool pushUndo = true, CancellationToken cancellationToken = default) =>
@@ -1236,6 +1256,11 @@ public sealed class PlayStageSceneSurfaceTests
             inner.StepYieldedSessionAsync(sessionId, userId, cancellationToken);
         public Task<RuntimeSessionSnapshot> ScrollSessionAsync(Guid sessionId, Guid userId, int deltaLines, bool scrollToBottom = false, CancellationToken cancellationToken = default) =>
             inner.ScrollSessionAsync(sessionId, userId, deltaLines, scrollToBottom, cancellationToken);
+        public async Task<RuntimeSessionRenderState?> ScrollSessionForRenderAsync(Guid sessionId, Guid userId, int deltaLines, bool scrollToBottom = false, long afterAudioEventSequence = 0, bool acknowledgeFrame = true, CancellationToken cancellationToken = default)
+        {
+            RuntimeSessionRenderState? state = await inner.ScrollSessionForRenderAsync(sessionId, userId, deltaLines, scrollToBottom, afterAudioEventSequence, acknowledgeFrame, cancellationToken);
+            return transformState is not null ? transformState(state) : state;
+        }
         public Task<bool> SetSessionScrollOffsetAsync(Guid sessionId, Guid userId, int scrollOffsetLines, CancellationToken cancellationToken = default) =>
             inner.SetSessionScrollOffsetAsync(sessionId, userId, scrollOffsetLines, cancellationToken);
         public Task<bool> SetSessionMessageSkipAsync(Guid sessionId, Guid userId, bool enabled, CancellationToken cancellationToken = default) =>

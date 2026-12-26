@@ -81,7 +81,8 @@
   "auth.accountDisabled": "This account is disabled.",
   "auth.usernameTaken": "Username is already taken.",
   "auth.passwordMismatch": "Passwords do not match.",
-  "auth.passwordTooShort": "Password is required.",
+  "auth.passwordTooShort": "Password must be at least 8 characters.",
+  "auth.tooManyAttempts": "Too many attempts. Please try again later.",
   "auth.usernameRequired": "Username is required.",
   "auth.switchToRegister": "Create account",
   "auth.switchToLogin": "Sign in",
@@ -461,5 +462,15 @@
   "plugins.savedToast": "Plugin settings saved.",
   "plugins.diagnosticsSection": "Diagnostics & Trust Notes",
   "plugins.bindingReportSection": "Binding & Wrap Report",
-  "common.actions": "Actions"
+  "common.actions": "Actions",
+  "a11y.moveUp": "Move up",
+  "a11y.moveDown": "Move down",
+  "a11y.remove": "Remove",
+  "admin.toggleReputationStatus": "Toggle trust status",
+  "plugins.enablePlugin": "Enable {0}",
+  "plugins.removePlugin": "Remove plugin",
+  "player.inputLabel": "Game input",
+  "player.volumeSlider": "Master volume",
+  "replay.seekSlider": "Replay timeline",
+  "devtools.editValueAria": "Value for {0}"
 }

@@ -17,6 +17,9 @@
     #controls { display: flex; gap: 8px; width: min(960px, 100%); }
     #inputBox { flex: 1; background: #0d1117; color: #e6edf3; border: 1px solid #30363d; border-radius: 6px; padding: 8px 10px; font-size: 14px; }
     #status { font-size: 12px; color: #8b949e; width: min(960px, 100%); display: flex; justify-content: space-between; }
+    .sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+    #errorAlert { width: min(960px, 100%); padding: 8px 12px; border-radius: 6px; border: 1px solid #f85149; color: #ffa198; background: rgba(248, 81, 73, 0.12); font-size: 12px; }
+    #errorAlert.error-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
   </style>
 </head>
 <body>
@@ -31,12 +34,14 @@
 
   <main>
     <div id="status">
-      <span id="statusText">正在启动 Hypera WebAssembly Worker...</span>
+      <span id="statusText" role="status" aria-live="polite" aria-atomic="true">正在启动 Hypera WebAssembly Worker...</span>
       <span id="metaText"></span>
     </div>
+    <div id="errorAlert" class="error-hidden" role="alert" aria-live="assertive" aria-atomic="true"></div>
     <canvas id="stage" width="960" height="600"></canvas>
     <form id="controls">
-      <input id="inputBox" type="text" placeholder="输入整数或文本后回车，或直接点击画布按钮..." disabled />
+      <label for="inputBox" class="sr-only">游戏输入</label>
+      <input id="inputBox" type="text" aria-label="游戏输入" placeholder="输入整数或文本后回车，或直接点击画布按钮..." disabled />
       <button id="sendBtn" type="submit" disabled>提交</button>
     </form>
   </main>
@@ -50,6 +55,7 @@
 
     const statusText = document.getElementById('statusText');
     const metaText = document.getElementById('metaText');
+    const errorAlert = document.getElementById('errorAlert');
     const canvas = document.getElementById('stage');
     const filePicker = document.getElementById('filePicker');
     const loadStatePicker = document.getElementById('loadStatePicker');
@@ -65,6 +71,28 @@
     let session = null;
     let audio = null;
     let skipEnabled = false;
+    let lastErrorAlert = '';
+
+    function setErrorAlert(msg) {
+      const normalized = msg ? String(msg).trim() : '';
+      if (normalized === lastErrorAlert) {
+        return;
+      }
+
+      lastErrorAlert = normalized;
+      if (normalized) {
+        errorAlert.classList.remove('error-hidden');
+        errorAlert.textContent = '';
+        queueMicrotask(() => {
+          if (lastErrorAlert === normalized) {
+            errorAlert.textContent = normalized;
+          }
+        });
+      } else {
+        errorAlert.textContent = '';
+        errorAlert.classList.add('error-hidden');
+      }
+    }
 
     async function refreshFrame() {
       if (!session) return;
@@ -84,13 +112,22 @@
       saveStateBtn.disabled = false;
       inputBox.disabled = false;
       sendBtn.disabled = false;
-      statusText.textContent = `${state.gameTitle} · 状态: ${state.engineStatus}` +
+      const nextStatus = `${state.gameTitle} · 状态: ${state.engineStatus}` +
         (state.faultMessage ? ` · 异常: ${state.faultMessage}` : '');
+      if (statusText.textContent !== nextStatus) {
+        statusText.textContent = nextStatus;
+      }
+      if (state.faultMessage) {
+        setErrorAlert(`异常: ${state.faultMessage}`);
+      } else {
+        setErrorAlert('');
+      }
       metaText.textContent = `帧 #${state.frameSequence} · ${state.viewport.logicalWidth}x${state.viewport.logicalHeight}`;
     }
 
     async function openFile(file) {
       if (!runtime) return;
+      setErrorAlert('');
       statusText.textContent = `正在挂载 ${file.name} (${(file.size / 1048576).toFixed(2)} MiB)...`;
       if (audio) { audio.dispose(); audio = null; }
       if (session) { await session.close(); session = null; }
@@ -119,7 +156,9 @@
       try {
         await openFile(file);
       } catch (err) {
-        statusText.textContent = `挂载失败: ${err.message}`;
+        const message = `挂载失败: ${err.message}`;
+        statusText.textContent = message;
+        setErrorAlert(message);
       }
     });
 
@@ -182,19 +221,30 @@
     loadStatePicker.addEventListener('change', async () => {
       const file = loadStatePicker.files?.[0];
       if (!file || !session) return;
-      const buf = await file.arrayBuffer();
-      const res = await session.importSaveState(buf, true);
-      if (!res.succeeded) {
-        statusText.textContent = `快照恢复失败: ${res.errorMessage || res.failureReason}`;
+      try {
+        const buf = await file.arrayBuffer();
+        const res = await session.importSaveState(buf, true);
+        await refreshFrame();
+        if (!res.succeeded) {
+          const message = `快照恢复失败: ${res.errorMessage || res.failureReason}`;
+          statusText.textContent = message;
+          setErrorAlert(message);
+        }
+      } catch (err) {
+        const message = `快照恢复失败: ${err.message}`;
+        statusText.textContent = message;
+        setErrorAlert(message);
       }
-      await refreshFrame();
     });
 
     createHyperaRuntime().then((rt) => {
       runtime = rt;
+      setErrorAlert('');
       statusText.textContent = `Hypera.Wasm ${rt._lastInfo.engineVersion} 就绪（请选择本地 .hep 或 .zip 游戏包）`;
     }).catch((err) => {
-      statusText.textContent = `WASM 初始化失败: ${err.message}`;
+      const message = `WASM 初始化失败: ${err.message}`;
+      statusText.textContent = message;
+      setErrorAlert(message);
     });
   </script>
 </body>

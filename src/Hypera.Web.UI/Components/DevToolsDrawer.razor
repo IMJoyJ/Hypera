@@ -18,11 +18,12 @@
                        OnClick="@RequestUndoAsync">
                 @Ui.T("devtools.undo")
             </MudButton>
-            <MudIconButton Icon="@Icons.Material.Filled.Refresh"
-                           Size="Size.Small"
-                           Disabled="@_busy"
-                           title="@Ui.T("devtools.refresh")"
-                           OnClick="@RefreshAllAsync" />
+            <HyperaIconButton Icon="@Icons.Material.Filled.Refresh"
+                              Size="Size.Small"
+                              AriaLabel="@Ui.T("devtools.refresh")"
+                              TooltipText="@Ui.T("devtools.refresh")"
+                              Disabled="@_busy"
+                              OnClick="@RefreshAllAsync" />
         </div>
     </div>
 
@@ -85,7 +86,8 @@
                                   Margin="Margin.Dense"
                                   Immediate="true"
                                   DebounceInterval="200"
-                                  Style="flex: 1 1 180px;" />
+                                  Style="flex: 1 1 180px;"
+                                  UserAttributes="@(new Dictionary<string, object> { ["aria-label"] = Ui.T("devtools.search") })" />
                     <MudCheckBox T="bool"
                                  Value="_nonDefaultOnly"
                                  ValueChanged="@OnNonDefaultChangedAsync"
@@ -139,7 +141,8 @@
                                               Variant="Variant.Outlined"
                                               Margin="Margin.Dense"
                                               Class="flex-grow-1"
-                                              Style="font-family: monospace; font-size: 0.8rem;" />
+                                              Style="font-family: monospace; font-size: 0.8rem;"
+                                              UserAttributes="@(new Dictionary<string, object> { ["aria-label"] = Ui.T("devtools.editValueAria", elem.CoordinateDisplay) })" />
                                 @if (!elem.IsReadOnly)
                                 {
                                     <MudButton Variant="Variant.Filled"
@@ -233,7 +236,8 @@
                                               Variant="Variant.Outlined"
                                               Margin="Margin.Dense"
                                               Class="flex-grow-1"
-                                              Style="font-family: monospace; font-size: 0.8rem;" />
+                                              Style="font-family: monospace; font-size: 0.8rem;"
+                                              UserAttributes="@(new Dictionary<string, object> { ["aria-label"] = Ui.T("devtools.editValueAria", c.CoordinateDisplay) })" />
                                 <MudButton Variant="Variant.Filled" Color="Color.Primary" Size="Size.Small" Disabled="@_busy"
                                            OnClick="@(() => CommitScanCandidateEditAsync(c, key))">
                                     @Ui.T("devtools.apply")
@@ -254,7 +258,8 @@
                               Lines="8"
                               Variant="Variant.Outlined"
                               Placeholder="FOR LOCAL, 0, CHARANUM&#10;    BASE:LOCAL:0 = MAXBASE:LOCAL:0&#10;NEXT"
-                              Style="font-family: Consolas, monospace; font-size: 0.82rem;" />
+                              Style="font-family: Consolas, monospace; font-size: 0.82rem;"
+                              UserAttributes="@(new Dictionary<string, object> { ["aria-label"] = Ui.T("devtools.tabSideConsole") })" />
                 <div class="d-flex align-center justify-space-between">
                     <MudCheckBox T="bool" @bind-Value="_autoUndo" Dense="true" Label="@Ui.T("devtools.autoUndo")" />
                     <div class="d-flex gap-1">

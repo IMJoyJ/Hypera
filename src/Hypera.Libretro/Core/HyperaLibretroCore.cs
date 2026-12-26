@@ -936,7 +936,7 @@ public sealed partial class HyperaLibretroCore : IDisposable
 
         if (ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
         {
-            var zipVfs = new ZipArchiveVfs(fullPath);
+            var zipVfs = new ZipArchiveVfs(fullPath, options: hepReadOptions);
             owned.Add(zipVfs);
             return (zipVfs, null);
         }

@@ -20,6 +20,38 @@ public partial class PlayStage
     private long _lastHoverSyncTickMs;
     private int _hoverSyncInFlight;
 
+    private static readonly int[] s_timeoutAnnouncementThresholdsSeconds = [60, 30, 15, 10, 5, 3, 2, 1];
+    internal static readonly TimeSpan TimeoutAnnouncementThrottle = TimeSpan.FromMilliseconds(400);
+
+    internal static bool ShouldAnnounceTimeout(InputRequestKind kind) =>
+        kind != InputRequestKind.TimedWait;
+
+    internal static bool TrySelectTimeoutAnnouncementSeconds(
+        double totalSeconds,
+        double remainingSeconds,
+        ref int lastAnnouncedThresholdSeconds,
+        out int thresholdSeconds)
+    {
+        int selected = -1;
+        foreach (int threshold in s_timeoutAnnouncementThresholdsSeconds)
+        {
+            if (threshold <= totalSeconds && remainingSeconds <= threshold)
+            {
+                selected = threshold;
+            }
+        }
+
+        if (selected > 0 && selected < lastAnnouncedThresholdSeconds)
+        {
+            lastAnnouncedThresholdSeconds = selected;
+            thresholdSeconds = selected;
+            return true;
+        }
+
+        thresholdSeconds = 0;
+        return false;
+    }
+
     private void ConfigurePendingTimeout(InputRequest? pending)
     {
         if (pending is null || !pending.TimeoutMilliseconds.HasValue || pending.TimeoutMilliseconds.Value <= 0)
@@ -36,8 +68,10 @@ public partial class PlayStage
         CancelTimeout();
         _timeoutGenId = pending.GenerationId;
         long totalMs = pending.TimeoutMilliseconds.Value;
-        _remainingSeconds = totalMs / 1000.0;
+        double totalSeconds = totalMs / 1000.0;
+        _remainingSeconds = totalSeconds;
         bool showBadge = pending.Kind != InputRequestKind.TimedWait || totalMs >= 1000;
+        bool announceTimeout = ShouldAnnounceTimeout(pending.Kind);
         _showTimeoutBadge = showBadge;
         _timeoutCts = new CancellationTokenSource();
         CancellationToken ct = _timeoutCts.Token;
@@ -62,6 +96,7 @@ public partial class PlayStage
 
                 var sw = Stopwatch.StartNew();
                 int lastDisplayedTenths = (int)Math.Ceiling(totalMs / 100.0);
+                int lastAnnouncedThresholdSeconds = int.MaxValue;
                 while (true)
                 {
                     long leftMs = totalMs - sw.ElapsedMilliseconds;
@@ -77,7 +112,18 @@ public partial class PlayStage
                         break;
                     }
 
-                    _remainingSeconds = leftMs / 1000.0;
+                    double remainingSeconds = leftMs / 1000.0;
+                    _remainingSeconds = remainingSeconds;
+                    if (announceTimeout &&
+                        !ct.IsCancellationRequested &&
+                        TrySelectTimeoutAnnouncementSeconds(totalSeconds, remainingSeconds, ref lastAnnouncedThresholdSeconds, out int thresholdSeconds))
+                    {
+                        LiveAnnouncer.AnnouncePolite(
+                            Ui.T("player.timeoutRemaining", thresholdSeconds.ToString(CultureInfo.InvariantCulture)),
+                            throttle: TimeoutAnnouncementThrottle,
+                            throttleKey: "playstage.timeout");
+                    }
+
                     int tenths = (int)Math.Ceiling(leftMs / 100.0);
                     if (tenths != lastDisplayedTenths)
                     {
@@ -130,12 +176,18 @@ public partial class PlayStage
         CancelTimeout();
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             EnsureFrameSubscription(sid);
-            RuntimeSessionSnapshot snap = await SessionManager.SubmitInputAsync(sid, Ui.CurrentUser!.Id, response);
-            if (snap.Display.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
+            RuntimeSessionRenderState? state = await SessionManager.SubmitInputForRenderAsync(
+                sid,
+                Ui.CurrentUser!.Id,
+                response,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
+                acknowledgeFrame: false);
+            if (state is not null && state.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
             {
-                await RefreshRenderStateAsync(sid);
+                await ApplyRenderStateAsync(state, sid);
             }
             else
             {
@@ -177,13 +229,19 @@ public partial class PlayStage
         int deltaLines = e.DeltaY < 0 ? step : -step;
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             int prevOffset = _renderState.ScrollOffsetLines;
             int clampedTarget = (int)Math.Clamp((long)prevOffset + deltaLines, 0L, _renderState.MaxScrollOffsetLines);
-            RuntimeSessionSnapshot snap = await SessionManager.ScrollSessionAsync(sid, Ui.CurrentUser!.Id, deltaLines);
-            if (snap.Display.FrameSequence > _renderState.FrameSequence || clampedTarget != prevOffset)
+            RuntimeSessionRenderState? state = await SessionManager.ScrollSessionForRenderAsync(
+                sid,
+                Ui.CurrentUser!.Id,
+                deltaLines,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
+                acknowledgeFrame: false);
+            if (state is not null && (state.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq) || clampedTarget != prevOffset))
             {
-                await RefreshRenderStateAsync(sid);
+                await ApplyRenderStateAsync(state, sid);
             }
         }
         catch
@@ -201,8 +259,20 @@ public partial class PlayStage
 
         try
         {
-            await SessionManager.ScrollSessionAsync(_renderState.Summary.SessionId, Ui.CurrentUser!.Id, 0, scrollToBottom: true);
-            await RefreshRenderStateAsync(_renderState.Summary.SessionId);
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
+            Guid sid = _renderState.Summary.SessionId;
+            int prevOffset = _renderState.ScrollOffsetLines;
+            RuntimeSessionRenderState? state = await SessionManager.ScrollSessionForRenderAsync(
+                sid,
+                Ui.CurrentUser!.Id,
+                0,
+                scrollToBottom: true,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
+                acknowledgeFrame: false);
+            if (state is not null && (state.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq) || state.ScrollOffsetLines != prevOffset))
+            {
+                await ApplyRenderStateAsync(state, sid);
+            }
         }
         catch
         {
@@ -234,20 +304,24 @@ public partial class PlayStage
         CancelTimeout();
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             Guid uid = Ui.CurrentUser!.Id;
             int mouseBtn = MapMouseButton(e.Button);
             EnsureFrameSubscription(sid);
 
-            SessionHitTestActionResult hitResult = await SessionManager.HitTestAndClickAsync(
+            long afterAudioSeq = GetAfterAudioEventSequence(sid);
+            SessionHitTestRenderResult hitResult = await SessionManager.HitTestAndClickForRenderAsync(
                 sid,
                 uid,
                 coords.X,
                 coords.Y,
                 mouseBtn,
-                submitIfInteractive: true);
+                submitIfInteractive: true,
+                afterAudioEventSequence: afterAudioSeq,
+                acknowledgeFrame: false);
 
-            RuntimeSessionSnapshot latestSnap = hitResult.Snapshot;
+            RuntimeSessionRenderState? latestState = hitResult.RenderState;
             if (!hitResult.InputSubmitted && item.Button is { IsButton: true } btn)
             {
                 var fallback = new InputResponse(
@@ -256,12 +330,17 @@ public partial class PlayStage
                     IntValue: btn.IsInteger ? btn.IntValue : null,
                     StringValue: btn.StringValue ?? (btn.IsInteger ? btn.IntValue.ToString(CultureInfo.InvariantCulture) : item.Text),
                     HitTest: hitResult.HitTestSlots);
-                latestSnap = await SessionManager.SubmitInputAsync(sid, uid, fallback);
+                latestState = await SessionManager.SubmitInputForRenderAsync(
+                    sid,
+                    uid,
+                    fallback,
+                    afterAudioEventSequence: afterAudioSeq,
+                    acknowledgeFrame: false);
             }
 
-            if (latestSnap.Display.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
+            if (latestState is not null && latestState.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
             {
-                await RefreshRenderStateAsync(sid);
+                await ApplyRenderStateAsync(latestState, sid);
             }
             else
             {
@@ -297,27 +376,30 @@ public partial class PlayStage
         _error = null;
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             Guid uid = Ui.CurrentUser!.Id;
             int mouseBtn = MapMouseButton(e.Button);
             EnsureFrameSubscription(sid);
 
-            SessionHitTestActionResult hitResult = await SessionManager.HitTestAndClickAsync(
+            SessionHitTestRenderResult hitResult = await SessionManager.HitTestAndClickForRenderAsync(
                 sid,
                 uid,
                 coords.X,
                 coords.Y,
                 mouseBtn,
-                submitIfInteractive: true);
+                submitIfInteractive: true,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
+                acknowledgeFrame: false);
 
             if (hitResult.InputSubmitted)
             {
                 _userSubmittedSinceLastPrompt = true;
                 _lastSubmitWasTimeout = false;
                 CancelTimeout();
-                if (hitResult.Snapshot.Display.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
+                if (hitResult.RenderState.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
                 {
-                    await RefreshRenderStateAsync(sid);
+                    await ApplyRenderStateAsync(hitResult.RenderState, sid);
                 }
                 else
                 {

@@ -1,0 +1,89 @@
+@if (!string.IsNullOrWhiteSpace(TooltipText))
+{
+    <MudTooltip Text="@TooltipText">
+        <MudIconButton Icon="@Icon"
+                       Size="@Size"
+                       Color="@Color"
+                       Variant="@Variant"
+                       Edge="@Edge"
+                       Disabled="@Disabled"
+                       Href="@Href"
+                       Target="@Target"
+                       Class="@Class"
+                       Style="@Style"
+                       OnClick="@OnClick"
+                       @attributes="MergedAttributes" />
+    </MudTooltip>
+}
+else
+{
+    <MudIconButton Icon="@Icon"
+                   Size="@Size"
+                   Color="@Color"
+                   Variant="@Variant"
+                   Edge="@Edge"
+                   Disabled="@Disabled"
+                   Href="@Href"
+                   Target="@Target"
+                   Class="@Class"
+                   Style="@Style"
+                   OnClick="@OnClick"
+                   @attributes="MergedAttributes" />
+}
+
+@code {
+    [Parameter, EditorRequired]
+    public string AriaLabel { get; set; } = string.Empty;
+
+    [Parameter]
+    public string? TooltipText { get; set; }
+
+    [Parameter]
+    public string? Icon { get; set; }
+
+    [Parameter]
+    public Size Size { get; set; } = Size.Medium;
+
+    [Parameter]
+    public Color Color { get; set; } = Color.Default;
+
+    [Parameter]
+    public Variant Variant { get; set; } = Variant.Text;
+
+    [Parameter]
+    public Edge Edge { get; set; } = Edge.False;
+
+    [Parameter]
+    public bool Disabled { get; set; }
+
+    [Parameter]
+    public string? Href { get; set; }
+
+    [Parameter]
+    public string? Target { get; set; }
+
+    [Parameter]
+    public string? Class { get; set; }
+
+    [Parameter]
+    public string? Style { get; set; }
+
+    [Parameter]
+    public EventCallback<MouseEventArgs> OnClick { get; set; }
+
+    [Parameter(CaptureUnmatchedValues = true)]
+    public Dictionary<string, object>? AdditionalAttributes { get; set; }
+
+    private IReadOnlyDictionary<string, object> MergedAttributes
+    {
+        get
+        {
+            var attrs = AdditionalAttributes is not null
+                ? new Dictionary<string, object>(AdditionalAttributes, StringComparer.OrdinalIgnoreCase)
+                : new Dictionary<string, object>(StringComparer.OrdinalIgnoreCase);
+
+            attrs["aria-label"] = AriaLabel;
+            return attrs;
+        }
+    }
+}

@@ -794,8 +794,8 @@ public sealed class PlatformInputBackendTests
         RuntimeSessionRenderState initialRender = (await ws.Sessions.GetSessionRenderStateAsync(sid, admin.Id))!;
         FocusableTargetDto btn42 = Assert.Single(initialRender.FocusableTargets, t => t.DisplayValue == "42");
         await ws.Sessions.UpdatePointerHoverAsync(sid, admin.Id, btn42.ActivationX, btn42.ActivationY, isInsideViewport: true);
-        Assert.Equal((int)MathF.Round(btn42.ActivationX), engine.MouseX);
-        Assert.Equal((int)MathF.Round(btn42.ActivationY), engine.MouseY);
+        Assert.Equal((int)MathF.Floor(btn42.ActivationX), engine.MouseX);
+        Assert.Equal((int)MathF.Floor(btn42.ActivationY), engine.MouseY);
         Assert.Equal("42", engine.HoveredButtonValue);
 
         // Right-click during INPUTMOUSEKEY -> RESULT:0 == 1, RESULT:1 == 0x200000, bottom-origin MOUSEY().
@@ -803,7 +803,7 @@ public sealed class PlatformInputBackendTests
             sid, admin.Id, btn42.ActivationX, btn42.ActivationY, InputHitTestSlots.MouseButtonRight, submitIfInteractive: true);
         Assert.True(imkHit.InputSubmitted);
         RuntimeSessionRenderState afterImk = (await ws.Sessions.GetSessionRenderStateAsync(sid, admin.Id))!;
-        int expectedMy = (int)MathF.Round(btn42.ActivationY) - engine.Viewport.LogicalHeight;
+        int expectedMy = (int)MathF.Floor(btn42.ActivationY) - engine.Viewport.LogicalHeight;
         Assert.Contains(
             afterImk.Scene.VisibleLines,
             l => l.PlainText.Contains($"IMK R0=1 R1={InputHitTestSlots.MouseButtonRight}", StringComparison.Ordinal)
@@ -814,14 +814,19 @@ public sealed class PlatformInputBackendTests
         await ws.Sessions.UpdatePointerHoverAsync(sid, admin.Id, 0f, 0f, isInsideViewport: false);
         Assert.Empty(engine.HoveredButtonValue);
 
-        // Middle-click on empty canvas during MouseExtended TINPUT -> accepted with RESULT:0 == 99, RESULT:1 == 0x400000.
+        // XButton1 is NOT accepted on MouseExtended TINPUT (EM+EE only accepts Left/Right/Middle).
+        SessionHitTestActionResult mextX1 = await ws.Sessions.HitTestAndClickAsync(
+            sid, admin.Id, 700f, 500f, InputHitTestSlots.MouseButtonX1, submitIfInteractive: true);
+        Assert.False(mextX1.InputSubmitted);
+
+        // Middle-click on empty canvas during MouseExtended TINPUT -> accepted with RESULT:0 == 99, RESULT:1 == 3.
         SessionHitTestActionResult mextHit = await ws.Sessions.HitTestAndClickAsync(
             sid, admin.Id, 700f, 500f, InputHitTestSlots.MouseButtonMiddle, submitIfInteractive: true);
         Assert.True(mextHit.InputSubmitted);
         RuntimeSessionRenderState afterMext = (await ws.Sessions.GetSessionRenderStateAsync(sid, admin.Id))!;
         Assert.Contains(
             afterMext.Scene.VisibleLines,
-            l => l.PlainText.Contains($"MEXT R0=99 R1={InputHitTestSlots.MouseButtonMiddle}", StringComparison.Ordinal));
+            l => l.PlainText.Contains("MEXT R0=99 R1=3", StringComparison.Ordinal));
 
         // Standard INPUT: right-click on button must NOT submit; left-click submits 42.
         FocusableTargetDto btn42Now = Assert.Single(afterMext.FocusableTargets, t => t.DisplayValue == "42");

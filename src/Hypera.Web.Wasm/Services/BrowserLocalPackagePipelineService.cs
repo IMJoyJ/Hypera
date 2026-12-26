@@ -282,7 +282,7 @@ public sealed class BrowserLocalPackagePipelineService(
                 using var ms = new MemoryStream(fileBytes, writable: false);
                 using IVirtualFileSystem rawVfs = isHep
                     ? new HepArchiveVfs(ms, "recompile.hep", leaveOpen: true, options: softLimitStore.CreateHepReadOptions())
-                    : new ZipArchiveVfs(ms, "upload.zip", leaveOpen: true);
+                    : new ZipArchiveVfs(ms, "upload.zip", leaveOpen: true, options: softLimitStore.CreateHepReadOptions());
 
                 IVirtualFileSystem effectiveVfs = UnwrapSingleTopFolderIfNeeded(rawVfs, includeDotDirs);
                 (byte[] compiledHep, string? warnJson) = CompileVfsToHepV2(effectiveVfs, compilerOptions, includeDotDirs);

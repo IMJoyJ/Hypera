@@ -132,7 +132,7 @@ public sealed class DisplayAndAnimationTests
         McpTurnResult clickRes = await manager.SendInputAsync(
             s3.SessionId,
             new McpInputOptions { MouseX = 120, MouseY = 240, MouseButton = 1 });
-        Assert.Contains("MOUSE_RES 1 1048576 0 0 120 -360", clickRes.FormattedOutput);
+        Assert.Contains("MOUSE_RES 1 1048576 120 -360 120 -360", clickRes.FormattedOutput);
     }
 
     [Fact]

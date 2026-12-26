@@ -605,7 +605,7 @@ public partial class HyperaSkiaElement
                 ? hit.ActiveButton.IntValue
                 : hit.ActiveCbgButton is { IsButton: true } cbg
                     ? cbg.ButtonValue
-                    : hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : null;
+                    : null;
             string? strVal = hit.HasActiveButton ? hit.ActiveButton!.StringValue : null;
             engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: intVal, StringValue: strVal, HitTest: hitSlots));
             return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
@@ -621,7 +621,8 @@ public partial class HyperaSkiaElement
             return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
-        bool allowedButton = button == MouseButton.Left || (req.MouseExtended && mouseBtnCode != 0);
+        bool allowedButton = button == MouseButton.Left ||
+                             (req.MouseExtended && InputHitTestSlots.ToMouseExtendedButtonCode(mouseBtnCode, defaultToLeft: false) != 0);
         if (!allowedButton || !req.AllowMouseHitTest)
         {
             return false;

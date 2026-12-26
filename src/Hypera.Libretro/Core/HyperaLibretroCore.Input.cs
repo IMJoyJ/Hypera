@@ -1271,7 +1271,7 @@ public sealed partial class HyperaLibretroCore
                 ? hit.ActiveButton.IntValue
                 : hit.ActiveCbgButton is { IsButton: true } cbg
                     ? cbg.ButtonValue
-                    : hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : null;
+                    : null;
             string? strVal = hit.HasActiveButton ? hit.ActiveButton!.StringValue : null;
             engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: intVal, StringValue: strVal, HitTest: hitSlots));
             return FinishIfAccepted(engine, req.GenerationId);
@@ -1286,7 +1286,7 @@ public sealed partial class HyperaLibretroCore
         }
 
         bool allowedButton = normalizedButton == InputHitTestSlots.MouseButtonLeft ||
-                             (req.MouseExtended && normalizedButton != 0);
+                             (req.MouseExtended && InputHitTestSlots.ToMouseExtendedButtonCode(normalizedButton, defaultToLeft: false) != 0);
         if (!allowedButton || !req.AllowMouseHitTest)
         {
             return false;

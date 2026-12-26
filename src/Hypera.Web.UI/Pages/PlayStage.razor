@@ -14,6 +14,7 @@
 @inject IPlayStageSaveStateClient SaveStateClient
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
+@inject IHyperaLiveAnnouncer LiveAnnouncer
 @inject IJSRuntime Js
 @inject NavigationManager Navigation
 
@@ -196,18 +197,20 @@
                     </ActivatorContent>
                     <ChildContent>
                         <div class="px-3 py-2 d-flex align-center gap-2" style="width: 210px;" @onclick:stopPropagation="true">
-                            <MudIconButton Icon="@(_muted ? Icons.Material.Filled.VolumeOff : Icons.Material.Filled.VolumeUp)"
-                                           Size="Size.Small"
-                                           Color="@(_muted ? Color.Secondary : Color.Primary)"
-                                           title="@(_muted ? Ui.T("player.unmute") : Ui.T("player.mute"))"
-                                           OnClick="@ToggleMuteAsync" />
-                            <MudSlider T="int"
-                                       Value="_masterVolume"
-                                       ValueChanged="@OnVolumeChangedAsync"
-                                       Min="0"
-                                       Max="100"
-                                       Size="Size.Small"
-                                       Class="flex-grow-1" />
+                            <HyperaIconButton Icon="@(_muted ? Icons.Material.Filled.VolumeOff : Icons.Material.Filled.VolumeUp)"
+                                              Size="Size.Small"
+                                              Color="@(_muted ? Color.Secondary : Color.Primary)"
+                                              AriaLabel="@(_muted ? Ui.T("player.unmute") : Ui.T("player.mute"))"
+                                              TooltipText="@(_muted ? Ui.T("player.unmute") : Ui.T("player.mute"))"
+                                              OnClick="@ToggleMuteAsync" />
+                            <HyperaLabeledSlider T="int"
+                                                 AriaLabel="@Ui.T("player.volumeSlider")"
+                                                 Value="_masterVolume"
+                                                 ValueChanged="@OnVolumeChangedAsync"
+                                                 Min="0"
+                                                 Max="100"
+                                                 Size="Size.Small"
+                                                 Class="flex-grow-1" />
                             <MudText Typo="Typo.caption" Style="min-width: 28px; text-align: right;">@_masterVolume%</MudText>
                         </div>
                     </ChildContent>
@@ -381,61 +384,67 @@
             <div class="hypera-fs-overlay" @onclick:stopPropagation="true">
                 @if (HasActiveSaveStateSession)
                 {
-                    <MudIconButton Icon="@Icons.Material.Filled.BookmarkAdd"
-                                   Size="Size.Small"
-                                   Color="Color.Inherit"
-                                   Style="color: #E2E8F0;"
-                                   title="@SaveStateTooltip"
-                                   Disabled="@_busy"
-                                   OnClick="@SaveCurrentStateSlotAsync" />
+                    <HyperaIconButton Icon="@Icons.Material.Filled.BookmarkAdd"
+                                      Size="Size.Small"
+                                      Color="Color.Inherit"
+                                      Style="color: #E2E8F0;"
+                                      AriaLabel="@SaveStateTooltip"
+                                      TooltipText="@SaveStateTooltip"
+                                      Disabled="@_busy"
+                                      OnClick="@SaveCurrentStateSlotAsync" />
 
-                    <MudIconButton Icon="@Icons.Material.Filled.Restore"
-                                   Size="Size.Small"
-                                   Color="Color.Inherit"
-                                   Style="color: #E2E8F0;"
-                                   title="@LoadStateTooltip"
-                                   Disabled="@(!CanLoadCurrentSaveSlot)"
-                                   OnClick="@LoadCurrentStateSlotAsync" />
+                    <HyperaIconButton Icon="@Icons.Material.Filled.Restore"
+                                      Size="Size.Small"
+                                      Color="Color.Inherit"
+                                      Style="color: #E2E8F0;"
+                                      AriaLabel="@LoadStateTooltip"
+                                      TooltipText="@LoadStateTooltip"
+                                      Disabled="@(!CanLoadCurrentSaveSlot)"
+                                      OnClick="@LoadCurrentStateSlotAsync" />
                 }
 
                 @if (_renderState is { Summary.MaxUndoSteps: > 0 })
                 {
-                    <MudIconButton Icon="@Icons.Material.Filled.Undo"
-                                   Size="Size.Small"
-                                   Color="Color.Inherit"
-                                   Style="color: #E2E8F0;"
-                                   title="@Ui.T("player.undo")"
-                                   Disabled="@(_busy || !_renderState.Summary.CanUndo)"
-                                   OnClick="@UndoSessionAsync" />
+                    <HyperaIconButton Icon="@Icons.Material.Filled.Undo"
+                                      Size="Size.Small"
+                                      Color="Color.Inherit"
+                                      Style="color: #E2E8F0;"
+                                      AriaLabel="@Ui.T("player.undo")"
+                                      TooltipText="@Ui.T("player.undo")"
+                                      Disabled="@(_busy || !_renderState.Summary.CanUndo)"
+                                      OnClick="@UndoSessionAsync" />
                 }
 
-                <MudIconButton Icon="@VolumeIcon"
-                               Size="Size.Small"
-                               Color="Color.Inherit"
-                               Style="color: #E2E8F0;"
-                               title="@(_muted ? Ui.T("player.unmute") : Ui.T("player.mute"))"
-                               OnClick="@ToggleMuteAsync" />
+                <HyperaIconButton Icon="@VolumeIcon"
+                                  Size="Size.Small"
+                                  Color="Color.Inherit"
+                                  Style="color: #E2E8F0;"
+                                  AriaLabel="@(_muted ? Ui.T("player.unmute") : Ui.T("player.mute"))"
+                                  TooltipText="@(_muted ? Ui.T("player.unmute") : Ui.T("player.mute"))"
+                                  OnClick="@ToggleMuteAsync" />
 
-                <MudIconButton Icon="@Icons.Material.Filled.Settings"
-                               Size="Size.Small"
-                               Color="Color.Inherit"
-                               Style="color: #E2E8F0;"
-                               title="@Ui.T("settings.input.toolbarTooltip")"
-                               OnClick="@OpenInputSettingsDialogAsync" />
+                <HyperaIconButton Icon="@Icons.Material.Filled.Settings"
+                                  Size="Size.Small"
+                                  Color="Color.Inherit"
+                                  Style="color: #E2E8F0;"
+                                  AriaLabel="@Ui.T("settings.input.toolbarTooltip")"
+                                  TooltipText="@Ui.T("settings.input.toolbarTooltip")"
+                                  OnClick="@OpenInputSettingsDialogAsync" />
 
-                <MudIconButton Icon="@Icons.Material.Filled.Save"
-                               Size="Size.Small"
-                               Color="Color.Inherit"
-                               Style="color: #E2E8F0;"
-                               title="@Ui.T("saves.title")"
-                               aria-label="@Ui.T("saves.title")"
-                               OnClick="@ToggleSavesDrawer" />
+                <HyperaIconButton Icon="@Icons.Material.Filled.Save"
+                                  Size="Size.Small"
+                                  Color="Color.Inherit"
+                                  Style="color: #E2E8F0;"
+                                  AriaLabel="@Ui.T("saves.title")"
+                                  TooltipText="@Ui.T("saves.title")"
+                                  OnClick="@ToggleSavesDrawer" />
 
-                <MudIconButton Icon="@Icons.Material.Filled.FullscreenExit"
-                               Size="Size.Small"
-                               Color="Color.Primary"
-                               title="@Ui.T("player.exitFullscreenTooltip")"
-                               OnClick="@ToggleFullscreenAsync" />
+                <HyperaIconButton Icon="@Icons.Material.Filled.FullscreenExit"
+                                  Size="Size.Small"
+                                  Color="Color.Primary"
+                                  AriaLabel="@Ui.T("player.exitFullscreenTooltip")"
+                                  TooltipText="@Ui.T("player.exitFullscreenTooltip")"
+                                  OnClick="@ToggleFullscreenAsync" />
             </div>
         }
 
@@ -551,6 +560,7 @@
                                value="@_inputText"
                                @onclick="@OnInputBoxMouseClickAsync"
                                @oninput="@(e => _inputText = e.Value?.ToString() ?? string.Empty)"
+                               aria-label="@Ui.T("player.inputLabel")"
                                placeholder="@Ui.T("player.inputPlaceholder")"
                                disabled="@_busy"
                                autocomplete="off" />
@@ -559,21 +569,23 @@
                     <button type="button"
                             tabindex="-1"
                             class="hypera-inputbar-icon-btn hypera-inputbar-icon-btn-primary"
+                            aria-label="@Ui.T("settings.input.bar.submitTooltip")"
                             title="@Ui.T("settings.input.bar.submitTooltip")"
                             disabled="@_busy"
                             @onmousedown:preventDefault="true"
                             @onclick="@SubmitTextInputAsync">
-                        ↵
+                        <span aria-hidden="true">↵</span>
                     </button>
 
                     <button type="button"
                             tabindex="-1"
                             class="@(IsOskOpen ? "hypera-inputbar-icon-btn hypera-inputbar-icon-btn-active" : "hypera-inputbar-icon-btn")"
+                            aria-label="@Ui.T("settings.input.bar.oskTooltip")"
                             title="@Ui.T("settings.input.bar.oskTooltip")"
                             disabled="@_busy"
                             @onmousedown:preventDefault="true"
                             @onclick="@ToggleOskFromButton">
-                        ⌨
+                        <span aria-hidden="true">⌨</span>
                     </button>
                 }
             }
@@ -596,6 +608,7 @@
                                value="@_oneCharText"
                                @onclick="@OnInputBoxMouseClickAsync"
                                @oninput="@(e => OnOneCharChangedAsync(e.Value?.ToString() ?? string.Empty))"
+                               aria-label="@Ui.T("player.inputLabel")"
                                placeholder="@Ui.T("player.inputPlaceholder")"
                                disabled="@_busy"
                                maxlength="1"
@@ -605,21 +618,23 @@
                     <button type="button"
                             tabindex="-1"
                             class="hypera-inputbar-icon-btn hypera-inputbar-icon-btn-primary"
+                            aria-label="@Ui.T("settings.input.bar.submitTooltip")"
                             title="@Ui.T("settings.input.bar.submitTooltip")"
                             disabled="@_busy"
                             @onmousedown:preventDefault="true"
                             @onclick="@SubmitOneCharBufferOrEmptyAsync">
-                        ↵
+                        <span aria-hidden="true">↵</span>
                     </button>
 
                     <button type="button"
                             tabindex="-1"
                             class="@(IsOskOpen ? "hypera-inputbar-icon-btn hypera-inputbar-icon-btn-active" : "hypera-inputbar-icon-btn")"
+                            aria-label="@Ui.T("settings.input.bar.oskTooltip")"
                             title="@Ui.T("settings.input.bar.oskTooltip")"
                             disabled="@_busy"
                             @onmousedown:preventDefault="true"
                             @onclick="@ToggleOskFromButton">
-                        ⌨
+                        <span aria-hidden="true">⌨</span>
                     </button>
                     <MudSpacer />
                 }

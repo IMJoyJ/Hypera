@@ -8,6 +8,7 @@
 <MudPopoverProvider />
 <MudDialogProvider MaxWidth="MaxWidth.Medium" FullWidth="true" CloseOnEscapeKey="true" />
 <MudSnackbarProvider />
+<HyperaLiveAnnouncer />
 
 <MudLayout Class="@(Ui.IsPlayStageActive ? "hypera-layout-play" : "")">
     @if (!Ui.IsFullscreen)
@@ -127,11 +128,18 @@
                                         </MudMenuItem>
                                     }
                                     <MudDivider />
-                                    <MudMenuItem Icon="@Icons.Material.Filled.Logout" OnClick="@OnLogout">
+                                    <MudMenuItem Icon="@Icons.Material.Filled.Logout" OnClick="@OnLogoutAsync">
                                         @Ui.T("auth.logout")
                                     </MudMenuItem>
                                 </ChildContent>
                             </MudMenu>
+                            <form @ref="_logoutFormRef"
+                                  method="post"
+                                  action="/api/auth/logout"
+                                  style="display: none;"
+                                  aria-hidden="true">
+                                <AntiforgeryToken />
+                            </form>
                         }
                         else
                         {
@@ -214,6 +222,7 @@
     private bool _lastSyncedDarkMode = true;
     private string? _lastSyncedUiLanguage;
     private ElementReference _mainContentRef;
+    private ElementReference _logoutFormRef;
 
     private string MainContentClass =>
         Ui.IsFullscreen
@@ -357,9 +366,16 @@
         }
     }
 
-    private void OnLogout()
+    private async Task OnLogoutAsync()
     {
-        Navigation.NavigateTo("/api/auth/logout", forceLoad: true);
+        try
+        {
+            await Js.InvokeVoidAsync("hyperaPlayer.submitForm", _logoutFormRef);
+        }
+        catch
+        {
+            // Ignore JS interop failures when circuit is disconnecting
+        }
     }
 
     private void OnUiChanged()

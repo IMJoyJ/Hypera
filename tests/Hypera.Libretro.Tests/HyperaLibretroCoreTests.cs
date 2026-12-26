@@ -1244,7 +1244,7 @@ public sealed partial class HyperaLibretroCoreTests
         Assert.InRange(GetFlag(core, 2), 238L, 242L);
         Assert.InRange(GetFlag(core, 3), 180L - ViewportHeight - 2L, 180L - ViewportHeight + 2L);
 
-        // 2. TINPUT with MouseExtended=true: middle-click on empty canvas should submit 0x400000.
+        // 2. TINPUT with MouseExtended=true: middle-click on empty canvas should submit RESULT:1 == 3 (EM+EE Middle).
         Assert.Equal(InputRequestKind.IntValue, core.Engine.PendingInputRequest?.Kind);
         Assert.True(core.Engine.PendingInputRequest?.MouseExtended);
         host.SetPointerLogical(600f, 450f, ViewportWidth, ViewportHeight, pressed: false);
@@ -1254,7 +1254,7 @@ public sealed partial class HyperaLibretroCoreTests
         core.RunFrame();
 
         Assert.Equal(99L, GetFlag(core, 4));
-        Assert.Equal(InputHitTestSlots.MouseButtonMiddle, GetFlag(core, 5));
+        Assert.Equal(3L, GetFlag(core, 5));
 
         // 3. Standard INPUT (MouseExtended=false): right-click on button must NOT submit the button,
         // while left-click submits 10.

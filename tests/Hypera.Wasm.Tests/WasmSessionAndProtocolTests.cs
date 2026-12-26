@@ -514,7 +514,16 @@ public sealed class WasmSessionAndProtocolTests
                 && l.PlainText.Contains("MY=-", StringComparison.Ordinal)
                 && l.PlainText.Contains("MB=77", StringComparison.Ordinal));
 
-        // Middle-click on empty canvas during MouseExtended TINPUT -> accepted with RESULT:1 == 0x400000.
+        // XButton1 is NOT accepted on MouseExtended TINPUT (EM+EE only accepts Left/Right/Middle).
+        WasmHitTestResultDto mextX1 = registry.HitTestAndClick(
+            mounted.SessionId,
+            700f,
+            500f,
+            mouseButton: Hypera.Runtime.InputHitTestSlots.MouseButtonX1,
+            submitIfInteractive: true);
+        Assert.False(mextX1.InputSubmitted);
+
+        // Middle-click on empty canvas during MouseExtended TINPUT -> accepted with RESULT:1 == 3.
         WasmHitTestResultDto mextHit = registry.HitTestAndClick(
             mounted.SessionId,
             700f,
@@ -526,7 +535,7 @@ public sealed class WasmSessionAndProtocolTests
         WasmRenderStateDto afterMext = registry.CaptureRenderState(mounted.SessionId);
         Assert.Contains(
             afterMext.VisibleLines,
-            l => l.PlainText.Contains($"WMEXT R0=99 R1={Hypera.Runtime.InputHitTestSlots.MouseButtonMiddle}", StringComparison.Ordinal));
+            l => l.PlainText.Contains("WMEXT R0=99 R1=3", StringComparison.Ordinal));
 
         // Standard INPUT: right-click on button must NOT submit; left-click submits 77.
         FocusableTargetDto btn77Now = Assert.Single(afterMext.FocusableTargets, t => t.DisplayValue == "77");

@@ -229,6 +229,42 @@ public sealed class BrowserLocalRuntimeSessionManager(
         return new SessionHitTestActionResult(hit, slots, submitted, m.BuildSnapshot());
     }
 
+    public async Task<SessionHitTestRenderResult> HitTestAndClickForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        float logicalX,
+        float logicalY,
+        int mouseButton = 0,
+        bool submitIfInteractive = true,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default)
+    {
+        ManagedBrowserSession m = RequireSession(sessionId);
+        (ConsoleHitTestResult hit, InputHitTestSlots slots, bool submitted, ConsoleScene preClickScene) =
+            m.Runtime.HitTestAndClickWithScene(logicalX, logicalY, mouseButton, submitIfInteractive, includeDynamicAssetVersions: true);
+        m.Touch();
+        if (submitted)
+        {
+            await FlushDirtySavesAsync(m, cancellationToken);
+            m.PublishCurrentFrame();
+            EnsureBrowserAsyncPump(m);
+        }
+
+        RuntimeSessionRenderState renderState = submitted
+            ? CaptureRenderState(m, afterAudioEventSequence)
+            : m.Runtime.CaptureRenderState(
+                m.SessionId,
+                m.UserId,
+                m.AppId,
+                m.VersionId,
+                preClickScene,
+                m.VersionLabel,
+                m.LanguageCode,
+                afterAudioEventSequence);
+        return new SessionHitTestRenderResult(hit, slots, submitted, renderState);
+    }
+
     public Task<bool> UpdatePointerHoverAsync(
         Guid sessionId,
         Guid userId,
@@ -269,6 +305,23 @@ public sealed class BrowserLocalRuntimeSessionManager(
         return m.BuildSnapshot();
     }
 
+    public async Task<RuntimeSessionRenderState?> SubmitInputForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        InputResponse input,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default)
+    {
+        ManagedBrowserSession m = RequireSession(sessionId);
+        m.Runtime.SubmitInput(input);
+        m.Touch();
+        await FlushDirtySavesAsync(m, cancellationToken);
+        m.PublishCurrentFrame();
+        EnsureBrowserAsyncPump(m);
+        return CaptureRenderState(m, afterAudioEventSequence);
+    }
+
     public async Task<RuntimeSessionSnapshot> UndoSessionAsync(Guid sessionId, Guid userId, CancellationToken cancellationToken = default)
     {
         ManagedBrowserSession m = RequireSession(sessionId);
@@ -278,6 +331,22 @@ public sealed class BrowserLocalRuntimeSessionManager(
         m.PublishCurrentFrame();
         EnsureBrowserAsyncPump(m);
         return m.BuildSnapshot();
+    }
+
+    public async Task<RuntimeSessionRenderState?> UndoSessionForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default)
+    {
+        ManagedBrowserSession m = RequireSession(sessionId);
+        m.Runtime.Undo();
+        m.Touch();
+        await FlushDirtySavesAsync(m, cancellationToken);
+        m.PublishCurrentFrame();
+        EnsureBrowserAsyncPump(m);
+        return CaptureRenderState(m, afterAudioEventSequence);
     }
 
     public Task<RuntimeSaveStateExport> ExportSaveStateAsync(
@@ -349,6 +418,36 @@ public sealed class BrowserLocalRuntimeSessionManager(
         m.Touch();
         return Task.FromResult(m.BuildSnapshot());
     }
+
+    public Task<RuntimeSessionRenderState?> ScrollSessionForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        int deltaLines,
+        bool scrollToBottom = false,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default)
+    {
+        ManagedBrowserSession m = RequireSession(sessionId);
+        if (m.Runtime.Scroll(deltaLines, scrollToBottom))
+        {
+            m.PublishFrame(DisplayFrameReason.RedrawFlush);
+        }
+
+        m.Touch();
+        return Task.FromResult<RuntimeSessionRenderState?>(CaptureRenderState(m, afterAudioEventSequence));
+    }
+
+    private static RuntimeSessionRenderState CaptureRenderState(ManagedBrowserSession m, long afterAudioEventSequence) =>
+        m.Runtime.CaptureRenderState(
+            m.SessionId,
+            m.UserId,
+            m.AppId,
+            m.VersionId,
+            m.VersionLabel,
+            m.LanguageCode,
+            elapsedAnimationMs: 0,
+            afterAudioEventSequence: afterAudioEventSequence);
 
     public Task<bool> SetSessionScrollOffsetAsync(
         Guid sessionId,

@@ -75,11 +75,12 @@ else
                                     </span>
                                 </div>
 
-                                <MudIconButton Icon="@Icons.Material.Filled.Download"
-                                               Size="Size.Small"
-                                               Color="Color.Secondary"
-                                               title="@Ui.T("appDetail.sourceDownloadTooltip")"
-                                               OnClick="@(() => DownloadSubmissionSourceAsync(sub))" />
+                                <HyperaIconButton Icon="@Icons.Material.Filled.Download"
+                                                  Size="Size.Small"
+                                                  Color="Color.Secondary"
+                                                  AriaLabel="@Ui.T("appDetail.sourceDownloadTooltip")"
+                                                  TooltipText="@Ui.T("appDetail.sourceDownloadTooltip")"
+                                                  OnClick="@(() => DownloadSubmissionSourceAsync(sub))" />
                             </div>
 
                             @if (hasHighRisk)
@@ -216,16 +217,20 @@ else
                             <td>@rep.ReasonNote</td>
                             <td>
                                 <div class="d-flex justify-end gap-1">
-                                    <MudIconButton Icon="@Icons.Material.Filled.SwapHoriz"
-                                                   Size="Size.Small"
-                                                   Color="Color.Primary"
-                                                   Disabled="@_busy"
-                                                   OnClick="@(() => ToggleReputationStatusAsync(rep))" />
-                                    <MudIconButton Icon="@Icons.Material.Filled.Delete"
-                                                   Size="Size.Small"
-                                                   Color="Color.Error"
-                                                   Disabled="@_busy"
-                                                   OnClick="@(() => DeleteReputationAsync(rep))" />
+                                    <HyperaIconButton Icon="@Icons.Material.Filled.SwapHoriz"
+                                                      Size="Size.Small"
+                                                      Color="Color.Primary"
+                                                      AriaLabel="@Ui.T("admin.toggleReputationStatus")"
+                                                      TooltipText="@Ui.T("admin.toggleReputationStatus")"
+                                                      Disabled="@_busy"
+                                                      OnClick="@(() => ToggleReputationStatusAsync(rep))" />
+                                    <HyperaIconButton Icon="@Icons.Material.Filled.Delete"
+                                                      Size="Size.Small"
+                                                      Color="Color.Error"
+                                                      AriaLabel="@Ui.T("app.delete")"
+                                                      TooltipText="@Ui.T("app.delete")"
+                                                      Disabled="@_busy"
+                                                      OnClick="@(() => DeleteReputationAsync(rep))" />
                                 </div>
                             </td>
                         </tr>

@@ -6,6 +6,7 @@
 @inject IHostInputPlatformProvider PlatformProvider
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
+@inject IHyperaLiveAnnouncer LiveAnnouncer
 @inject IJSRuntime Js
 
 <div class="hypera-input-settings-root">
@@ -188,13 +189,14 @@
                         <MudText Typo="Typo.caption" Style="font-weight: 600;">
                             @Ui.T("settings.input.gamepad.analogDeadzone"): @_draft.AnalogDeadzone.ToString("0.00", CultureInfo.InvariantCulture)
                         </MudText>
-                        <MudSlider T="float"
-                                   @bind-Value="_draft.AnalogDeadzone"
-                                   Min="InputPreferences.MinAnalogDeadzone"
-                                   Max="InputPreferences.MaxAnalogDeadzone"
-                                   Step="0.01f"
-                                   Size="Size.Small"
-                                   Disabled="@(!_draft.GamepadEnabled)" />
+                        <HyperaLabeledSlider T="float"
+                                             AriaLabel="@Ui.T("settings.input.gamepad.analogDeadzone")"
+                                             @bind-Value="_draft.AnalogDeadzone"
+                                             Min="InputPreferences.MinAnalogDeadzone"
+                                             Max="InputPreferences.MaxAnalogDeadzone"
+                                             Step="0.01f"
+                                             Size="Size.Small"
+                                             Disabled="@(!_draft.GamepadEnabled)" />
                         <MudText Typo="Typo.caption" Color="Color.Secondary">
                             @Ui.T("settings.input.gamepad.analogDeadzoneHint", _draft.AnalogDeadzone.ToString("0.00", CultureInfo.InvariantCulture))
                         </MudText>
@@ -204,13 +206,14 @@
                         <MudText Typo="Typo.caption" Style="font-weight: 600;">
                             @Ui.T("settings.input.gamepad.virtualCursorSpeed"): @((int)MathF.Round(_draft.VirtualCursorSpeed))
                         </MudText>
-                        <MudSlider T="float"
-                                   @bind-Value="_draft.VirtualCursorSpeed"
-                                   Min="InputPreferences.MinVirtualCursorSpeed"
-                                   Max="InputPreferences.MaxVirtualCursorSpeed"
-                                   Step="25f"
-                                   Size="Size.Small"
-                                   Disabled="@(!_draft.GamepadEnabled)" />
+                        <HyperaLabeledSlider T="float"
+                                             AriaLabel="@Ui.T("settings.input.gamepad.virtualCursorSpeed")"
+                                             @bind-Value="_draft.VirtualCursorSpeed"
+                                             Min="InputPreferences.MinVirtualCursorSpeed"
+                                             Max="InputPreferences.MaxVirtualCursorSpeed"
+                                             Step="25f"
+                                             Size="Size.Small"
+                                             Disabled="@(!_draft.GamepadEnabled)" />
                         <MudText Typo="Typo.caption" Color="Color.Secondary">
                             @Ui.T("settings.input.gamepad.virtualCursorSpeedHint")
                         </MudText>
@@ -344,18 +347,20 @@
                                                 }
                                                 else
                                                 {
-                                                    <MudIconButton Icon="@Icons.Material.Filled.Add"
-                                                                   Size="Size.Small"
-                                                                   Style="padding: 2px;"
-                                                                   title="@Ui.T("settings.input.binding.add")"
-                                                                   OnClick="@(() => BeginKeyboardCaptureAsync(act))" />
+                                                    <HyperaIconButton Icon="@Icons.Material.Filled.Add"
+                                                                      Size="Size.Small"
+                                                                      Style="padding: 2px;"
+                                                                      AriaLabel="@Ui.T("settings.input.binding.add")"
+                                                                      TooltipText="@Ui.T("settings.input.binding.add")"
+                                                                      OnClick="@(() => BeginKeyboardCaptureAsync(act))" />
                                                     @if (kbList.Count > 0)
                                                     {
-                                                        <MudIconButton Icon="@Icons.Material.Filled.Clear"
-                                                                       Size="Size.Small"
-                                                                       Style="padding: 2px;"
-                                                                       title="@Ui.T("settings.input.binding.clear")"
-                                                                       OnClick="@(() => ClearKeyboardAction(act))" />
+                                                        <HyperaIconButton Icon="@Icons.Material.Filled.Clear"
+                                                                          Size="Size.Small"
+                                                                          Style="padding: 2px;"
+                                                                          AriaLabel="@Ui.T("settings.input.binding.clear")"
+                                                                          TooltipText="@Ui.T("settings.input.binding.clear")"
+                                                                          OnClick="@(() => ClearKeyboardAction(act))" />
                                                     }
                                                 }
                                             </div>
@@ -393,20 +398,22 @@
                                                 }
                                                 else
                                                 {
-                                                    <MudIconButton Icon="@Icons.Material.Filled.Add"
-                                                                   Size="Size.Small"
-                                                                   Style="padding: 2px;"
-                                                                   Disabled="@(!_draft.GamepadEnabled)"
-                                                                   title="@Ui.T("settings.input.binding.add")"
-                                                                   OnClick="@(() => BeginGamepadCaptureAsync(act))" />
+                                                    <HyperaIconButton Icon="@Icons.Material.Filled.Add"
+                                                                      Size="Size.Small"
+                                                                      Style="padding: 2px;"
+                                                                      Disabled="@(!_draft.GamepadEnabled)"
+                                                                      AriaLabel="@Ui.T("settings.input.binding.add")"
+                                                                      TooltipText="@Ui.T("settings.input.binding.add")"
+                                                                      OnClick="@(() => BeginGamepadCaptureAsync(act))" />
                                                     @if (gpList.Count > 0)
                                                     {
-                                                        <MudIconButton Icon="@Icons.Material.Filled.Clear"
-                                                                       Size="Size.Small"
-                                                                       Style="padding: 2px;"
-                                                                       Disabled="@(!_draft.GamepadEnabled)"
-                                                                       title="@Ui.T("settings.input.binding.clear")"
-                                                                       OnClick="@(() => ClearGamepadAction(act))" />
+                                                        <HyperaIconButton Icon="@Icons.Material.Filled.Clear"
+                                                                          Size="Size.Small"
+                                                                          Style="padding: 2px;"
+                                                                          Disabled="@(!_draft.GamepadEnabled)"
+                                                                          AriaLabel="@Ui.T("settings.input.binding.clear")"
+                                                                          TooltipText="@Ui.T("settings.input.binding.clear")"
+                                                                          OnClick="@(() => ClearGamepadAction(act))" />
                                                     }
                                                 }
                                             </div>
@@ -569,7 +576,16 @@
             return;
         }
 
-        _connectedGamepads = Math.Max(0, count);
+        int nextCount = Math.Max(0, count);
+        if (nextCount != _connectedGamepads)
+        {
+            _connectedGamepads = nextCount;
+            string statusText = nextCount > 0
+                ? Ui.T("settings.input.gamepad.connectedStatus", nextCount.ToString(CultureInfo.InvariantCulture))
+                : Ui.T("settings.input.gamepad.noneConnected");
+            LiveAnnouncer.AnnouncePolite(statusText);
+        }
+
         _ = InvokeAsync(StateHasChanged);
     }
 
@@ -600,13 +616,14 @@
 
     private async Task BeginKeyboardCaptureAsync(GameAction action)
     {
-        await CancelCaptureAsync();
+        await CancelCaptureCoreAsync(announceCancellation: false);
         _selfRef ??= DotNetObjectReference.Create(this);
         _captureTarget = (action, false);
         await OnCapturingChanged.InvokeAsync(true);
         try
         {
             await Js.InvokeVoidAsync("hyperaInput.startKeyCapture", _selfRef, nameof(OnKeyCapturedAsync));
+            LiveAnnouncer.AnnouncePolite(Ui.T("settings.input.binding.pressKey"), forceRepeat: true);
         }
         catch
         {
@@ -617,13 +634,14 @@
 
     private async Task BeginGamepadCaptureAsync(GameAction action)
     {
-        await CancelCaptureAsync();
+        await CancelCaptureCoreAsync(announceCancellation: false);
         _selfRef ??= DotNetObjectReference.Create(this);
         _captureTarget = (action, true);
         await OnCapturingChanged.InvokeAsync(true);
         try
         {
             await Js.InvokeVoidAsync("hyperaInput.startGamepadCapture", _selfRef, nameof(OnGamepadCapturedAsync));
+            LiveAnnouncer.AnnouncePolite(Ui.T("settings.input.binding.pressGamepad"), forceRepeat: true);
         }
         catch
         {
@@ -632,7 +650,9 @@
         }
     }
 
-    public async Task CancelCaptureAsync()
+    public Task CancelCaptureAsync() => CancelCaptureCoreAsync(announceCancellation: true);
+
+    private async Task CancelCaptureCoreAsync(bool announceCancellation)
     {
         bool wasCapturing = _captureTarget is not null;
         _captureTarget = null;
@@ -647,6 +667,11 @@
 
         if (wasCapturing)
         {
+            if (announceCancellation && !_disposed)
+            {
+                LiveAnnouncer.AnnouncePolite(Ui.T("settings.input.binding.cancelCapture"), forceRepeat: true);
+            }
+
             await OnCapturingChanged.InvokeAsync(false);
         }
     }
@@ -684,6 +709,10 @@
                 list.Add(chord);
                 _draft.SetKeyboardOverride(target.Action, list, pruneAgainstPlatform: PlatformPreset);
             }
+
+            LiveAnnouncer.AnnouncePolite(
+                $"{Ui.T($"settings.input.action.{target.Action}")}: {chord.ToDisplayLabel()}",
+                forceRepeat: true);
         }
 
         await InvokeAsync(StateHasChanged);
@@ -718,6 +747,10 @@
             list.Add(binding);
             _draft.SetGamepadOverride(target.Action, list, pruneIfMatchesDefault: true);
         }
+
+        LiveAnnouncer.AnnouncePolite(
+            $"{Ui.T($"settings.input.action.{target.Action}")}: {binding.ToDisplayLabel(_draft.GamepadLayout)}",
+            forceRepeat: true);
 
         await InvokeAsync(StateHasChanged);
     }

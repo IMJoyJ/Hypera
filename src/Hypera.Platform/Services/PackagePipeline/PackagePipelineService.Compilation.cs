@@ -262,7 +262,23 @@ public sealed partial class PackagePipelineService
     {
         if (!string.IsNullOrWhiteSpace(sourceZipFullPath) && File.Exists(sourceZipFullPath))
         {
-            return new ZipArchiveVfs(sourceZipFullPath);
+            string rootDescription = !string.IsNullOrWhiteSpace(localSourcePath)
+                ? Path.GetFullPath(localSourcePath)
+                : Path.GetFullPath(sourceZipFullPath);
+            var fs = new FileStream(sourceZipFullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
+            try
+            {
+                return new ZipArchiveVfs(
+                    fs,
+                    rootDescription: rootDescription,
+                    leaveOpen: false,
+                    options: _softLimitApprovals.CreateHepReadOptions());
+            }
+            catch
+            {
+                fs.Dispose();
+                throw;
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(localSourcePath))
@@ -282,7 +298,7 @@ public sealed partial class PackagePipelineService
 
                 if (ext.Equals(".zip", StringComparison.OrdinalIgnoreCase))
                 {
-                    return new ZipArchiveVfs(localSourcePath);
+                    return new ZipArchiveVfs(localSourcePath, options: _softLimitApprovals.CreateHepReadOptions());
                 }
             }
         }

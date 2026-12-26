@@ -250,12 +250,12 @@ else
                                         </MudButton>
                                         @if (canDeleteApp && (Ui.IsLocalSingleUser || Ui.IsAdmin || ver.CreatedByUserId == Ui.CurrentUser?.Id))
                                         {
-                                            <MudTooltip Text="@Ui.T("appDetail.deleteVersion")">
-                                                <MudIconButton Icon="@Icons.Material.Filled.DeleteOutline"
-                                                               Size="Size.Small"
-                                                               Color="Color.Error"
-                                                               OnClick="@(() => DeleteVersionAsync(ver))" />
-                                            </MudTooltip>
+                                            <HyperaIconButton Icon="@Icons.Material.Filled.DeleteOutline"
+                                                              Size="Size.Small"
+                                                              Color="Color.Error"
+                                                              AriaLabel="@Ui.T("appDetail.deleteVersion")"
+                                                              TooltipText="@Ui.T("appDetail.deleteVersion")"
+                                                              OnClick="@(() => DeleteVersionAsync(ver))" />
                                         }
                                     </div>
                                 }
@@ -296,9 +296,10 @@ else
                                         {
                                             <button type="button"
                                                     class="hypera-variant-dl"
+                                                    aria-label="@Ui.T("appDetail.sourceDownloadTooltip")"
                                                     title="@Ui.T("appDetail.sourceDownloadTooltip")"
                                                     @onclick="@(() => DownloadSourceAsync(activeSub, ver.VersionLabel))">
-                                                <MudIcon Icon="@Icons.Material.Filled.Download" Size="Size.Small" />
+                                                <MudIcon Icon="@Icons.Material.Filled.Download" Size="Size.Small" aria-hidden="true" />
                                             </button>
                                         }
                                     </div>

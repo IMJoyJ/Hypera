@@ -150,7 +150,7 @@ public sealed class StandaloneGameSession : IDisposable
 
                 case StandaloneTargetKind.ZipArchive:
                 {
-                    var zipVfs = new ZipArchiveVfs(target.Path);
+                    var zipVfs = new ZipArchiveVfs(target.Path, options: effectiveHepOptions);
                     basePackageVfs = zipVfs;
                     vfs = WrapWithOptionalOverlay(zipVfs, target.OverlayDirectory);
                     break;
