@@ -202,4 +202,129 @@ public sealed class AuthAndCatalogServiceTests
         await ws.Pipeline.ApproveSubmissionAsync(admin.Id, forkCompiled.Id);
         Assert.Contains(await ws.Catalog.ListVisibleAppsAsync(null), a => a.Id == forkResult.App.Id);
     }
+
+    [Fact]
+    public async Task CanAccessAppAsync_MatchesGetAppDetailAsyncVisibilityParity_AcrossHostModesAndUserRoles()
+    {
+        // 1. MultiUserServer mode parity matrix
+        await using (PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync(PlatformHostMode.MultiUserServer))
+        {
+            AppUser admin = (await ws.Auth.RegisterAsync("admin_p", "AdminPass1!")).User!;
+            AppUser disabledAdmin = (await ws.Auth.RegisterAsync("disabled_admin_p", "AdminPass1!")).User!;
+            AppUser author = (await ws.Auth.RegisterAsync("author_p", "AuthorPass1!")).User!;
+            AppUser disabledAuthor = (await ws.Auth.RegisterAsync("disabled_author_p", "AuthorPass1!")).User!;
+            AppUser bystander = (await ws.Auth.RegisterAsync("bystander_p", "Bystander1!")).User!;
+            AppUser disabledBystander = (await ws.Auth.RegisterAsync("disabled_bystander_p", "Bystander1!")).User!;
+
+            await ws.Auth.SetUserRoleAsync(admin.Id, disabledAdmin.Id, UserRole.Admin);
+
+            GameApp privateApp = await ws.Catalog.CreateAppAsync(author.Id, "PrivateApp", "Private draft");
+            GameApp publicApp = await ws.Catalog.CreateAppAsync(author.Id, "PublicApp", "Public pool app");
+            GameApp unlistedPrivateApp = await ws.Catalog.CreateAppAsync(author.Id, "UnlistedPrivateApp", "Unlisted private");
+            GameApp unlistedPublicApp = await ws.Catalog.CreateAppAsync(author.Id, "UnlistedPublicApp", "Unlisted public");
+            GameApp disabledAdminPrivateApp = await ws.Catalog.CreateAppAsync(disabledAdmin.Id, "DisabledAdminPrivate", "Owned by disabled admin");
+            GameApp disabledAuthorPrivateApp = await ws.Catalog.CreateAppAsync(disabledAuthor.Id, "DisabledAuthorPrivate", "Owned by disabled author");
+
+            // Promote publicApp and unlistedPublicApp to public pool, and mark unlisted apps accordingly
+            await using (AsyncServiceScope scope = ws.Services.CreateAsyncScope())
+            {
+                HyperaDbContext db = scope.ServiceProvider.GetRequiredService<HyperaDbContext>();
+                (await db.GameApps.SingleAsync(a => a.Id == publicApp.Id)).IsPublicPool = true;
+                (await db.GameApps.SingleAsync(a => a.Id == unlistedPrivateApp.Id)).IsUnlistedOrDeleted = true;
+                GameApp up = await db.GameApps.SingleAsync(a => a.Id == unlistedPublicApp.Id);
+                up.IsPublicPool = true;
+                up.IsUnlistedOrDeleted = true;
+                await db.SaveChangesAsync();
+            }
+
+            // Disable the disabled test accounts
+            await ws.Auth.SetUserDisabledAsync(admin.Id, disabledAdmin.Id, isDisabled: true);
+            await ws.Auth.SetUserDisabledAsync(admin.Id, disabledAuthor.Id, isDisabled: true);
+            await ws.Auth.SetUserDisabledAsync(admin.Id, disabledBystander.Id, isDisabled: true);
+
+            Guid missingAppId = Guid.NewGuid();
+            Guid[] appIds =
+            [
+                privateApp.Id,
+                publicApp.Id,
+                unlistedPrivateApp.Id,
+                unlistedPublicApp.Id,
+                disabledAdminPrivateApp.Id,
+                disabledAuthorPrivateApp.Id,
+                missingAppId,
+            ];
+
+            Guid?[] viewerIds =
+            [
+                admin.Id,
+                disabledAdmin.Id,
+                author.Id,
+                disabledAuthor.Id,
+                bystander.Id,
+                disabledBystander.Id,
+                null,
+                Guid.Empty,
+                Guid.NewGuid(),
+            ];
+
+            foreach (Guid appId in appIds)
+            {
+                foreach (Guid? viewerId in viewerIds)
+                {
+                    bool expected = (await ws.Catalog.GetAppDetailAsync(appId, viewerId)) is not null;
+                    bool actual = await ws.Catalog.CanAccessAppAsync(appId, viewerId);
+                    Assert.Equal(expected, actual);
+                }
+            }
+
+            // Spot-check key visibility expectations directly
+            Assert.True(await ws.Catalog.CanAccessAppAsync(privateApp.Id, admin.Id));
+            Assert.True(await ws.Catalog.CanAccessAppAsync(privateApp.Id, author.Id));
+            Assert.False(await ws.Catalog.CanAccessAppAsync(privateApp.Id, bystander.Id));
+            Assert.False(await ws.Catalog.CanAccessAppAsync(privateApp.Id, null));
+            Assert.False(await ws.Catalog.CanAccessAppAsync(disabledAuthorPrivateApp.Id, disabledAuthor.Id));
+            Assert.False(await ws.Catalog.CanAccessAppAsync(disabledAdminPrivateApp.Id, disabledAdmin.Id));
+            Assert.True(await ws.Catalog.CanAccessAppAsync(publicApp.Id, bystander.Id));
+            Assert.True(await ws.Catalog.CanAccessAppAsync(publicApp.Id, disabledBystander.Id));
+            Assert.True(await ws.Catalog.CanAccessAppAsync(publicApp.Id, null));
+            Assert.True(await ws.Catalog.CanAccessAppAsync(unlistedPublicApp.Id, admin.Id));
+            Assert.False(await ws.Catalog.CanAccessAppAsync(unlistedPublicApp.Id, disabledAdmin.Id));
+            Assert.False(await ws.Catalog.CanAccessAppAsync(unlistedPublicApp.Id, author.Id));
+            Assert.False(await ws.Catalog.CanAccessAppAsync(unlistedPrivateApp.Id, author.Id));
+            Assert.False(await ws.Catalog.CanAccessAppAsync(missingAppId, admin.Id));
+        }
+
+        // 2. SingleUserLocalAdmin mode parity matrix
+        await using (PlatformTestWorkspace localWs = await PlatformTestWorkspace.CreateAsync(PlatformHostMode.SingleUserLocalAdmin))
+        {
+            AppUser localAdmin = await localWs.Auth.GetOrEnsureLocalAdminAsync();
+            GameApp publicLocalApp = await localWs.Catalog.CreateAppAsync(localAdmin.Id, "LocalPublic", "Local app");
+            GameApp unlistedPrivateLocalApp = await localWs.Catalog.CreateAppAsync(localAdmin.Id, "LocalUnlistedPrivate", "Unlisted");
+
+            await using (AsyncServiceScope scope = localWs.Services.CreateAsyncScope())
+            {
+                HyperaDbContext db = scope.ServiceProvider.GetRequiredService<HyperaDbContext>();
+                GameApp row = await db.GameApps.SingleAsync(a => a.Id == unlistedPrivateLocalApp.Id);
+                row.IsPublicPool = false;
+                row.IsUnlistedOrDeleted = true;
+                await db.SaveChangesAsync();
+            }
+
+            Guid missingAppId = Guid.NewGuid();
+            Guid?[] viewers = [localAdmin.Id, null, Guid.Empty, Guid.NewGuid()];
+
+            foreach (Guid appId in new[] { publicLocalApp.Id, unlistedPrivateLocalApp.Id, missingAppId })
+            {
+                foreach (Guid? viewerId in viewers)
+                {
+                    bool expected = (await localWs.Catalog.GetAppDetailAsync(appId, viewerId)) is not null;
+                    bool actual = await localWs.Catalog.CanAccessAppAsync(appId, viewerId);
+                    Assert.Equal(expected, actual);
+                }
+            }
+
+            Assert.True(await localWs.Catalog.CanAccessAppAsync(unlistedPrivateLocalApp.Id, null));
+            Assert.False(await localWs.Catalog.CanAccessAppAsync(missingAppId, localAdmin.Id));
+        }
+    }
 }
