@@ -48,10 +48,11 @@ public sealed class WebUiLocalesTests
 
             Assert.True(coreKeys.Count >= 300, $"Expected at least 300 core locale keys in {code}, got {coreKeys.Count}.");
             Assert.Equal(145, inputKeys.Count);
-            Assert.Equal(457, webKeys.Count);
+            Assert.Equal(458, webKeys.Count);
             coreKeysByLocale[code] = coreKeys;
             webKeysByLocale[code] = webKeys;
 
+            Assert.Contains("nav.skipToMain", webKeys);
             Assert.Contains("player.filter.lcdGrid", webKeys);
             Assert.Contains("devtools.tabSideConsole", webKeys);
             Assert.Contains("replay.exportRepro", webKeys);

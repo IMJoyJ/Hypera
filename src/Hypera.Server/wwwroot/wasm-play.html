@@ -4,7 +4,7 @@
   <meta charset="utf-8" />
   <meta name="color-scheme" content="dark light" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-  <title>Hypera · Client WASM</title>
+  <title>Client WASM - Hypera</title>
   <link rel="icon" type="image/png" sizes="32x32" href="/_content/Hypera.Web.UI/icons/favicon-32x32.png" />
   <script>
     (function () {
@@ -20,21 +20,23 @@
     :root {
       --bg: #14191f;
       --surface: #1b222c;
-      --border: #2a3441;
+      --border: #64748B;
       --text: #e2e8f0;
       --muted: #94a3b8;
-      --accent: #2a9d8f;
-      --accent-hover: #21867a;
+      --accent: #1CC5B3;
+      --accent-hover: #36D8C6;
+      --accent-ink: #041E1C;
       --danger: #fb7185;
     }
     html[data-theme="light"] {
       --bg: #f1f5f9;
       --surface: #ffffff;
-      --border: #cbd5e1;
+      --border: #768594;
       --text: #0f172a;
       --muted: #475569;
-      --accent: #0f766e;
-      --accent-hover: #115e59;
+      --accent: #0F766E;
+      --accent-hover: #115E59;
+      --accent-ink: #FFFFFF;
       --danger: #be123c;
     }
     * { box-sizing: border-box; }
@@ -70,7 +72,36 @@
       white-space: nowrap;
     }
     .brand a:hover { color: var(--text); }
+    .skip-link {
+      position: fixed;
+      top: 8px;
+      left: 8px;
+      z-index: 2100;
+      padding: 8px 14px;
+      border-radius: 6px;
+      background: var(--accent);
+      color: var(--accent-ink, #041E1C);
+      font-size: 13px;
+      font-weight: 600;
+      text-decoration: none;
+      transform: translateY(-200%);
+      opacity: 0;
+      pointer-events: none;
+    }
+    .skip-link:focus,
+    .skip-link:focus-visible {
+      transform: translateY(0);
+      opacity: 1;
+      pointer-events: auto;
+      outline: 2px solid var(--text);
+      outline-offset: 2px;
+    }
+    #hypera-main-content:focus {
+      outline: none;
+    }
     #titleLabel {
+      margin: 0;
+      line-height: 1.3;
       font-size: 14px;
       font-weight: 600;
       white-space: nowrap;
@@ -99,7 +130,7 @@
       touch-action: manipulation;
     }
     button:hover, a.btn:hover { border-color: var(--accent); }
-    button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+    button.primary { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); }
     button.primary:hover { background: var(--accent-hover); }
     button:disabled { opacity: 0.42; cursor: not-allowed; }
     main {
@@ -184,10 +215,11 @@
   </style>
 </head>
 <body>
+  <a id="skipToMain" href="#hypera-main-content" class="skip-link">跳转到主要内容</a>
   <header>
     <div class="brand">
       <a id="backLink" href="/">← 返回</a>
-      <span id="titleLabel">Hypera Client WASM</span>
+      <h1 id="titleLabel">Hypera Client WASM</h1>
       <span id="transportPill" class="pill" role="status" aria-live="polite" aria-atomic="true">初始化 WASM...</span>
       <span id="syncPill" class="pill" role="status" aria-live="polite" aria-atomic="true">云存档待命</span>
     </div>
@@ -212,7 +244,7 @@
     <a id="serverModeLink" class="btn" href="#">服务端模式</a>
   </header>
 
-  <main>
+  <main id="hypera-main-content" tabindex="-1">
     <div id="faultBar" class="fault-hidden" role="alert" aria-live="assertive" aria-atomic="true"></div>
     <div id="stageWrap">
       <canvas id="stage" width="960" height="600"></canvas>
@@ -226,6 +258,19 @@
       <button id="sendBtn" class="primary" type="submit" disabled>提交</button>
     </form>
   </main>
+
+  <script>
+    (function () {
+      var skipToMain = document.getElementById('skipToMain');
+      var mainContent = document.getElementById('hypera-main-content');
+      if (skipToMain && mainContent) {
+        skipToMain.addEventListener('click', function (ev) {
+          ev.preventDefault();
+          mainContent.focus();
+        });
+      }
+    })();
+  </script>
 
   <script type="module">
     import {
@@ -489,7 +534,9 @@
         audio = new HyperaWebAudioController(session);
 
         titleLabel.textContent = `${opened.launch.appTitle} (${opened.launch.versionLabel} · ${opened.launch.languageCode})`;
-        document.title = `${opened.launch.appTitle} · Hypera Client WASM`;
+        document.title = opened.launch.appTitle
+          ? `${opened.launch.appTitle} - Hypera`
+          : 'Client WASM - Hypera';
         const byteLen = opened.launch.hepByteSize || 0;
         const sizeLabel = byteLen >= 1048576
           ? `${(byteLen / 1048576).toFixed(2)} MiB`
