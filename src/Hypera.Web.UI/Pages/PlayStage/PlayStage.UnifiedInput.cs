@@ -33,6 +33,9 @@ public partial class PlayStage
     private string _sceneFocusKind = "None";
     private string _lastInputDevice = "KeyboardMouse";
     private string _pointerMode = "Focus";
+    private bool _lastAnnouncedShowNavBadge;
+    private bool _lastAnnouncedShowInputBoxBadge;
+    private bool _lastAnnouncedGamepadDeviceActive;
     private bool _lastSubmitWasTimeout;
     private bool _userSubmittedSinceLastPrompt;
     private bool _messageSkipActive;
@@ -1131,6 +1134,7 @@ public partial class PlayStage
         {
             _sceneFocusKind = "InputBox";
             _lastInputDevice = "KeyboardMouse";
+            AnnounceInputModeChangesIfNeeded();
         }
 
         StateHasChanged();
@@ -1222,10 +1226,69 @@ public partial class PlayStage
             _sceneFocusKind = sceneFocus;
             _lastInputDevice = lastDevice;
             _pointerMode = pointerMode;
+            AnnounceInputModeChangesIfNeeded();
             StateHasChanged();
         }
 
         return Task.CompletedTask;
+    }
+
+    private void AnnounceInputModeChangesIfNeeded()
+    {
+        bool showNav = ShowNavBadge;
+        bool showInput = ShowInputBoxBadge;
+        bool gamepadActive = IsGamepadDeviceActive;
+
+        string? focusAnnouncement = null;
+        if (showNav && !_lastAnnouncedShowNavBadge)
+        {
+            focusAnnouncement = Ui.T("settings.input.badge.navTooltip");
+        }
+        else if (showInput && !_lastAnnouncedShowInputBoxBadge)
+        {
+            focusAnnouncement = Ui.T("settings.input.badge.inputTooltip");
+        }
+
+        string? gamepadAnnouncement = null;
+        if (gamepadActive && !_lastAnnouncedGamepadDeviceActive)
+        {
+            gamepadAnnouncement = Ui.T("settings.input.badge.padTooltip");
+        }
+
+        _lastAnnouncedShowNavBadge = showNav;
+        _lastAnnouncedShowInputBoxBadge = showInput;
+        _lastAnnouncedGamepadDeviceActive = gamepadActive;
+
+        if (focusAnnouncement is not null && gamepadAnnouncement is not null)
+        {
+            LiveAnnouncer.AnnouncePolite(CombineModeAnnouncements(gamepadAnnouncement, focusAnnouncement, Ui.UiLanguage));
+        }
+        else if (focusAnnouncement is not null)
+        {
+            LiveAnnouncer.AnnouncePolite(focusAnnouncement);
+        }
+        else if (gamepadAnnouncement is not null)
+        {
+            LiveAnnouncer.AnnouncePolite(gamepadAnnouncement);
+        }
+    }
+
+    internal static string CombineModeAnnouncements(string first, string second, string? uiLanguage)
+    {
+        if (!string.IsNullOrEmpty(uiLanguage))
+        {
+            if (uiLanguage.StartsWith("ja", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{first}、{second}";
+            }
+
+            if (uiLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{first}，{second}";
+            }
+        }
+
+        return $"{first}, {second}";
     }
 
     private sealed record JsKeyChordPayload(

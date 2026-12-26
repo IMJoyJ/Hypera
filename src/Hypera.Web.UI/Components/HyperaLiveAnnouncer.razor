@@ -1,0 +1,60 @@
+@implements IDisposable
+@inject IHyperaLiveAnnouncer Announcer
+
+<div class="hypera-sr-only"
+     data-hypera-live-region="polite"
+     role="status"
+     aria-live="polite"
+     aria-atomic="true">@Announcer.PoliteMessage</div>
+<div class="hypera-sr-only"
+     data-hypera-live-region="assertive"
+     role="alert"
+     aria-live="assertive"
+     aria-atomic="true">@Announcer.AssertiveMessage</div>
+
+@code {
+    private bool _disposed;
+
+    protected override void OnInitialized()
+    {
+        Announcer.Changed += OnAnnouncerChanged;
+    }
+
+    private void OnAnnouncerChanged()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _ = RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
+        try
+        {
+            await InvokeAsync(() =>
+            {
+                if (!_disposed)
+                {
+                    StateHasChanged();
+                }
+            });
+        }
+        catch (ObjectDisposedException)
+        {
+            // Component already disposed
+        }
+        catch (InvalidOperationException)
+        {
+            // Dispatcher unavailable after circuit disconnect
+        }
+    }
+
+    public void Dispose()
+    {
+        _disposed = true;
+        Announcer.Changed -= OnAnnouncerChanged;
+    }
+}

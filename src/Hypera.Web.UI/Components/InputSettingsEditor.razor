@@ -6,6 +6,7 @@
 @inject IHostInputPlatformProvider PlatformProvider
 @inject IDialogService DialogService
 @inject ISnackbar Snackbar
+@inject IHyperaLiveAnnouncer LiveAnnouncer
 @inject IJSRuntime Js
 
 <div class="hypera-input-settings-root">
@@ -569,7 +570,16 @@
             return;
         }
 
-        _connectedGamepads = Math.Max(0, count);
+        int nextCount = Math.Max(0, count);
+        if (nextCount != _connectedGamepads)
+        {
+            _connectedGamepads = nextCount;
+            string statusText = nextCount > 0
+                ? Ui.T("settings.input.gamepad.connectedStatus", nextCount.ToString(CultureInfo.InvariantCulture))
+                : Ui.T("settings.input.gamepad.noneConnected");
+            LiveAnnouncer.AnnouncePolite(statusText);
+        }
+
         _ = InvokeAsync(StateHasChanged);
     }
 
@@ -600,13 +610,14 @@
 
     private async Task BeginKeyboardCaptureAsync(GameAction action)
     {
-        await CancelCaptureAsync();
+        await CancelCaptureCoreAsync(announceCancellation: false);
         _selfRef ??= DotNetObjectReference.Create(this);
         _captureTarget = (action, false);
         await OnCapturingChanged.InvokeAsync(true);
         try
         {
             await Js.InvokeVoidAsync("hyperaInput.startKeyCapture", _selfRef, nameof(OnKeyCapturedAsync));
+            LiveAnnouncer.AnnouncePolite(Ui.T("settings.input.binding.pressKey"), forceRepeat: true);
         }
         catch
         {
@@ -617,13 +628,14 @@
 
     private async Task BeginGamepadCaptureAsync(GameAction action)
     {
-        await CancelCaptureAsync();
+        await CancelCaptureCoreAsync(announceCancellation: false);
         _selfRef ??= DotNetObjectReference.Create(this);
         _captureTarget = (action, true);
         await OnCapturingChanged.InvokeAsync(true);
         try
         {
             await Js.InvokeVoidAsync("hyperaInput.startGamepadCapture", _selfRef, nameof(OnGamepadCapturedAsync));
+            LiveAnnouncer.AnnouncePolite(Ui.T("settings.input.binding.pressGamepad"), forceRepeat: true);
         }
         catch
         {
@@ -632,7 +644,9 @@
         }
     }
 
-    public async Task CancelCaptureAsync()
+    public Task CancelCaptureAsync() => CancelCaptureCoreAsync(announceCancellation: true);
+
+    private async Task CancelCaptureCoreAsync(bool announceCancellation)
     {
         bool wasCapturing = _captureTarget is not null;
         _captureTarget = null;
@@ -647,6 +661,11 @@
 
         if (wasCapturing)
         {
+            if (announceCancellation && !_disposed)
+            {
+                LiveAnnouncer.AnnouncePolite(Ui.T("settings.input.binding.cancelCapture"), forceRepeat: true);
+            }
+
             await OnCapturingChanged.InvokeAsync(false);
         }
     }
@@ -684,6 +703,10 @@
                 list.Add(chord);
                 _draft.SetKeyboardOverride(target.Action, list, pruneAgainstPlatform: PlatformPreset);
             }
+
+            LiveAnnouncer.AnnouncePolite(
+                $"{Ui.T($"settings.input.action.{target.Action}")}: {chord.ToDisplayLabel()}",
+                forceRepeat: true);
         }
 
         await InvokeAsync(StateHasChanged);
@@ -718,6 +741,10 @@
             list.Add(binding);
             _draft.SetGamepadOverride(target.Action, list, pruneIfMatchesDefault: true);
         }
+
+        LiveAnnouncer.AnnouncePolite(
+            $"{Ui.T($"settings.input.action.{target.Action}")}: {binding.ToDisplayLabel(_draft.GamepadLayout)}",
+            forceRepeat: true);
 
         await InvokeAsync(StateHasChanged);
     }
