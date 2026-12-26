@@ -21,7 +21,7 @@ public partial class PlayStage
         foreach (BackgroundImageLayer bg in scene.BackgroundImages)
         {
             float effectiveOpacity = bg.Opacity * (bg.TransformOpacity / 255f);
-            items.Add(new StageRenderItem(
+            var bgItem = new StageRenderItem(
                 Key: $"bg_{seq++}",
                 Kind: StageItemKind.Image,
                 LayerGroup: 0,
@@ -37,7 +37,8 @@ public partial class PlayStage
                 OffsetX: bg.OffsetX,
                 OffsetY: bg.OffsetY,
                 Scale: bg.ScalePercent / 100f,
-                RotationDegrees: bg.RotationDegrees));
+                RotationDegrees: bg.RotationDegrees);
+            items.Add(bgItem with { CssClass = BuildImageClass(bgItem) });
         }
 
         foreach (CbgLayer cbg in scene.CbgLayers)
@@ -55,7 +56,7 @@ public partial class PlayStage
                 ? NormalizeVisualAssetKey(cbg.HoverSpriteName)
                 : null;
 
-            items.Add(new StageRenderItem(
+            var cbgItem = new StageRenderItem(
                 Key: $"cbg_{seq++}",
                 Kind: StageItemKind.Image,
                 LayerGroup: 1,
@@ -70,7 +71,8 @@ public partial class PlayStage
                 HoverAssetKey: hoverKey,
                 IsInteractiveImage: cbg.IsButton,
                 Tooltip: cbg.Tooltip,
-                SamplingMode: PixelSamplingMode.CrispNearestNeighbor));
+                SamplingMode: PixelSamplingMode.CrispNearestNeighbor);
+            items.Add(cbgItem with { CssClass = BuildImageClass(cbgItem) });
         }
 
         for (int i = 0; i < scene.VisibleLines.Count; i++)
@@ -145,7 +147,7 @@ public partial class PlayStage
                     }
 
                     bool isActiveButton = part.Button is { IsButton: true } btn && btn.GenerationId == scene.ActiveButtonGeneration;
-                    items.Add(new StageRenderItem(
+                    var textItem = new StageRenderItem(
                         Key: $"txt_{seq++}",
                         Kind: isActiveButton ? StageItemKind.Button : StageItemKind.Text,
                         LayerGroup: layerGroup,
@@ -167,7 +169,13 @@ public partial class PlayStage
                         ClipRect: clipRect,
                         BackgroundRgba: part.BackgroundRgba,
                         OutlineColorRgba: part.OutlineColorRgba,
-                        OutlineWidth: part.OutlineWidth));
+                        OutlineWidth: part.OutlineWidth);
+                    string textBaseClass = isActiveButton ? "hypera-op hypera-op-button" : "hypera-op hypera-op-text";
+                    items.Add(textItem with
+                    {
+                        CssClass = BuildTextClass(textBaseClass, textItem),
+                        InlineStyle = BuildTextStyle(textItem),
+                    });
                     break;
                 }
 
@@ -190,7 +198,7 @@ public partial class PlayStage
                     bool interactive = (part.Button is { IsButton: true } b && b.GenerationId == scene.ActiveButtonGeneration)
                         || !string.IsNullOrWhiteSpace(part.ImageSrcMap);
 
-                    items.Add(new StageRenderItem(
+                    var imgItem = new StageRenderItem(
                         Key: $"img_{seq++}",
                         Kind: StageItemKind.Image,
                         LayerGroup: layerGroup,
@@ -208,7 +216,8 @@ public partial class PlayStage
                         SamplingMode: sampling,
                         Button: part.Button,
                         Tooltip: part.Button?.Title,
-                        ClipRect: clipRect));
+                        ClipRect: clipRect);
+                    items.Add(imgItem with { CssClass = BuildImageClass(imgItem) });
                     break;
                 }
 
@@ -227,7 +236,7 @@ public partial class PlayStage
                     }
 
                     bool isActiveButton = part.Button is { IsButton: true } btn && btn.GenerationId == scene.ActiveButtonGeneration;
-                    items.Add(new StageRenderItem(
+                    var shapeItem = new StageRenderItem(
                         Key: $"shp_{seq++}",
                         Kind: StageItemKind.Shape,
                         LayerGroup: layerGroup,
@@ -241,7 +250,12 @@ public partial class PlayStage
                         FocusColorRgba: isActiveButton ? part.FocusColorRgba : null,
                         Button: isActiveButton ? part.Button : null,
                         Tooltip: part.Button?.Title,
-                        ClipRect: clipRect));
+                        ClipRect: clipRect);
+                    items.Add(shapeItem with
+                    {
+                        CssClass = BuildShapeClass(shapeItem),
+                        InlineStyle = BuildShapeStyle(shapeItem),
+                    });
                     break;
                 }
 
@@ -267,7 +281,7 @@ public partial class PlayStage
                     if ((part.Div.BackgroundColorRgba.HasValue && (part.Div.BackgroundColorRgba.Value & 0xFFu) > 0) ||
                         !part.Div.Border.IsZero)
                     {
-                        items.Add(new StageRenderItem(
+                        var divItem = new StageRenderItem(
                             Key: $"div_{seq++}",
                             Kind: StageItemKind.DivBox,
                             LayerGroup: layerGroup,
@@ -279,7 +293,12 @@ public partial class PlayStage
                             Height: outer.Height,
                             ColorRgba: scene.DefaultForeColorRgba,
                             DivStyle: part.Div,
-                            ClipRect: clipRect));
+                            ClipRect: clipRect);
+                        items.Add(divItem with
+                        {
+                            CssClass = "hypera-op hypera-op-div",
+                            InlineStyle = BuildDivStyle(divItem),
+                        });
                     }
 
                     LogicalRect content = ConsoleHitTester.ComputeDivContentRect(outer, part.Div);
@@ -384,17 +403,63 @@ public partial class PlayStage
         return $"sprite:{trimmed}";
     }
 
-    private void OnItemHover(StageRenderItem item, bool entering)
+    internal static void ResolveImageStyles(
+        List<StageRenderItem> items,
+        LogicalViewport viewport,
+        IReadOnlyDictionary<string, AssetCacheEntry> assetCache)
     {
-        if (string.IsNullOrEmpty(item.HoverAssetKey))
+        for (int i = 0; i < items.Count; i++)
         {
-            return;
-        }
+            StageRenderItem item = items[i];
+            if (item.Kind != StageItemKind.Image)
+            {
+                continue;
+            }
 
-        _hoveredItemKey = entering ? item.Key : (_hoveredItemKey == item.Key ? null : _hoveredItemKey);
+            AssetCacheEntry? normalAsset = !string.IsNullOrEmpty(item.AssetKey)
+                && assetCache.TryGetValue(item.AssetKey, out AssetCacheEntry? a)
+                && !string.IsNullOrEmpty(a.BlobUrl)
+                    ? a
+                    : null;
+
+            AssetCacheEntry? hoverAsset = !string.IsNullOrEmpty(item.HoverAssetKey)
+                && assetCache.TryGetValue(item.HoverAssetKey, out AssetCacheEntry? ha)
+                && !string.IsNullOrEmpty(ha.BlobUrl)
+                    ? ha
+                    : null;
+
+            string normalStyle = normalAsset is not null
+                ? BuildImageStyle(item, normalAsset, viewport)
+                : string.Empty;
+
+            string? hoverStyle;
+            if (hoverAsset is null)
+            {
+                hoverStyle = null;
+            }
+            else if (normalAsset is not null
+                && ((item.Width > 0f && item.Height > 0f)
+                    || (Math.Max(1, hoverAsset.Width) == Math.Max(1, normalAsset.Width)
+                        && Math.Max(1, hoverAsset.Height) == Math.Max(1, normalAsset.Height))))
+            {
+                hoverStyle = normalStyle;
+            }
+            else
+            {
+                hoverStyle = BuildImageStyle(item, hoverAsset, viewport);
+            }
+
+            items[i] = item with
+            {
+                InlineStyle = normalStyle,
+                HoverInlineStyle = hoverStyle,
+                ResolvedAssetUrl = normalAsset?.BlobUrl,
+                ResolvedHoverAssetUrl = hoverAsset?.BlobUrl,
+            };
+        }
     }
 
-    private static string BuildTextClass(string baseClass, StageRenderItem item) =>
+    internal static string BuildTextClass(string baseClass, StageRenderItem item) =>
         item.SamplingMode == PixelSamplingMode.CrispNearestNeighbor
             ? $"{baseClass} hypera-font-crisp"
             : baseClass;
@@ -488,7 +553,7 @@ public partial class PlayStage
         return (rgba & 0xFFu) == 0 ? null : FormatHelpers.FormatRgbaCss(rgba);
     }
 
-    private static string BuildImageClass(StageRenderItem item)
+    internal static string BuildImageClass(StageRenderItem item)
     {
         string samplingClass = item.SamplingMode == PixelSamplingMode.CrispNearestNeighbor
             ? "hypera-img-crisp"

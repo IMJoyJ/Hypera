@@ -467,76 +467,10 @@
                      @onwheel="@OnStageWheelAsync"
                      @onwheel:preventDefault="true">
 
-                    @foreach (StageRenderItem item in _renderItems)
-                    {
-                        switch (item.Kind)
-                        {
-                            case StageItemKind.Image:
-                            {
-                                string? resolvedKey = _hoveredItemKey == item.Key && !string.IsNullOrEmpty(item.HoverAssetKey)
-                                    ? item.HoverAssetKey
-                                    : item.AssetKey;
-
-                                if (!string.IsNullOrEmpty(resolvedKey) && _assetCache.TryGetValue(resolvedKey, out AssetCacheEntry? asset) && !string.IsNullOrEmpty(asset.BlobUrl))
-                                {
-                                    string imgClass = BuildImageClass(item);
-                                    string imgStyle = BuildImageStyle(item, asset, vp);
-                                    <img @key="item.Key"
-                                         class="@imgClass"
-                                         src="@asset.BlobUrl"
-                                         style="@imgStyle"
-                                         title="@item.Tooltip"
-                                         alt=""
-                                         @onmouseenter="@(() => OnItemHover(item, true))"
-                                         @onmouseleave="@(() => OnItemHover(item, false))" />
-                                }
-
-                                break;
-                            }
-
-                            case StageItemKind.Shape:
-                                if (item.Button is { IsButton: true })
-                                {
-                                    <div @key="item.Key"
-                                         class="@BuildShapeClass(item)"
-                                         style="@BuildShapeStyle(item)"
-                                         title="@item.Tooltip"
-                                         @onclick="@(e => OnButtonClickAsync(item, e))"
-                                         @onclick:stopPropagation="true"></div>
-                                }
-                                else
-                                {
-                                    <div @key="item.Key"
-                                         class="@BuildShapeClass(item)"
-                                         style="@BuildShapeStyle(item)"
-                                         title="@item.Tooltip"></div>
-                                }
-
-                                break;
-
-                            case StageItemKind.DivBox:
-                                <div @key="item.Key"
-                                     class="hypera-op hypera-op-div"
-                                     style="@BuildDivStyle(item)"></div>
-                                break;
-
-                            case StageItemKind.Text:
-                                <span @key="item.Key"
-                                      class="@BuildTextClass("hypera-op hypera-op-text", item)"
-                                      style="@BuildTextStyle(item)"
-                                      title="@item.Tooltip">@item.Text</span>
-                                break;
-
-                            case StageItemKind.Button:
-                                <span @key="item.Key"
-                                      class="@BuildTextClass("hypera-op hypera-op-button", item)"
-                                      style="@BuildTextStyle(item)"
-                                      title="@item.Tooltip"
-                                      @onclick="@(e => OnButtonClickAsync(item, e))"
-                                      @onclick:stopPropagation="true">@item.Text</span>
-                                break;
-                        }
-                    }
+                    <PlayStageSceneSurface Items="@_renderItems"
+                                           Viewport="@vp"
+                                           SceneRenderVersion="@_sceneRenderVersion"
+                                           OnButtonClick="@OnSceneSurfaceButtonClickAsync" />
 
                     @if (GetActiveOverlayCss() is { } overlayCss)
                     {
