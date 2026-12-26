@@ -88,12 +88,17 @@ public partial class PlayStage
         CancelTimeout();
         try
         {
+            Guid sid = _activeSessionId;
             Guid userId = Ui.CurrentUser!.Id;
             InvalidateDynamicSpriteAndGraphicsCache();
-            RuntimeSessionSnapshot snap = await SessionManager.UndoSessionAsync(_activeSessionId, userId);
-            if (snap.Display.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
+            RuntimeSessionRenderState? state = await SessionManager.UndoSessionForRenderAsync(
+                sid,
+                userId,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
+                acknowledgeFrame: false);
+            if (state is not null && state.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
             {
-                await RefreshRenderStateAsync(_activeSessionId, minFrameSequence: snap.Display.FrameSequence);
+                await ApplyRenderStateAsync(state, sid);
             }
         }
         catch (Exception ex)
@@ -318,6 +323,9 @@ public partial class PlayStage
         await TryJsVoidAsync("hyperaPlayer.revokeAllAssets");
     }
 
+    private long GetAfterAudioEventSequence(Guid sessionId) =>
+        _audioSyncedSessionId == sessionId ? _lastAudioEventSeq : 0;
+
     private async Task RefreshRenderStateAsync(
         Guid sessionId,
         bool resetIfSessionChanged = false,
@@ -351,7 +359,7 @@ public partial class PlayStage
                 sessionId,
                 userId,
                 elapsedAnimationMs: 0,
-                afterAudioEventSequence: _audioSyncedSessionId == sessionId ? _lastAudioEventSeq : 0,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sessionId),
                 acknowledgeFrame: false);
 
             if (state is null)
@@ -363,55 +371,99 @@ public partial class PlayStage
                 return;
             }
 
-            if (state.AutoRolledBackOnFault)
-            {
-                InvalidateDynamicSpriteAndGraphicsCache();
-            }
-
-            if (!string.Equals(_lastObservedFaultMessage, state.FaultMessage, StringComparison.Ordinal))
-            {
-                _lastObservedFaultMessage = state.FaultMessage;
-                _faultBannerDismissed = false;
-            }
-
-            _renderState = state;
-            _sceneSnapshotLocalMs = _animationClock.ElapsedMilliseconds;
-            _wasOverlayTransitionActive = state.Scene.HasActiveTransition(state.Scene.ElapsedAnimationMs);
-            _activeSessionId = state.Summary.SessionId;
-            _activeVersionId = state.Summary.VersionId;
-            _activeLanguageCode = state.Summary.LanguageCode;
-            _inputText = string.Empty;
-            _oneCharText = string.Empty;
-            _hoveredItemKey = null;
-            if (state.IsButtonOnlyInput ||
-                state.Summary.EngineStatus != EngineStepStatus.WaitingInput ||
-                state.PendingInput?.Kind is not (InputRequestKind.IntValue or InputRequestKind.StringValue or InputRequestKind.OneInt or InputRequestKind.OneString))
-            {
-                CloseOskCore();
-            }
-
-            await RegisterCustomFontsAsync(sessionId, userId, state.CustomFonts);
-
-            List<StageRenderItem> items = BuildRenderItems(state.Scene, state.VisibleLineTops);
-            IReadOnlyDictionary<string, long>? dynamicVersions = state.Scene.DynamicAssetVersions ?? state.DynamicAssetVersions;
-            await EnsureSceneAssetsLoadedAsync(sessionId, userId, items, dynamicVersions);
-            _renderItems = items;
-
-            await SyncWebAudioAsync(sessionId, userId, state.Audio);
-            ConfigurePendingTimeout(state.PendingInput);
-            UpdateAnimationLoop();
-
-            if (state.FrameSequence > 0)
-            {
-                long updated = Math.Max(Volatile.Read(ref _lastRenderedFrameSeq), state.FrameSequence);
-                Volatile.Write(ref _lastRenderedFrameSeq, updated);
-                _pendingAckSessionId = sessionId;
-                _pendingAckFrameSeq = Math.Max(_pendingAckFrameSeq, state.FrameSequence);
-            }
+            await ApplyRenderStateLockedAsync(state, sessionId, userId);
         }
         finally
         {
             _stateRefreshGate.Release();
+        }
+    }
+
+    private async Task ApplyRenderStateAsync(
+        RuntimeSessionRenderState state,
+        Guid sessionId,
+        bool resetIfSessionChanged = false)
+    {
+        if (!Ui.IsAuthenticated || _disposed)
+        {
+            return;
+        }
+
+        await _stateRefreshGate.WaitAsync();
+        try
+        {
+            if (!Ui.IsAuthenticated || _disposed)
+            {
+                return;
+            }
+
+            bool sessionChanged = resetIfSessionChanged && _activeSessionId != Guid.Empty && _activeSessionId != sessionId;
+            if (sessionChanged)
+            {
+                await ResetClientSessionResourcesAsync();
+            }
+            else if (state.FrameSequence > 0 && state.FrameSequence <= Volatile.Read(ref _lastRenderedFrameSeq))
+            {
+                return;
+            }
+
+            await ApplyRenderStateLockedAsync(state, sessionId, Ui.CurrentUser!.Id);
+        }
+        finally
+        {
+            _stateRefreshGate.Release();
+        }
+    }
+
+    private async Task ApplyRenderStateLockedAsync(
+        RuntimeSessionRenderState state,
+        Guid sessionId,
+        Guid userId)
+    {
+        if (state.AutoRolledBackOnFault)
+        {
+            InvalidateDynamicSpriteAndGraphicsCache();
+        }
+
+        if (!string.Equals(_lastObservedFaultMessage, state.FaultMessage, StringComparison.Ordinal))
+        {
+            _lastObservedFaultMessage = state.FaultMessage;
+            _faultBannerDismissed = false;
+        }
+
+        _renderState = state;
+        _sceneSnapshotLocalMs = _animationClock.ElapsedMilliseconds;
+        _wasOverlayTransitionActive = state.Scene.HasActiveTransition(state.Scene.ElapsedAnimationMs);
+        _activeSessionId = state.Summary.SessionId;
+        _activeVersionId = state.Summary.VersionId;
+        _activeLanguageCode = state.Summary.LanguageCode;
+        _inputText = string.Empty;
+        _oneCharText = string.Empty;
+        _hoveredItemKey = null;
+        if (state.IsButtonOnlyInput ||
+            state.Summary.EngineStatus != EngineStepStatus.WaitingInput ||
+            state.PendingInput?.Kind is not (InputRequestKind.IntValue or InputRequestKind.StringValue or InputRequestKind.OneInt or InputRequestKind.OneString))
+        {
+            CloseOskCore();
+        }
+
+        await RegisterCustomFontsAsync(sessionId, userId, state.CustomFonts);
+
+        List<StageRenderItem> items = BuildRenderItems(state.Scene, state.VisibleLineTops);
+        IReadOnlyDictionary<string, long>? dynamicVersions = state.Scene.DynamicAssetVersions ?? state.DynamicAssetVersions;
+        await EnsureSceneAssetsLoadedAsync(sessionId, userId, items, dynamicVersions);
+        _renderItems = items;
+
+        await SyncWebAudioAsync(sessionId, userId, state.Audio);
+        ConfigurePendingTimeout(state.PendingInput);
+        UpdateAnimationLoop();
+
+        if (state.FrameSequence > 0)
+        {
+            long updated = Math.Max(Volatile.Read(ref _lastRenderedFrameSeq), state.FrameSequence);
+            Volatile.Write(ref _lastRenderedFrameSeq, updated);
+            _pendingAckSessionId = sessionId;
+            _pendingAckFrameSeq = Math.Max(_pendingAckFrameSeq, state.FrameSequence);
         }
     }
 

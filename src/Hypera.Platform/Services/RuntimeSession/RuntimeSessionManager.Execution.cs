@@ -24,36 +24,75 @@ public sealed partial class RuntimeSessionManager
         try
         {
             ObjectDisposedException.ThrowIf(session.IsDisposed, session);
-            session.Touch();
-            session.MaxStepInstructionsPerTurn = maxInstructions;
-
-            if (session.EffectiveStatus == EngineStepStatus.Faulted)
-            {
-                return session.BuildSnapshot();
-            }
-
-            if (session.Host.Engine.Status == EngineStepStatus.WaitingInput && session.Host.Engine.PendingInputRequest is not null)
-            {
-                session.ClearFaultNotice();
-                session.Host.Engine.SubmitInput(input);
-                if (session.Host.Engine.Status == EngineStepStatus.Running)
-                {
-                    ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
-                    session.BumpPumpEpochAndEnsurePump();
-                }
-            }
-            else if (session.Host.Engine.Status is EngineStepStatus.Running or EngineStepStatus.Yielded)
-            {
-                session.ClearFaultNotice();
-                ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
-                session.BumpPumpEpochAndEnsurePump();
-            }
-
+            SubmitInputCoreLocked(session, input, maxInstructions);
             return session.BuildSnapshot();
         }
         finally
         {
             session.Gate.Release();
+        }
+    }
+
+    public async Task<RuntimeSessionRenderState?> SubmitInputForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        InputResponse input,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(input);
+
+        ManagedSession session = RequireActiveSession(sessionId, userId);
+        int maxInstructions = await GetMaxStepInstructionsAsync(cancellationToken).ConfigureAwait(false);
+
+        RuntimeSessionRenderState state;
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(session.IsDisposed, session);
+            SubmitInputCoreLocked(session, input, maxInstructions);
+            state = CaptureRenderStateLocked(session, afterAudioEventSequence: afterAudioEventSequence);
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+
+        if (acknowledgeFrame && state.FrameSequence > 0)
+        {
+            session.AcknowledgeFrame(state.FrameSequence);
+        }
+
+        return state;
+    }
+
+    private void SubmitInputCoreLocked(ManagedSession session, InputResponse input, int maxInstructions)
+    {
+        session.Touch();
+        session.MaxStepInstructionsPerTurn = maxInstructions;
+
+        if (session.EffectiveStatus == EngineStepStatus.Faulted)
+        {
+            return;
+        }
+
+        if (session.Host.Engine.Status == EngineStepStatus.WaitingInput && session.Host.Engine.PendingInputRequest is not null)
+        {
+            session.ClearFaultNotice();
+            session.Host.Engine.SubmitInput(input);
+            if (session.Host.Engine.Status == EngineStepStatus.Running)
+            {
+                ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
+                session.BumpPumpEpochAndEnsurePump();
+            }
+        }
+        else if (session.Host.Engine.Status is EngineStepStatus.Running or EngineStepStatus.Yielded)
+        {
+            session.ClearFaultNotice();
+            ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
+            session.BumpPumpEpochAndEnsurePump();
         }
     }
 
@@ -69,25 +108,60 @@ public sealed partial class RuntimeSessionManager
         try
         {
             ObjectDisposedException.ThrowIf(session.IsDisposed, session);
-            session.Touch();
-            session.SetMessageSkipLocked(false);
-
-            if (session.Host.Engine.TryUndo())
-            {
-                session.InvalidateFocusableTargetsCache();
-                session.ClearFaultNotice();
-                session.BumpPumpEpochAndEnsurePump();
-            }
-            else
-            {
-                session.RefreshYieldPump();
-            }
-
+            UndoSessionCoreLocked(session);
             return session.BuildSnapshot();
         }
         finally
         {
             session.Gate.Release();
+        }
+    }
+
+    public async Task<RuntimeSessionRenderState?> UndoSessionForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ManagedSession session = RequireActiveSession(sessionId, userId);
+
+        RuntimeSessionRenderState state;
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(session.IsDisposed, session);
+            UndoSessionCoreLocked(session);
+            state = CaptureRenderStateLocked(session, afterAudioEventSequence: afterAudioEventSequence);
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+
+        if (acknowledgeFrame && state.FrameSequence > 0)
+        {
+            session.AcknowledgeFrame(state.FrameSequence);
+        }
+
+        return state;
+    }
+
+    private static void UndoSessionCoreLocked(ManagedSession session)
+    {
+        session.Touch();
+        session.SetMessageSkipLocked(false);
+
+        if (session.Host.Engine.TryUndo())
+        {
+            session.InvalidateFocusableTargetsCache();
+            session.ClearFaultNotice();
+            session.BumpPumpEpochAndEnsurePump();
+        }
+        else
+        {
+            session.RefreshYieldPump();
         }
     }
 
@@ -138,25 +212,62 @@ public sealed partial class RuntimeSessionManager
         try
         {
             ObjectDisposedException.ThrowIf(session.IsDisposed, session);
-            session.Touch();
-
-            VirtualConsoleBuffer buffer = session.Host.Engine.ConsoleBuffer;
-            int prevOffset = buffer.ScrollOffsetLines;
-            int nextOffset = scrollToBottom
-                ? 0
-                : (int)Math.Clamp((long)prevOffset + deltaLines, 0L, buffer.MaxScrollOffsetLines);
-            buffer.ScrollOffsetLines = nextOffset;
-            if (buffer.ScrollOffsetLines != prevOffset)
-            {
-                session.InvalidateFocusableTargetsCache();
-                session.PublishSyntheticFrameLocked(DisplayFrameReason.Manual);
-            }
-
+            ScrollSessionCoreLocked(session, deltaLines, scrollToBottom);
             return session.BuildSnapshot();
         }
         finally
         {
             session.Gate.Release();
+        }
+    }
+
+    public async Task<RuntimeSessionRenderState?> ScrollSessionForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        int deltaLines,
+        bool scrollToBottom = false,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ManagedSession session = RequireActiveSession(sessionId, userId);
+
+        RuntimeSessionRenderState state;
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(session.IsDisposed, session);
+            ScrollSessionCoreLocked(session, deltaLines, scrollToBottom);
+            state = CaptureRenderStateLocked(session, afterAudioEventSequence: afterAudioEventSequence);
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+
+        if (acknowledgeFrame && state.FrameSequence > 0)
+        {
+            session.AcknowledgeFrame(state.FrameSequence);
+        }
+
+        return state;
+    }
+
+    private static void ScrollSessionCoreLocked(ManagedSession session, int deltaLines, bool scrollToBottom)
+    {
+        session.Touch();
+
+        VirtualConsoleBuffer buffer = session.Host.Engine.ConsoleBuffer;
+        int prevOffset = buffer.ScrollOffsetLines;
+        int nextOffset = scrollToBottom
+            ? 0
+            : (int)Math.Clamp((long)prevOffset + deltaLines, 0L, buffer.MaxScrollOffsetLines);
+        buffer.ScrollOffsetLines = nextOffset;
+        if (buffer.ScrollOffsetLines != prevOffset)
+        {
+            session.InvalidateFocusableTargetsCache();
+            session.PublishSyntheticFrameLocked(DisplayFrameReason.Manual);
         }
     }
 
@@ -326,6 +437,87 @@ public sealed partial class RuntimeSessionManager
         {
             session.Gate.Release();
         }
+    }
+
+    public async Task<SessionHitTestRenderResult> HitTestAndClickForRenderAsync(
+        Guid sessionId,
+        Guid userId,
+        float logicalX,
+        float logicalY,
+        int mouseButton = 0,
+        bool submitIfInteractive = true,
+        long afterAudioEventSequence = 0,
+        bool acknowledgeFrame = true,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ManagedSession session = RequireActiveSession(sessionId, userId);
+        int maxInstructions = await GetMaxStepInstructionsAsync(cancellationToken).ConfigureAwait(false);
+
+        ConsoleHitTestResult hit;
+        InputHitTestSlots hitSlots;
+        bool submitted = false;
+        RuntimeSessionRenderState renderState;
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            ObjectDisposedException.ThrowIf(session.IsDisposed, session);
+            session.Touch();
+            session.MaxStepInstructionsPerTurn = maxInstructions;
+
+            EmueraEngine engine = session.Host.Engine;
+            long effectiveElapsedMs = session.ElapsedAnimationMs;
+            engine.ElapsedAnimationMs = effectiveElapsedMs;
+            ConsoleScene preClickScene = engine.ConsoleBuffer.CaptureScene(
+                elapsedAnimationMs: effectiveElapsedMs,
+                includeDynamicAssetVersions: true);
+            hit = ConsoleHitTester.HitTestLogicalPoint(
+                preClickScene,
+                logicalX,
+                logicalY,
+                engine.Graphics,
+                engine.Sprites);
+            hitSlots = hit.ToInputHitTestSlots(mouseButton);
+
+            if (submitIfInteractive &&
+                session.EffectiveStatus != EngineStepStatus.Faulted &&
+                engine.Status == EngineStepStatus.WaitingInput &&
+                engine.PendingInputRequest is { } pending)
+            {
+                InputResponse? candidateResponse = BuildClickInputResponse(pending, hit, hitSlots);
+                if (candidateResponse is not null)
+                {
+                    session.ClearFaultNotice();
+                    engine.SubmitInput(candidateResponse);
+                    submitted = engine.Status == EngineStepStatus.Running;
+                    if (submitted)
+                    {
+                        ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
+                        session.BumpPumpEpochAndEnsurePump();
+                    }
+                }
+            }
+
+            renderState = CaptureRenderStateLocked(
+                session,
+                afterAudioEventSequence: afterAudioEventSequence,
+                preCapturedScene: submitted ? null : preClickScene);
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+
+        if (acknowledgeFrame && renderState.FrameSequence > 0)
+        {
+            session.AcknowledgeFrame(renderState.FrameSequence);
+        }
+
+        return new SessionHitTestRenderResult(
+            HitTest: hit,
+            HitTestSlots: hitSlots,
+            InputSubmitted: submitted,
+            RenderState: renderState);
     }
 
     private static void ExecuteTurnWithBudgetLocked(

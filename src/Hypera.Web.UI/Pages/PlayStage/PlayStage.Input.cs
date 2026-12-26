@@ -123,10 +123,15 @@ public partial class PlayStage
         {
             Guid sid = _renderState.Summary.SessionId;
             EnsureFrameSubscription(sid);
-            RuntimeSessionSnapshot snap = await SessionManager.SubmitInputAsync(sid, Ui.CurrentUser!.Id, response);
-            if (snap.Display.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
+            RuntimeSessionRenderState? state = await SessionManager.SubmitInputForRenderAsync(
+                sid,
+                Ui.CurrentUser!.Id,
+                response,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
+                acknowledgeFrame: false);
+            if (state is not null && state.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
             {
-                await RefreshRenderStateAsync(sid);
+                await ApplyRenderStateAsync(state, sid);
             }
             else
             {
@@ -171,10 +176,15 @@ public partial class PlayStage
             Guid sid = _renderState.Summary.SessionId;
             int prevOffset = _renderState.ScrollOffsetLines;
             int clampedTarget = (int)Math.Clamp((long)prevOffset + deltaLines, 0L, _renderState.MaxScrollOffsetLines);
-            RuntimeSessionSnapshot snap = await SessionManager.ScrollSessionAsync(sid, Ui.CurrentUser!.Id, deltaLines);
-            if (snap.Display.FrameSequence > _renderState.FrameSequence || clampedTarget != prevOffset)
+            RuntimeSessionRenderState? state = await SessionManager.ScrollSessionForRenderAsync(
+                sid,
+                Ui.CurrentUser!.Id,
+                deltaLines,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
+                acknowledgeFrame: false);
+            if (state is not null && (state.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq) || clampedTarget != prevOffset))
             {
-                await RefreshRenderStateAsync(sid);
+                await ApplyRenderStateAsync(state, sid);
             }
         }
         catch
@@ -192,8 +202,19 @@ public partial class PlayStage
 
         try
         {
-            await SessionManager.ScrollSessionAsync(_renderState.Summary.SessionId, Ui.CurrentUser!.Id, 0, scrollToBottom: true);
-            await RefreshRenderStateAsync(_renderState.Summary.SessionId);
+            Guid sid = _renderState.Summary.SessionId;
+            int prevOffset = _renderState.ScrollOffsetLines;
+            RuntimeSessionRenderState? state = await SessionManager.ScrollSessionForRenderAsync(
+                sid,
+                Ui.CurrentUser!.Id,
+                0,
+                scrollToBottom: true,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
+                acknowledgeFrame: false);
+            if (state is not null && (state.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq) || state.ScrollOffsetLines != prevOffset))
+            {
+                await ApplyRenderStateAsync(state, sid);
+            }
         }
         catch
         {
@@ -227,15 +248,18 @@ public partial class PlayStage
             int mouseBtn = MapMouseButton(e.Button);
             EnsureFrameSubscription(sid);
 
-            SessionHitTestActionResult hitResult = await SessionManager.HitTestAndClickAsync(
+            long afterAudioSeq = GetAfterAudioEventSequence(sid);
+            SessionHitTestRenderResult hitResult = await SessionManager.HitTestAndClickForRenderAsync(
                 sid,
                 uid,
                 coords.X,
                 coords.Y,
                 mouseBtn,
-                submitIfInteractive: true);
+                submitIfInteractive: true,
+                afterAudioEventSequence: afterAudioSeq,
+                acknowledgeFrame: false);
 
-            RuntimeSessionSnapshot latestSnap = hitResult.Snapshot;
+            RuntimeSessionRenderState? latestState = hitResult.RenderState;
             if (!hitResult.InputSubmitted && item.Button is { IsButton: true } btn)
             {
                 var fallback = new InputResponse(
@@ -244,12 +268,17 @@ public partial class PlayStage
                     IntValue: btn.IsInteger ? btn.IntValue : null,
                     StringValue: btn.StringValue ?? (btn.IsInteger ? btn.IntValue.ToString(CultureInfo.InvariantCulture) : item.Text),
                     HitTest: hitResult.HitTestSlots);
-                latestSnap = await SessionManager.SubmitInputAsync(sid, uid, fallback);
+                latestState = await SessionManager.SubmitInputForRenderAsync(
+                    sid,
+                    uid,
+                    fallback,
+                    afterAudioEventSequence: afterAudioSeq,
+                    acknowledgeFrame: false);
             }
 
-            if (latestSnap.Display.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
+            if (latestState is not null && latestState.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
             {
-                await RefreshRenderStateAsync(sid);
+                await ApplyRenderStateAsync(latestState, sid);
             }
             else
             {
@@ -290,22 +319,24 @@ public partial class PlayStage
             int mouseBtn = MapMouseButton(e.Button);
             EnsureFrameSubscription(sid);
 
-            SessionHitTestActionResult hitResult = await SessionManager.HitTestAndClickAsync(
+            SessionHitTestRenderResult hitResult = await SessionManager.HitTestAndClickForRenderAsync(
                 sid,
                 uid,
                 coords.X,
                 coords.Y,
                 mouseBtn,
-                submitIfInteractive: true);
+                submitIfInteractive: true,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
+                acknowledgeFrame: false);
 
             if (hitResult.InputSubmitted)
             {
                 _userSubmittedSinceLastPrompt = true;
                 _lastSubmitWasTimeout = false;
                 CancelTimeout();
-                if (hitResult.Snapshot.Display.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
+                if (hitResult.RenderState.FrameSequence > Volatile.Read(ref _lastRenderedFrameSeq))
                 {
-                    await RefreshRenderStateAsync(sid);
+                    await ApplyRenderStateAsync(hitResult.RenderState, sid);
                 }
                 else
                 {
