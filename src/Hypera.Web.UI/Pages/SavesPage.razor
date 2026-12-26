@@ -4,6 +4,8 @@
 @inject IAppCatalogService CatalogService
 @inject NavigationManager Navigation
 
+<HyperaPageMeta Title="@(_app is not null ? $"{_app.Title} - {Ui.T("saves.title")}" : Ui.T("saves.title"))" />
+
 <div class="hypera-back-row">
     <a href="@($"/apps/{AppId}")" class="hypera-back-link">
         <MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" />
