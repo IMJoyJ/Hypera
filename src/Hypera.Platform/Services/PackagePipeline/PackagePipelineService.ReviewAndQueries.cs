@@ -217,6 +217,8 @@ public sealed partial class PackagePipelineService
 
         GameLanguageSubmission submission = await db.GameLanguageSubmissions
             .AsNoTracking()
+            .Include(s => s.Version)
+                .ThenInclude(v => v!.App)
             .FirstOrDefaultAsync(s => s.Id == submissionId, cancellationToken)
             .ConfigureAwait(false)
             ?? throw new KeyNotFoundException($"Submission '{submissionId}' was not found.");
@@ -227,11 +229,24 @@ public sealed partial class PackagePipelineService
 
         bool isAdmin = _hostOptions.HostMode == PlatformHostMode.SingleUserLocalAdmin
             || (requester is { IsDisabled: false, Role: UserRole.Admin });
-        bool isUploader = requester is { IsDisabled: false } && submission.UploadedByUserId == requester.Id;
 
-        if (!isAdmin && !isUploader)
+        if (!isAdmin)
         {
-            if (submission.Status != SubmissionStatus.Published || !submission.AllowSourceDownload)
+            GameApp? app = submission.Version?.App;
+            if (app is null || app.IsUnlistedOrDeleted)
+            {
+                throw new UnauthorizedAccessException("Source archive download is not permitted for this app.");
+            }
+
+            bool isUploader = requester is { IsDisabled: false } && submission.UploadedByUserId == requester.Id;
+            bool isAppCreator = requester is { IsDisabled: false } && app.CreatedByUserId == requester.Id;
+
+            if (!app.IsPublicPool && !isUploader && !isAppCreator)
+            {
+                throw new UnauthorizedAccessException("Source archive download is not permitted for this app.");
+            }
+
+            if (!isUploader && (submission.Status != SubmissionStatus.Published || !submission.AllowSourceDownload))
             {
                 throw new UnauthorizedAccessException("Source archive download is disabled for this submission.");
             }
