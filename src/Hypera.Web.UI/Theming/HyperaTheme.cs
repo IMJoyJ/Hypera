@@ -222,5 +222,9 @@ public static class HyperaTheme
             AppbarHeight = "56px",
             DrawerWidthLeft = "240px",
         },
+        ZIndex = new ZIndex
+        {
+            Tooltip = 2200,
+        },
     };
 }

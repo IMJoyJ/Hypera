@@ -44,7 +44,7 @@
                         tabindex="-1"
                         class="@(Session.RomajiMode ? "hypera-osk-tab hypera-osk-tab-toggle-on" : "hypera-osk-tab")"
                         aria-label="@Ui.T("settings.input.osk.romajiToggle")"
-                        aria-pressed="@Session.RomajiMode"
+                        aria-pressed="@AriaHelpers.Bool(Session.RomajiMode)"
                         title="@Ui.T("settings.input.osk.romajiToggle")"
                         @onmousedown:preventDefault="true"
                         @onclick="@(() => OnToggleRomaji.InvokeAsync())">

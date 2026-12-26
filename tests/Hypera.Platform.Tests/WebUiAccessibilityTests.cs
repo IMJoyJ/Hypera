@@ -1,6 +1,7 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
 using Hypera.Input.Models;
+using Hypera.Input.Osk;
 using Hypera.Localization;
 using Hypera.Platform;
 using Hypera.Platform.Domain;
@@ -8,6 +9,7 @@ using Hypera.Platform.Services;
 using Hypera.Web.UI.Components;
 using Hypera.Web.UI.Pages;
 using Hypera.Web.UI.Services;
+using Hypera.Web.UI.Theming;
 using Microsoft.AspNetCore.Components;
 using Microsoft.AspNetCore.Components.Web;
 using Microsoft.Extensions.DependencyInjection;
@@ -80,6 +82,8 @@ public sealed class WebUiAccessibilityTests
         });
 
         Assert.Contains("<label", intHtml);
+        Assert.Contains("class=\"hypera-sr-only\"", intHtml);
+        Assert.DoesNotContain("position:absolute", intHtml);
         Assert.Contains("Playback position", intHtml);
         Assert.Matches(@"<input\b[^>]*\btype=""range""", intHtml);
 
@@ -93,8 +97,39 @@ public sealed class WebUiAccessibilityTests
         });
 
         Assert.Contains("<label", floatHtml);
+        Assert.Contains("class=\"hypera-sr-only\"", floatHtml);
         Assert.Contains("Master volume", floatHtml);
         Assert.Matches(@"<input\b[^>]*\btype=""range""", floatHtml);
+    }
+
+    [Fact]
+    public void HyperaTheme_TooltipZIndex_RendersAboveSideDrawers()
+    {
+        // .hypera-side-drawer uses z-index: 2000 and .hypera-side-drawer-backdrop uses 1990 in hyperaUi.css.
+        Assert.True(
+            HyperaTheme.Theme.ZIndex.Tooltip > 2000,
+            $"Expected HyperaTheme.Theme.ZIndex.Tooltip > 2000 so MudTooltip renders above side drawers, got {HyperaTheme.Theme.ZIndex.Tooltip}.");
+        Assert.Equal(2200, HyperaTheme.Theme.ZIndex.Tooltip);
+    }
+
+    [Fact]
+    public async Task OskOverlay_RomajiToggle_EmitsExplicitAriaPressedBooleanStrings()
+    {
+        var session = new OskSession();
+        session.Open(OskTab.Hiragana);
+
+        string offHtml = await RenderComponentAsync<OskOverlay>(new Dictionary<string, object?>
+        {
+            [nameof(OskOverlay.Session)] = session,
+        });
+        Assert.Matches(@"<button\b[^>]*\baria-pressed=""false""", offHtml);
+
+        session.ToggleRomajiMode();
+        string onHtml = await RenderComponentAsync<OskOverlay>(new Dictionary<string, object?>
+        {
+            [nameof(OskOverlay.Session)] = session,
+        });
+        Assert.Matches(@"<button\b[^>]*\baria-pressed=""true""", onHtml);
     }
 
     [Fact]
