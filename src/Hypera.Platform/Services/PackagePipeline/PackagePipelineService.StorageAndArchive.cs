@@ -51,8 +51,16 @@ public sealed partial class PackagePipelineService
     private static List<SubmissionBinaryEntry> InspectZipAndScanBinaries(
         string zipFullPath,
         Guid submissionId,
-        bool scanBinaries = true)
+        bool scanBinaries = true,
+        HepReadOptions? hepReadOptions = null,
+        string? packagePath = null)
     {
+        HepReadOptions effectiveHepOptions = hepReadOptions ?? HepReadOptions.Default;
+        long softSingleEntryLimit = effectiveHepOptions.MaxSingleEntryUncompressedBytes;
+        string effectivePackagePath = !string.IsNullOrWhiteSpace(packagePath)
+            ? Path.GetFullPath(packagePath)
+            : Path.GetFullPath(zipFullPath);
+
         using var fs = new FileStream(zipFullPath, FileMode.Open, FileAccess.Read, FileShare.Read);
         using var archive = new ZipArchive(fs, ZipArchiveMode.Read, leaveOpen: false);
 
@@ -82,22 +90,10 @@ public sealed partial class PackagePipelineService
                 continue;
             }
 
-            if (entry.Length < 0)
-            {
-                throw new InvalidDataException($"Invalid negative uncompressed length in archive entry '{entry.FullName}'.");
-            }
-
-            if (entry.Length > MaxSingleEntryUncompressedBytes)
+            if (entry.Length < 0 || entry.Length > ResourceLimitPolicy.HardMaxByteArrayLength)
             {
                 throw new InvalidDataException(
-                    $"Archive entry '{entry.FullName}' declared uncompressed size ({entry.Length} bytes) exceeds per-entry limit of {MaxSingleEntryUncompressedBytes} bytes (zip bomb protection).");
-            }
-
-            declaredUncompressedTotal += entry.Length;
-            if (declaredUncompressedTotal > MaxUncompressedTotalBytes)
-            {
-                throw new InvalidDataException(
-                    $"Archive declared uncompressed size exceeds limit of {MaxUncompressedTotalBytes} bytes (zip bomb protection).");
+                    $"Archive entry '{entry.FullName}' declared uncompressed size ({entry.Length} bytes) is invalid or exceeds CLR byte[] hard limit ({ResourceLimitPolicy.HardMaxByteArrayLength} bytes).");
             }
 
             string normalizedPath = VfsPathNormalizer.Normalize(entry.FullName);
@@ -105,6 +101,27 @@ public sealed partial class PackagePipelineService
             {
                 continue;
             }
+
+            long compressedBytes = Math.Max(0L, entry.CompressedLength);
+            bool singleEntrySoftLimitApproved = false;
+            if (entry.Length > softSingleEntryLimit)
+            {
+                EnforceSingleEntrySoftLimit(
+                    effectiveHepOptions,
+                    effectivePackagePath,
+                    normalizedPath,
+                    compressedBytes,
+                    entry.Length);
+                singleEntrySoftLimitApproved = true;
+            }
+
+            if (entry.Length > MaxUncompressedTotalBytes - declaredUncompressedTotal)
+            {
+                throw new InvalidDataException(
+                    $"Archive declared uncompressed size exceeds limit of {MaxUncompressedTotalBytes} bytes (zip bomb protection).");
+            }
+
+            declaredUncompressedTotal += entry.Length;
 
             string ext = VfsPathNormalizer.GetExtension(normalizedPath);
             bool isScannedBinary = scanBinaries && ScannedBinaryExtensions.Contains(ext);
@@ -122,10 +139,21 @@ public sealed partial class PackagePipelineService
                 }
 
                 entryActualBytes += read;
-                if (entryActualBytes > MaxSingleEntryUncompressedBytes)
+                if (entryActualBytes > ResourceLimitPolicy.HardMaxByteArrayLength)
                 {
                     throw new InvalidDataException(
-                        $"Archive entry '{entry.FullName}' decompressed payload exceeds per-entry limit of {MaxSingleEntryUncompressedBytes} bytes (zip bomb protection).");
+                        $"Archive entry '{entry.FullName}' decompressed payload exceeds CLR byte[] hard limit ({ResourceLimitPolicy.HardMaxByteArrayLength} bytes).");
+                }
+
+                if (!singleEntrySoftLimitApproved && entryActualBytes > softSingleEntryLimit)
+                {
+                    EnforceSingleEntrySoftLimit(
+                        effectiveHepOptions,
+                        effectivePackagePath,
+                        normalizedPath,
+                        compressedBytes,
+                        entryActualBytes);
+                    singleEntrySoftLimitApproved = true;
                 }
 
                 actualUncompressedTotal += read;
@@ -153,6 +181,39 @@ public sealed partial class PackagePipelineService
         }
 
         return binaries;
+    }
+
+    private static void EnforceSingleEntrySoftLimit(
+        HepReadOptions hepReadOptions,
+        string packagePath,
+        string normalizedEntryPath,
+        long compressedBytes,
+        long uncompressedBytes)
+    {
+        var context = new ResourceLimitPromptContext(
+            Kind: ResourceLimitKind.HepSingleEntryUncompressedBytes,
+            PackagePath: packagePath,
+            EntryPath: normalizedEntryPath,
+            PackageFingerprint: null,
+            CompressedBytes: compressedBytes,
+            UncompressedBytes: uncompressedBytes,
+            CompressionRatio: ResourceLimitPolicy.ComputeCompressionRatio(uncompressedBytes, compressedBytes),
+            LimitBytesOrCount: hepReadOptions.MaxSingleEntryUncompressedBytes,
+            ActualBytesOrCount: uncompressedBytes,
+            UnitLabel: "bytes");
+
+        if (hepReadOptions.SoftLimitApprovalCallback is not null && hepReadOptions.SoftLimitApprovalCallback(context))
+        {
+            return;
+        }
+
+        var rawEx = new ResourceLimitExceededException(
+            context,
+            $"ZIP entry '{normalizedEntryPath}' uncompressed size ({uncompressedBytes}) exceeds MaxSingleEntryUncompressedBytes ({hepReadOptions.MaxSingleEntryUncompressedBytes}).");
+        throw new ResourceLimitExceededException(
+            context,
+            ResourceLimitMessageFormatter.FormatExceptionSummary(rawEx),
+            rawEx);
     }
 
     internal static void ValidateSafeRelativeEntryPath(string rawEntryPath)
