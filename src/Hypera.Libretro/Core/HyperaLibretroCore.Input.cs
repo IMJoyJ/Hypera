@@ -63,7 +63,10 @@ public sealed partial class HyperaLibretroCore
         }
 
         bool mouseRightJustPressed = input.MouseRight && !_prevMouseRight;
-        _rightButtonSkipHeld = !_osk.IsOpen && input.MouseRight;
+        bool isDirectRightClickPrompt = engine.Status == EngineStepStatus.WaitingInput &&
+                                        engine.PendingInputRequest is { } pendingRightReq &&
+                                        (pendingRightReq.Kind == InputRequestKind.MouseClick || pendingRightReq.MouseExtended);
+        _rightButtonSkipHeld = !_osk.IsOpen && input.MouseRight && !isDirectRightClickPrompt;
         _prevMouseRight = input.MouseRight;
 
         bool mouseMiddleJustPressed = input.MouseMiddle && !_prevMouseMiddle;
@@ -565,7 +568,7 @@ public sealed partial class HyperaLibretroCore
             {
                 float rx = inside ? logicalX : _virtualCursorX;
                 float ry = inside ? logicalY : _virtualCursorY;
-                if (TrySubmitPointerClick(engine, rx, ry, inside: true, mouseButtonCode: 2))
+                if (TrySubmitPointerClick(engine, rx, ry, inside: true, mouseButtonCode: InputHitTestSlots.MouseButtonRight))
                 {
                     submitted = true;
                 }
@@ -576,7 +579,7 @@ public sealed partial class HyperaLibretroCore
         {
             float mx = inside ? logicalX : _virtualCursorX;
             float my = inside ? logicalY : _virtualCursorY;
-            if (TrySubmitPointerClick(engine, mx, my, inside: true, mouseButtonCode: 3))
+            if (TrySubmitPointerClick(engine, mx, my, inside: true, mouseButtonCode: InputHitTestSlots.MouseButtonMiddle))
             {
                 submitted = true;
             }
@@ -642,7 +645,7 @@ public sealed partial class HyperaLibretroCore
                             _visualDirty = true;
                             break;
                         case TouchLongPressBehavior.RightClick:
-                            if (TrySubmitPointerClick(engine, logicalX, logicalY, inside: true, mouseButtonCode: 2))
+                            if (TrySubmitPointerClick(engine, logicalX, logicalY, inside: true, mouseButtonCode: InputHitTestSlots.MouseButtonRight))
                             {
                                 submitted = true;
                             }
@@ -663,14 +666,14 @@ public sealed partial class HyperaLibretroCore
             {
                 if (twoFingerTap)
                 {
-                    if (TrySubmitPointerClick(engine, releaseX, releaseY, inside: true, mouseButtonCode: 2))
+                    if (TrySubmitPointerClick(engine, releaseX, releaseY, inside: true, mouseButtonCode: InputHitTestSlots.MouseButtonRight))
                     {
                         submitted = true;
                     }
                 }
                 else if (simpleTap)
                 {
-                    if (TrySubmitPointerClick(engine, releaseX, releaseY, inside: true, mouseButtonCode: 1))
+                    if (TrySubmitPointerClick(engine, releaseX, releaseY, inside: true, mouseButtonCode: InputHitTestSlots.MouseButtonLeft))
                     {
                         submitted = true;
                     }
@@ -950,7 +953,7 @@ public sealed partial class HyperaLibretroCore
 
         if (_controlMode == PointerControlMode.VirtualCursor)
         {
-            return TrySubmitPointerClick(engine, _virtualCursorX, _virtualCursorY, inside: true, mouseButtonCode: 1);
+            return TrySubmitPointerClick(engine, _virtualCursorX, _virtualCursorY, inside: true, mouseButtonCode: InputHitTestSlots.MouseButtonLeft);
         }
 
         if (_focusedTarget is { } focus)
@@ -968,7 +971,7 @@ public sealed partial class HyperaLibretroCore
                 ApplyFocusedTarget(engine, liveFocus);
             }
 
-            if (TrySubmitPointerClick(engine, liveFocus.ActivationPoint.X, liveFocus.ActivationPoint.Y, inside: true, mouseButtonCode: 1))
+            if (TrySubmitPointerClick(engine, liveFocus.ActivationPoint.X, liveFocus.ActivationPoint.Y, inside: true, mouseButtonCode: InputHitTestSlots.MouseButtonLeft))
             {
                 return true;
             }
@@ -1015,7 +1018,7 @@ public sealed partial class HyperaLibretroCore
             return false;
         }
 
-        return TrySubmitPointerClick(engine, _virtualCursorX, _virtualCursorY, inside: true, mouseButtonCode: 1);
+        return TrySubmitPointerClick(engine, _virtualCursorX, _virtualCursorY, inside: true, mouseButtonCode: InputHitTestSlots.MouseButtonLeft);
     }
 
     private bool HandleCancelAction(EmueraEngine engine)
@@ -1042,17 +1045,18 @@ public sealed partial class HyperaLibretroCore
         switch (_options.BButton)
         {
             case BButtonBehavior.RightClick:
+                if (engine.Status == EngineStepStatus.WaitingInput &&
+                    engine.PendingInputRequest is { } pendingB &&
+                    (pendingB.Kind == InputRequestKind.MouseClick || pendingB.MouseExtended))
+                {
+                    return TrySubmitPointerClick(engine, _virtualCursorX, _virtualCursorY, inside: true, mouseButtonCode: InputHitTestSlots.MouseButtonRight);
+                }
+
                 if (!_bConsumedByCancel)
                 {
                     // Mirror classic Emuera right mouse button: holding B skips consecutive WAIT/PRINTW/AWAIT.
                     _bButtonSkipHeld = true;
                     engine.IsMouseSkip = true;
-                }
-
-                if (engine.Status == EngineStepStatus.WaitingInput &&
-                    engine.PendingInputRequest is { Kind: InputRequestKind.MouseClick })
-                {
-                    return TrySubmitPointerClick(engine, _virtualCursorX, _virtualCursorY, inside: true, mouseButtonCode: 2);
                 }
 
                 return _bButtonSkipHeld;
@@ -1258,13 +1262,16 @@ public sealed partial class HyperaLibretroCore
 
         ConsoleScene scene = GetOrCaptureCurrentScene(engine);
         ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(scene, logicalX, logicalY, engine.Graphics, engine.Sprites);
-        InputHitTestSlots hitSlots = hit.ToInputHitTestSlots(mouseButtonCode);
+        int normalizedButton = InputHitTestSlots.NormalizeMouseButton(mouseButtonCode, defaultToLeft: false);
+        InputHitTestSlots hitSlots = hit.ToInputHitTestSlots(normalizedButton);
 
         if (req.Kind == InputRequestKind.MouseClick)
         {
             long? intVal = hit.HasActiveButton && hit.ActiveButton!.IsInteger
                 ? hit.ActiveButton.IntValue
-                : hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : null;
+                : hit.ActiveCbgButton is { IsButton: true } cbg
+                    ? cbg.ButtonValue
+                    : hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : null;
             string? strVal = hit.HasActiveButton ? hit.ActiveButton!.StringValue : null;
             engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: intVal, StringValue: strVal, HitTest: hitSlots));
             return FinishIfAccepted(engine, req.GenerationId);
@@ -1278,7 +1285,9 @@ public sealed partial class HyperaLibretroCore
             return true;
         }
 
-        if (mouseButtonCode != 1 || !req.AllowMouseHitTest)
+        bool allowedButton = normalizedButton == InputHitTestSlots.MouseButtonLeft ||
+                             (req.MouseExtended && normalizedButton != 0);
+        if (!allowedButton || !req.AllowMouseHitTest)
         {
             return false;
         }
@@ -1289,6 +1298,12 @@ public sealed partial class HyperaLibretroCore
                 ? new InputResponse(req.GenerationId, IntValue: activeBtn.IntValue, StringValue: activeBtn.StringValue, HitTest: hitSlots)
                 : new InputResponse(req.GenerationId, StringValue: activeBtn.StringValue, HitTest: hitSlots);
             engine.SubmitInput(resp);
+            return FinishIfAccepted(engine, req.GenerationId);
+        }
+
+        if (hit.ActiveCbgButton is { IsButton: true } activeCbg)
+        {
+            engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: activeCbg.ButtonValue, HitTest: hitSlots));
             return FinishIfAccepted(engine, req.GenerationId);
         }
 
@@ -1317,6 +1332,12 @@ public sealed partial class HyperaLibretroCore
                     return FinishIfAccepted(engine, req.GenerationId);
                 }
             }
+        }
+
+        if (req.MouseExtended)
+        {
+            engine.SubmitInput(new InputResponse(req.GenerationId, HitTest: hitSlots));
+            return FinishIfAccepted(engine, req.GenerationId);
         }
 
         return false;

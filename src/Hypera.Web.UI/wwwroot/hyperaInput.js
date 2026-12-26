@@ -862,6 +862,7 @@
             hasTimeout: false,
             canSkipWithMessageSkip: false,
             isButtonOnly: false,
+            mouseExtended: false,
             viewportWidth: 800,
             viewportHeight: 600,
             maxScrollOffsetLines: 0,
@@ -929,6 +930,15 @@
             lastEmittedBadgeKey: "",
             lastEmittedSkip: false,
 
+            lastHoverSyncTs: 0,
+            lastSentHoverX: -1,
+            lastSentHoverY: -1,
+            lastSentHoverInside: false,
+            pendingHoverX: 0,
+            pendingHoverY: 0,
+            pendingHoverInside: false,
+            hoverSyncTimerId: 0,
+
             keyboardCancelConsumedByUi: false,
             gamepadCancelConsumedByUi: false,
             keyboardCancelSkipHeld: false,
@@ -982,13 +992,18 @@
             return s.state.engineStatus === "WaitingInput" && (k === "StringValue" || k === "OneString");
         }
 
+        function isDirectMousePrompt() {
+            return s.state.engineStatus === "WaitingInput"
+                && (s.state.pendingKind === "MouseClick" || !!s.state.mouseExtended);
+        }
+
         function isWaitOrRunningState() {
             const st = s.state.engineStatus;
             if (st === "Running" || st === "Yielded") {
                 return true;
             }
             const k = s.state.pendingKind;
-            return st === "WaitingInput" && (k === "AnyKey" || k === "TimedWait" || k === "MouseClick");
+            return st === "WaitingInput" && (k === "AnyKey" || k === "TimedWait");
         }
 
         function matchesKb(action, ev, code) {
@@ -1799,23 +1814,89 @@
             }
         }
 
-        function onStageMouseMove(ev) {
-            if (s.disposed || !s.stageEl || s.state.viewportWidth <= 0 || s.state.viewportHeight <= 0) {
+        const HOVER_SYNC_INTERVAL_MS = 64;
+
+        function cancelPendingHoverTimer() {
+            if (s.hoverSyncTimerId) {
+                clearTimeout(s.hoverSyncTimerId);
+                s.hoverSyncTimerId = 0;
+            }
+        }
+
+        function sendHoverUpdateNow(lx, ly, inside) {
+            const ix = inside ? Math.floor(lx) : 0;
+            const iy = inside ? Math.floor(ly) : 0;
+            if (inside === s.lastSentHoverInside && (!inside || (ix === s.lastSentHoverX && iy === s.lastSentHoverY))) {
                 return;
+            }
+            s.lastSentHoverX = ix;
+            s.lastSentHoverY = iy;
+            s.lastSentHoverInside = inside;
+            s.lastHoverSyncTs = performance.now();
+            invoke("OnPointerHoverAsync", ix, iy, inside);
+        }
+
+        function scheduleHoverSync(lx, ly, inside) {
+            if (s.disposed || s.paused) {
+                return;
+            }
+            if (!inside) {
+                cancelPendingHoverTimer();
+                sendHoverUpdateNow(0, 0, false);
+                return;
+            }
+            const ix = Math.floor(lx);
+            const iy = Math.floor(ly);
+            if (s.lastSentHoverInside && ix === s.lastSentHoverX && iy === s.lastSentHoverY) {
+                return;
+            }
+            s.pendingHoverX = lx;
+            s.pendingHoverY = ly;
+            s.pendingHoverInside = true;
+            const elapsed = performance.now() - s.lastHoverSyncTs;
+            if (elapsed >= HOVER_SYNC_INTERVAL_MS) {
+                cancelPendingHoverTimer();
+                sendHoverUpdateNow(lx, ly, true);
+            } else if (!s.hoverSyncTimerId) {
+                s.hoverSyncTimerId = setTimeout(() => {
+                    s.hoverSyncTimerId = 0;
+                    if (!s.disposed && !s.paused) {
+                        sendHoverUpdateNow(s.pendingHoverX, s.pendingHoverY, s.pendingHoverInside);
+                    }
+                }, Math.max(16, Math.ceil(HOVER_SYNC_INTERVAL_MS - elapsed)));
+            }
+        }
+
+        function mapStageEventToLogical(ev) {
+            if (!s.stageEl || s.state.viewportWidth <= 0 || s.state.viewportHeight <= 0) {
+                return null;
             }
             const rect = s.stageEl.getBoundingClientRect();
             if (rect.width <= 0 || rect.height <= 0) {
-                return;
+                return null;
             }
             const lx = ((ev.clientX - rect.left) / rect.width) * s.state.viewportWidth;
             const ly = ((ev.clientY - rect.top) / rect.height) * s.state.viewportHeight;
             if (lx < 0 || lx >= s.state.viewportWidth || ly < 0 || ly >= s.state.viewportHeight) {
+                return null;
+            }
+            return { lx, ly };
+        }
+
+        function onStageMouseMove(ev) {
+            if (s.disposed || !s.stageEl || s.state.viewportWidth <= 0 || s.state.viewportHeight <= 0) {
                 return;
             }
+            const pos = mapStageEventToLogical(ev);
+            if (!pos) {
+                return;
+            }
+            const { lx, ly } = pos;
             s.cursorX = lx;
             s.cursorY = ly;
             s.cursorInitialized = true;
             setLastDevice("KeyboardMouse");
+            scheduleHoverSync(lx, ly, true);
 
             if (!s.state.oskOpen && isValueInputPrompt() && s.pointerMode === "Focus" && s.targets.length > 0) {
                 const nearest = findNearestToPoint(s.targets, lx, ly);
@@ -1829,6 +1910,12 @@
                         }
                     }
                 }
+            }
+        }
+
+        function onStageMouseLeave() {
+            if (!s.disposed) {
+                scheduleHoverSync(0, 0, false);
             }
         }
 
@@ -1847,11 +1934,30 @@
                     invoke("OnCloseOskAsync", false);
                     return;
                 }
+                if (isDirectMousePrompt() && !s.paused && !isCapturingBinding) {
+                    const pos = mapStageEventToLogical(ev);
+                    if (pos) {
+                        ev.preventDefault();
+                        s.suppressNextContextMenu = true;
+                        s.inputSubmittedSinceLastPrompt = true;
+                        invoke("OnClickLogicalPointAsync", pos.lx, pos.ly, 0x200000);
+                        return;
+                    }
+                }
                 if (isWaitOrRunningState() && !s.paused && !isCapturingBinding) {
                     ev.preventDefault();
                     s.suppressNextContextMenu = true;
                     s.mouseRightSkipHeld = true;
                     syncSkip();
+                }
+            } else if (ev.button === 1) {
+                if (isDirectMousePrompt() && !s.paused && !isCapturingBinding) {
+                    const pos = mapStageEventToLogical(ev);
+                    if (pos) {
+                        ev.preventDefault();
+                        s.inputSubmittedSinceLastPrompt = true;
+                        invoke("OnClickLogicalPointAsync", pos.lx, pos.ly, 0x400000);
+                    }
                 }
             }
         }
@@ -1875,7 +1981,7 @@
                 ev.preventDefault();
                 return;
             }
-            if (s.state.oskOpen || isWaitOrRunningState() || s.mouseRightSkipHeld) {
+            if (s.state.oskOpen || isDirectMousePrompt() || isWaitOrRunningState() || s.mouseRightSkipHeld) {
                 ev.preventDefault();
             }
         }
@@ -2287,11 +2393,13 @@
         function bindStageListeners(el) {
             if (!el) return null;
             el.addEventListener("mousemove", onStageMouseMove, { passive: true });
+            el.addEventListener("mouseleave", onStageMouseLeave, { passive: true });
             el.addEventListener("mousedown", onStageMouseDown);
             el.addEventListener("contextmenu", onStageContextMenu);
             el.addEventListener("touchstart", onTouchStart, { passive: true });
             return () => {
                 el.removeEventListener("mousemove", onStageMouseMove);
+                el.removeEventListener("mouseleave", onStageMouseLeave);
                 el.removeEventListener("mousedown", onStageMouseDown);
                 el.removeEventListener("contextmenu", onStageContextMenu);
                 el.removeEventListener("touchstart", onTouchStart);
@@ -2380,6 +2488,7 @@
         };
         s.cleanup = () => {
             stopRaf();
+            cancelPendingHoverTimer();
             s.suppressNextContextMenu = false;
             if (s.lastEmittedSkip) {
                 s.lastEmittedSkip = false;

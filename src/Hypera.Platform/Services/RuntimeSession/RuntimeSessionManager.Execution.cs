@@ -294,7 +294,8 @@ public sealed partial class RuntimeSessionManager
                 logicalY,
                 engine.Graphics,
                 engine.Sprites);
-            InputHitTestSlots hitSlots = hit.ToInputHitTestSlots(mouseButton);
+            int normalizedButton = InputHitTestSlots.NormalizeMouseButton(mouseButton, defaultToLeft: false);
+            InputHitTestSlots hitSlots = hit.ToInputHitTestSlots(normalizedButton);
 
             bool submitted = false;
             if (submitIfInteractive &&
@@ -326,6 +327,83 @@ public sealed partial class RuntimeSessionManager
         {
             session.Gate.Release();
         }
+    }
+
+    public async Task<bool> UpdatePointerHoverAsync(
+        Guid sessionId,
+        Guid userId,
+        float logicalX,
+        float logicalY,
+        bool isInsideViewport = true,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_sessionsById.TryGetValue(sessionId, out ManagedSession? session) || session.UserId != userId || session.IsDisposed)
+        {
+            return false;
+        }
+
+        await session.Gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (session.IsDisposed)
+            {
+                return false;
+            }
+
+            return ApplyPointerHoverToEngine(session.Host.Engine, logicalX, logicalY, isInsideViewport);
+        }
+        finally
+        {
+            session.Gate.Release();
+        }
+    }
+
+    internal static bool ApplyPointerHoverToEngine(
+        EmueraEngine engine,
+        float logicalX,
+        float logicalY,
+        bool isInsideViewport)
+    {
+        if (!isInsideViewport)
+        {
+            if (!string.IsNullOrEmpty(engine.HoveredButtonValue))
+            {
+                engine.HoveredButtonValue = string.Empty;
+                return true;
+            }
+
+            return false;
+        }
+
+        int nextX = (int)MathF.Floor(logicalX);
+        int nextY = (int)MathF.Floor(logicalY);
+        string nextHovered = string.Empty;
+
+        if (engine.Options.UseMouse)
+        {
+            ConsoleScene scene = engine.ConsoleBuffer.CaptureScene();
+            ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(
+                scene,
+                logicalX,
+                logicalY,
+                engine.Graphics,
+                engine.Sprites);
+            nextHovered = hit.ActiveButton is { IsButton: true } btn
+                ? btn.StringValue
+                : hit.ActiveCbgButton is { IsButton: true } cbg
+                    ? cbg.ButtonValue.ToString(CultureInfo.InvariantCulture)
+                    : string.Empty;
+        }
+
+        bool changed = engine.MouseX != nextX ||
+                       engine.MouseY != nextY ||
+                       !string.Equals(engine.HoveredButtonValue, nextHovered, StringComparison.Ordinal);
+
+        engine.MouseX = nextX;
+        engine.MouseY = nextY;
+        engine.HoveredButtonValue = nextHovered;
+        return changed;
     }
 
     private static void ExecuteTurnWithBudgetLocked(
@@ -506,6 +584,46 @@ public sealed partial class RuntimeSessionManager
         ConsoleHitTestResult hit,
         InputHitTestSlots hitSlots)
     {
+        int normalizedButton = InputHitTestSlots.NormalizeMouseButton(hitSlots.MouseButton, defaultToLeft: true);
+        InputHitTestSlots mouseSlots = hitSlots.MouseButton == normalizedButton
+            ? hitSlots
+            : hitSlots with { MouseButton = normalizedButton };
+
+        if (pending.Kind == InputRequestKind.MouseClick)
+        {
+            long? intVal = hit.ActiveButton is { IsButton: true, IsInteger: true } clickBtn
+                ? clickBtn.IntValue
+                : hit.ActiveCbgButton is { IsButton: true } clickCbg
+                    ? clickCbg.ButtonValue
+                    : hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : 0L;
+            string strVal = hit.ActiveButton is { IsButton: true } clickStrBtn
+                ? clickStrBtn.StringValue
+                : string.Empty;
+            return new InputResponse(
+                GenerationId: pending.GenerationId,
+                IsTimeout: false,
+                IntValue: intVal,
+                StringValue: strVal,
+                HitTest: mouseSlots);
+        }
+
+        if (pending.Kind is InputRequestKind.AnyKey or InputRequestKind.TimedWait)
+        {
+            return new InputResponse(
+                GenerationId: pending.GenerationId,
+                IsTimeout: false,
+                IntValue: hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : 0L,
+                StringValue: string.Empty,
+                HitTest: mouseSlots);
+        }
+
+        bool allowedButton = normalizedButton == InputHitTestSlots.MouseButtonLeft ||
+                             (pending.MouseExtended && normalizedButton != 0);
+        if (!allowedButton || !pending.AllowMouseHitTest)
+        {
+            return null;
+        }
+
         if (hit.ActiveButton is { IsButton: true } btn)
         {
             return new InputResponse(
@@ -513,7 +631,7 @@ public sealed partial class RuntimeSessionManager
                 IsTimeout: false,
                 IntValue: btn.IsInteger ? btn.IntValue : null,
                 StringValue: btn.StringValue,
-                HitTest: hitSlots);
+                HitTest: mouseSlots);
         }
 
         if (hit.ActiveCbgButton is { IsButton: true } cbgBtn)
@@ -523,19 +641,6 @@ public sealed partial class RuntimeSessionManager
                 IsTimeout: false,
                 IntValue: cbgBtn.ButtonValue,
                 StringValue: cbgBtn.ButtonValue.ToString(CultureInfo.InvariantCulture),
-                HitTest: hitSlots);
-        }
-
-        if (pending.Kind is InputRequestKind.MouseClick or InputRequestKind.AnyKey or InputRequestKind.TimedWait)
-        {
-            InputHitTestSlots mouseSlots = hitSlots.MouseButton == 0
-                ? hitSlots with { MouseButton = 1 }
-                : hitSlots;
-            return new InputResponse(
-                GenerationId: pending.GenerationId,
-                IsTimeout: false,
-                IntValue: hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : 0L,
-                StringValue: string.Empty,
                 HitTest: mouseSlots);
         }
 
@@ -546,7 +651,7 @@ public sealed partial class RuntimeSessionManager
                 IsTimeout: false,
                 IntValue: hit.CbgButtonMapColor,
                 StringValue: hit.CbgButtonMapColor.ToString(CultureInfo.InvariantCulture),
-                HitTest: hitSlots);
+                HitTest: mouseSlots);
         }
 
         if (hit.HasSrcMapHit)
@@ -556,7 +661,15 @@ public sealed partial class RuntimeSessionManager
                 IsTimeout: false,
                 IntValue: hit.SrcMapColor,
                 StringValue: hit.SrcMapColor.ToString(CultureInfo.InvariantCulture),
-                HitTest: hitSlots);
+                HitTest: mouseSlots);
+        }
+
+        if (pending.MouseExtended)
+        {
+            return new InputResponse(
+                GenerationId: pending.GenerationId,
+                IsTimeout: false,
+                HitTest: mouseSlots);
         }
 
         return null;

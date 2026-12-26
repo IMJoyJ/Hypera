@@ -755,6 +755,89 @@ public sealed class PlatformInputBackendTests
         Assert.Equal(0, t1.ActiveSessionCount);
     }
 
+    [Fact]
+    public async Task MouseParity_HoverSync_MouseExtendedMultiButton_AndDomButtonMapping_WorkEndToEnd()
+    {
+        // Verify DOM MouseEvent.button -> WinForms MouseButtons bitflag mapping in PlayStage.
+        Assert.Equal(InputHitTestSlots.MouseButtonLeft, Hypera.Web.UI.Pages.PlayStage.MapMouseButton(0));
+        Assert.Equal(InputHitTestSlots.MouseButtonMiddle, Hypera.Web.UI.Pages.PlayStage.MapMouseButton(1));
+        Assert.Equal(InputHitTestSlots.MouseButtonRight, Hypera.Web.UI.Pages.PlayStage.MapMouseButton(2));
+        Assert.Equal(InputHitTestSlots.MouseButtonX1, Hypera.Web.UI.Pages.PlayStage.MapMouseButton(3));
+        Assert.Equal(InputHitTestSlots.MouseButtonX2, Hypera.Web.UI.Pages.PlayStage.MapMouseButton(4));
+
+        const string erb = """
+            @SYSTEM_TITLE
+            PRINTBUTTON "[42] HoverTarget", 42
+            PRINTL
+            INPUTMOUSEKEY
+            PRINTFORML IMK R0={RESULT:0} R1={RESULT:1} MX={MOUSEX()} MY={MOUSEY()} MB=%MOUSEB()%
+            TINPUT 5000, 99, 0, "", 1
+            PRINTFORML MEXT R0={RESULT:0} R1={RESULT:1}
+            PRINTBUTTON "[42] HoverTarget", 42
+            PRINTL
+            INPUT
+            PRINTFORML STD R0={RESULT:0}
+            INPUT
+            """;
+
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+        AppUser admin = (await ws.Auth.RegisterAsync("mouseadmin", "AdminPass1!")).User!;
+        GameApp app = await ws.Catalog.CreateAppAsync(admin.Id, "MouseParityGame");
+        using MemoryStream zip = CreateErbGameZip(erb);
+        await ws.UploadAndPublishAsync(admin.Id, admin.Id, app.Id, "v1.0", "ja", zip);
+
+        RuntimeSessionSnapshot snap = await ws.Sessions.StartSessionAsync(admin.Id, app.Id);
+        Guid sid = snap.Summary.SessionId;
+        EmueraEngine engine = ws.SessionManager.TryGetSessionEngineForTesting(sid)!;
+
+        // Hover over button [42] via UpdatePointerHoverAsync -> updates MouseX, MouseY, and HoveredButtonValue (MOUSEB()).
+        RuntimeSessionRenderState initialRender = (await ws.Sessions.GetSessionRenderStateAsync(sid, admin.Id))!;
+        FocusableTargetDto btn42 = Assert.Single(initialRender.FocusableTargets, t => t.DisplayValue == "42");
+        await ws.Sessions.UpdatePointerHoverAsync(sid, admin.Id, btn42.ActivationX, btn42.ActivationY, isInsideViewport: true);
+        Assert.Equal((int)MathF.Round(btn42.ActivationX), engine.MouseX);
+        Assert.Equal((int)MathF.Round(btn42.ActivationY), engine.MouseY);
+        Assert.Equal("42", engine.HoveredButtonValue);
+
+        // Right-click during INPUTMOUSEKEY -> RESULT:0 == 1, RESULT:1 == 0x200000, bottom-origin MOUSEY().
+        SessionHitTestActionResult imkHit = await ws.Sessions.HitTestAndClickAsync(
+            sid, admin.Id, btn42.ActivationX, btn42.ActivationY, InputHitTestSlots.MouseButtonRight, submitIfInteractive: true);
+        Assert.True(imkHit.InputSubmitted);
+        RuntimeSessionRenderState afterImk = (await ws.Sessions.GetSessionRenderStateAsync(sid, admin.Id))!;
+        int expectedMy = (int)MathF.Round(btn42.ActivationY) - engine.Viewport.LogicalHeight;
+        Assert.Contains(
+            afterImk.Scene.VisibleLines,
+            l => l.PlainText.Contains($"IMK R0=1 R1={InputHitTestSlots.MouseButtonRight}", StringComparison.Ordinal)
+                && l.PlainText.Contains($"MY={expectedMy}", StringComparison.Ordinal)
+                && l.PlainText.Contains("MB=42", StringComparison.Ordinal));
+
+        // Leaving viewport clears HoveredButtonValue.
+        await ws.Sessions.UpdatePointerHoverAsync(sid, admin.Id, 0f, 0f, isInsideViewport: false);
+        Assert.Empty(engine.HoveredButtonValue);
+
+        // Middle-click on empty canvas during MouseExtended TINPUT -> accepted with RESULT:0 == 99, RESULT:1 == 0x400000.
+        SessionHitTestActionResult mextHit = await ws.Sessions.HitTestAndClickAsync(
+            sid, admin.Id, 700f, 500f, InputHitTestSlots.MouseButtonMiddle, submitIfInteractive: true);
+        Assert.True(mextHit.InputSubmitted);
+        RuntimeSessionRenderState afterMext = (await ws.Sessions.GetSessionRenderStateAsync(sid, admin.Id))!;
+        Assert.Contains(
+            afterMext.Scene.VisibleLines,
+            l => l.PlainText.Contains($"MEXT R0=99 R1={InputHitTestSlots.MouseButtonMiddle}", StringComparison.Ordinal));
+
+        // Standard INPUT: right-click on button must NOT submit; left-click submits 42.
+        FocusableTargetDto btn42Now = Assert.Single(afterMext.FocusableTargets, t => t.DisplayValue == "42");
+        SessionHitTestActionResult stdRight = await ws.Sessions.HitTestAndClickAsync(
+            sid, admin.Id, btn42Now.ActivationX, btn42Now.ActivationY, InputHitTestSlots.MouseButtonRight, submitIfInteractive: true);
+        Assert.False(stdRight.InputSubmitted);
+
+        SessionHitTestActionResult stdLeft = await ws.Sessions.HitTestAndClickAsync(
+            sid, admin.Id, btn42Now.ActivationX, btn42Now.ActivationY, InputHitTestSlots.MouseButtonLeft, submitIfInteractive: true);
+        Assert.True(stdLeft.InputSubmitted);
+        RuntimeSessionRenderState afterStd = (await ws.Sessions.GetSessionRenderStateAsync(sid, admin.Id))!;
+        Assert.Contains(
+            afterStd.Scene.VisibleLines,
+            l => l.PlainText.Contains("STD R0=42", StringComparison.Ordinal));
+    }
+
     private static MemoryStream CreateErbGameZip(string systemErb) =>
         PlatformTestWorkspace.CreateZipStream(new Dictionary<string, string>
         {

@@ -1197,6 +1197,81 @@ public sealed partial class HyperaLibretroCoreTests
         return targets.First(t => string.Equals(t.DisplayValue, displayValue, StringComparison.Ordinal));
     }
 
+    [Fact]
+    public void MouseParity_RightAndMiddleClick_WorkForInputMouseKeyAndMouseExtended_WithoutEnablingSkip()
+    {
+        const string erb = """
+            @SYSTEM_TITLE
+            PRINTBUTTON "[10] PickMe", 10
+            PRINTL
+            INPUTMOUSEKEY
+            FLAG:0 = RESULT:0
+            FLAG:1 = RESULT:1
+            FLAG:2 = MOUSEX()
+            FLAG:3 = MOUSEY()
+            PRINTBUTTON "[10] PickMe", 10
+            PRINTL
+            TINPUT 5000, 99, 0, "", 1
+            FLAG:4 = RESULT:0
+            FLAG:5 = RESULT:1
+            PRINTBUTTON "[10] PickMe", 10
+            PRINTL
+            INPUT
+            FLAG:6 = RESULT:0
+            INPUT
+            """;
+
+        using var ws = new TempWorkspace();
+        string hepPath = ws.CreateHep("mouse_parity", erb);
+        var host = ws.CreateHost();
+        using var core = new HyperaLibretroCore(host);
+
+        core.Initialize();
+        Assert.True(core.LoadGame(hepPath));
+        core.RunFrame();
+
+        // 1. INPUTMOUSEKEY: right-click should submit 0x200000 and NOT enable IsMouseSkip.
+        Assert.Equal(InputRequestKind.MouseClick, core.Engine!.PendingInputRequest?.Kind);
+        host.SetPointerLogical(240f, 180f, ViewportWidth, ViewportHeight, pressed: false);
+        host.MouseRight = true;
+        core.RunFrame();
+        Assert.False(core.Engine.IsMouseSkip);
+        host.MouseRight = false;
+        core.RunFrame();
+
+        Assert.Equal(1L, GetFlag(core, 0));
+        Assert.Equal(InputHitTestSlots.MouseButtonRight, GetFlag(core, 1));
+        Assert.InRange(GetFlag(core, 2), 238L, 242L);
+        Assert.InRange(GetFlag(core, 3), 180L - ViewportHeight - 2L, 180L - ViewportHeight + 2L);
+
+        // 2. TINPUT with MouseExtended=true: middle-click on empty canvas should submit 0x400000.
+        Assert.Equal(InputRequestKind.IntValue, core.Engine.PendingInputRequest?.Kind);
+        Assert.True(core.Engine.PendingInputRequest?.MouseExtended);
+        host.SetPointerLogical(600f, 450f, ViewportWidth, ViewportHeight, pressed: false);
+        host.MouseMiddle = true;
+        core.RunFrame();
+        host.MouseMiddle = false;
+        core.RunFrame();
+
+        Assert.Equal(99L, GetFlag(core, 4));
+        Assert.Equal(InputHitTestSlots.MouseButtonMiddle, GetFlag(core, 5));
+
+        // 3. Standard INPUT (MouseExtended=false): right-click on button must NOT submit the button,
+        // while left-click submits 10.
+        Assert.Equal(InputRequestKind.IntValue, core.Engine.PendingInputRequest?.Kind);
+        Assert.False(core.Engine.PendingInputRequest?.MouseExtended);
+        ConsoleFocusableTarget btn10 = FindTargetByValue(core, "10");
+        host.SetPointerLogical(btn10.ActivationPoint.X, btn10.ActivationPoint.Y, ViewportWidth, ViewportHeight, pressed: false);
+        host.MouseRight = true;
+        core.RunFrame();
+        host.MouseRight = false;
+        core.RunFrame();
+        Assert.Equal(0L, GetFlag(core, 6));
+
+        TapPointerOnButton(core, host, "10");
+        Assert.Equal(10L, GetFlag(core, 6));
+    }
+
     private static long GetFlag(HyperaLibretroCore core, int index)
     {
         IVariableStore vars = core.Engine?.Variables ?? throw new InvalidOperationException("Variables unavailable.");

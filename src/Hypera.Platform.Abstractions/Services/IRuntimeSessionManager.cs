@@ -209,6 +209,19 @@ public interface IRuntimeSessionManager
         bool submitIfInteractive = true,
         CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Updates the engine's logical pointer hover state (<see cref="EmueraEngine.MouseX"/>,
+    /// <see cref="EmueraEngine.MouseY"/>, and <see cref="EmueraEngine.HoveredButtonValue"/> for <c>MOUSEB()</c>)
+    /// without submitting input or stepping the VM.
+    /// </summary>
+    Task<bool> UpdatePointerHoverAsync(
+        Guid sessionId,
+        Guid userId,
+        float logicalX,
+        float logicalY,
+        bool isInsideViewport = true,
+        CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<RuntimeSessionSummary>> ListUserSessionsAsync(
         Guid userId,
         CancellationToken cancellationToken = default);

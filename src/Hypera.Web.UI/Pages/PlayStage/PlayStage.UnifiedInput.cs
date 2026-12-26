@@ -46,6 +46,7 @@ public partial class PlayStage
     private EngineStepStatus _lastPushedStateStatus = (EngineStepStatus)255;
     private bool _lastPushedStateOskOpen;
     private bool _lastPushedStateIsButtonOnly;
+    private bool _lastPushedStateMouseExtended;
     private bool _lastPushedStateCanUndo;
     private bool _lastPushedStateFullscreen;
     private int _lastPushedStateMaxScroll = -1;
@@ -210,6 +211,7 @@ public partial class PlayStage
         EngineStepStatus status = rs.Summary.EngineStatus;
         bool oskOpen = IsOskOpen;
         bool isButtonOnly = rs.IsButtonOnlyInput;
+        bool mouseExtended = rs.PendingInput?.MouseExtended == true;
         bool canUndo = rs.Summary.CanUndo;
         bool isFs = Ui.IsFullscreen;
         int maxScroll = rs.MaxScrollOffsetLines;
@@ -225,6 +227,7 @@ public partial class PlayStage
             || status != _lastPushedStateStatus
             || oskOpen != _lastPushedStateOskOpen
             || isButtonOnly != _lastPushedStateIsButtonOnly
+            || mouseExtended != _lastPushedStateMouseExtended
             || canUndo != _lastPushedStateCanUndo
             || isFs != _lastPushedStateFullscreen
             || maxScroll != _lastPushedStateMaxScroll;
@@ -252,6 +255,7 @@ public partial class PlayStage
         _lastPushedStateStatus = status;
         _lastPushedStateOskOpen = oskOpen;
         _lastPushedStateIsButtonOnly = isButtonOnly;
+        _lastPushedStateMouseExtended = mouseExtended;
         _lastPushedStateCanUndo = canUndo;
         _lastPushedStateFullscreen = isFs;
         _lastPushedStateMaxScroll = maxScroll;
@@ -274,6 +278,7 @@ public partial class PlayStage
             HasTimeout: rs.PendingInput?.TimeoutMilliseconds is > 0,
             CanSkipWithMessageSkip: rs.PendingInput?.CanSkipWithMessageSkip == true,
             IsButtonOnly: isButtonOnly,
+            MouseExtended: mouseExtended,
             IsTimeoutRefresh: timeoutRefresh,
             InputSubmittedSinceLastPrompt: userSubmitted,
             ViewportWidth: vp.LogicalWidth,
@@ -739,7 +744,7 @@ public partial class PlayStage
                 uid,
                 (float)logicalX,
                 (float)logicalY,
-                mouseButton > 0 ? mouseButton : 1,
+                InputHitTestSlots.NormalizeMouseButton(mouseButton, defaultToLeft: true),
                 submitIfInteractive: true);
 
             if (hitResult.InputSubmitted)
@@ -864,7 +869,7 @@ public partial class PlayStage
                 uid,
                 clickX,
                 clickY,
-                mouseButton: 1,
+                mouseButton: InputHitTestSlots.MouseButtonLeft,
                 submitIfInteractive: true);
 
             if (hitResult.InputSubmitted)
@@ -1265,6 +1270,7 @@ public partial class PlayStage
         bool HasTimeout,
         bool CanSkipWithMessageSkip,
         bool IsButtonOnly,
+        bool MouseExtended,
         bool IsTimeoutRefresh,
         bool InputSubmittedSinceLastPrompt,
         int ViewportWidth,

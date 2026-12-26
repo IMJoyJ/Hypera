@@ -162,7 +162,8 @@ public partial class HyperaSkiaControl
         if (_engine is { } engine)
         {
             bool rightDown = e.Button == MouseButtons.Right;
-            if (rightDown)
+            bool isDirectRightClickPrompt = rightDown && IsDirectRightClickPrompt(engine);
+            if (rightDown && !isDirectRightClickPrompt)
             {
                 _inputCommandScratch.Clear();
                 _inputController.HandlePointerClickGameArea(pt.X, pt.Y, isRightClick: true, BuildPromptSnapshot(engine), _inputCommandScratch);
@@ -177,13 +178,13 @@ public partial class HyperaSkiaControl
 
             if (_autoSubmitEngineInput)
             {
-                if (!TrySubmitPointerToEngine(engine, pt, inside, e.Button, allowPump: true) && rightDown)
+                if (!TrySubmitPointerToEngine(engine, pt, inside, e.Button, allowPump: true) && rightDown && !isDirectRightClickPrompt)
                 {
                     // Right-click held while running/awaiting: immediately accelerate current slice without waiting for next timer tick.
                     PumpEngineSlice(fromUserInput: true);
                 }
             }
-            else if (rightDown)
+            else if (rightDown && !isDirectRightClickPrompt)
             {
                 PumpEngineSlice(fromUserInput: true);
             }
@@ -549,6 +550,21 @@ public partial class HyperaSkiaControl
         }
     }
 
+    private static bool IsDirectRightClickPrompt(EmueraEngine engine) =>
+        engine.Status == EngineStepStatus.WaitingInput &&
+        engine.PendingInputRequest is { } req &&
+        (req.Kind == InputRequestKind.MouseClick || req.MouseExtended);
+
+    internal static int MapMouseButtonToEmueraBitflag(MouseButtons button) => button switch
+    {
+        MouseButtons.Left => InputHitTestSlots.MouseButtonLeft,
+        MouseButtons.Right => InputHitTestSlots.MouseButtonRight,
+        MouseButtons.Middle => InputHitTestSlots.MouseButtonMiddle,
+        MouseButtons.XButton1 => InputHitTestSlots.MouseButtonX1,
+        MouseButtons.XButton2 => InputHitTestSlots.MouseButtonX2,
+        _ => 0,
+    };
+
     private bool TrySubmitPointerToEngine(EmueraEngine engine, LogicalPoint pt, bool inside, MouseButtons button, bool allowPump = true)
     {
         if (engine.Status != EngineStepStatus.WaitingInput || engine.PendingInputRequest is not { } req)
@@ -556,13 +572,7 @@ public partial class HyperaSkiaControl
             return false;
         }
 
-        int mouseBtnCode = button switch
-        {
-            MouseButtons.Left => 1,
-            MouseButtons.Right => 2,
-            MouseButtons.Middle => 3,
-            _ => 0,
-        };
+        int mouseBtnCode = MapMouseButtonToEmueraBitflag(button);
 
         if (mouseBtnCode == 0)
         {
@@ -617,7 +627,8 @@ public partial class HyperaSkiaControl
             return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
-        if (button != MouseButtons.Left || !req.AllowMouseHitTest)
+        bool allowedButton = button == MouseButtons.Left || (req.MouseExtended && mouseBtnCode != 0);
+        if (!allowedButton || !req.AllowMouseHitTest)
         {
             return false;
         }
@@ -662,6 +673,12 @@ public partial class HyperaSkiaControl
                     return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
                 }
             }
+        }
+
+        if (req.MouseExtended)
+        {
+            engine.SubmitInput(new InputResponse(req.GenerationId, HitTest: hitSlots));
+            return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
         return false;
