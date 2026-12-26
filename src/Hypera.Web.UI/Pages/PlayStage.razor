@@ -17,6 +17,8 @@
 @inject IJSRuntime Js
 @inject NavigationManager Navigation
 
+<HyperaPageMeta Title="@(_app?.Title ?? Ui.T("nav.play"))" />
+
 <div class="@(Ui.IsFullscreen ? "hypera-play-shell hypera-play-shell-fullscreen" : "hypera-play-shell")">
     @* Compact Single-Row Top Bar (hidden in fullscreen; replaced by translucent corner overlay) *@
     @if (!Ui.IsFullscreen)
@@ -29,9 +31,9 @@
                                aria-label="@Ui.T("player.backToApp")"
                                Href="@($"/apps/{AppId}")" />
 
-                <span class="hypera-play-title" title="@(_app?.Title ?? "Hypera")">
+                <h1 class="hypera-play-title" title="@(_app?.Title ?? "Hypera")">
                     @(_app?.Title ?? "Hypera")
-                </span>
+                </h1>
 
                 @if (_playableVersions.Count > 0)
                 {
@@ -311,6 +313,10 @@
                 </MudTooltip>
             </div>
         </div>
+    }
+    else
+    {
+        <h1 class="hypera-sr-only">@(_app?.Title ?? "Hypera")</h1>
     }
 
     @* Optional inline error / fault alert banner (never breaks 100dvh because stage-wrapper flex-shrinks cleanly) *@

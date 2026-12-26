@@ -10,6 +10,8 @@
 @inject IJSRuntime Js
 @inject NavigationManager Navigation
 
+<HyperaPageMeta Title="@(_app?.Title ?? (_loading ? (Ui.IsLocalSingleUser ? Ui.T("catalog.libraryTitle") : Ui.T("catalog.title")) : "404"))" />
+
 <div class="hypera-back-row">
     <a href="/" class="hypera-back-link">
         <MudIcon Icon="@Icons.Material.Filled.ArrowBack" Size="Size.Small" />
@@ -29,6 +31,8 @@ else
 {
     bool canManageApp = Ui.IsAuthenticated
         && (Ui.IsLocalSingleUser || Ui.IsAdmin || _app.CreatedByUserId == Ui.CurrentUser?.Id);
+    bool canDeleteApp = Ui.IsAuthenticated
+        && (Ui.IsLocalSingleUser || Ui.IsAdmin || (!_app.IsPublicPool && _app.CreatedByUserId == Ui.CurrentUser?.Id));
 
     int attentionBuilds = _allSubmissions.Count(static s =>
         s.Status is SubmissionStatus.Compiling or SubmissionStatus.CompileFailed);
@@ -128,11 +132,14 @@ else
                                          OnClick="@OpenEditAppDialogAsync">
                                 @Ui.T("appDetail.editApp")
                             </MudMenuItem>
-                            <MudMenuItem Icon="@Icons.Material.Filled.DeleteOutline"
-                                         IconColor="Color.Error"
-                                         OnClick="@DeleteAppAsync">
-                                @Ui.T("appDetail.deleteApp")
-                            </MudMenuItem>
+                            @if (canDeleteApp)
+                            {
+                                <MudMenuItem Icon="@Icons.Material.Filled.DeleteOutline"
+                                             IconColor="Color.Error"
+                                             OnClick="@DeleteAppAsync">
+                                    @Ui.T("appDetail.deleteApp")
+                                </MudMenuItem>
+                            }
                         }
                     </MudMenu>
                 }
@@ -241,7 +248,7 @@ else
                                                    OnClick="@(() => OpenAddVariantDialogAsync(ver.Id, null))">
                                             @(Ui.IsLocalSingleUser ? Ui.T("appDetail.importVariant") : Ui.T("appDetail.addVariant"))
                                         </MudButton>
-                                        @if (canManageApp)
+                                        @if (canDeleteApp && (Ui.IsLocalSingleUser || Ui.IsAdmin || ver.CreatedByUserId == Ui.CurrentUser?.Id))
                                         {
                                             <HyperaIconButton Icon="@Icons.Material.Filled.DeleteOutline"
                                                               Size="Size.Small"

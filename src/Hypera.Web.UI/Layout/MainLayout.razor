@@ -12,6 +12,13 @@
 <MudLayout Class="@(Ui.IsPlayStageActive ? "hypera-layout-play" : "")">
     @if (!Ui.IsFullscreen)
     {
+        <a href="#hypera-main-content"
+           class="hypera-skip-link"
+           @onclick="@FocusMainContentAsync"
+           @onclick:preventDefault="true">
+            @Ui.T("nav.skipToMain")
+        </a>
+
         <MudAppBar Elevation="0" Class="hypera-appbar">
             <div class="@(Ui.IsPlayStageActive ? "hypera-nav-inner hypera-nav-inner-play" : "hypera-nav-inner")">
                 <button type="button"
@@ -152,9 +159,12 @@
     }
 
     <MudMainContent Class="@MainContentClass">
-        <div class="@(Ui.IsPlayStageActive ? "hypera-play-host" : "hypera-page-shell")">
+        <main id="hypera-main-content"
+              tabindex="-1"
+              @ref="_mainContentRef"
+              class="@(Ui.IsPlayStageActive ? "hypera-play-host" : "hypera-page-shell")">
             @Body
-        </div>
+        </main>
     </MudMainContent>
 </MudLayout>
 
@@ -202,6 +212,8 @@
 @code {
     private bool _drawerOpen;
     private bool _lastSyncedDarkMode = true;
+    private string? _lastSyncedUiLanguage;
+    private ElementReference _mainContentRef;
 
     private string MainContentClass =>
         Ui.IsFullscreen
@@ -244,6 +256,23 @@
 
                 _lastSyncedDarkMode = Ui.IsDarkMode;
                 await Js.InvokeVoidAsync("hyperaPlayer.setThemeAttribute", Ui.IsDarkMode);
+
+                if (!Ui.IsAuthenticated)
+                {
+                    string? storedLang = await Js.InvokeAsync<string?>("hyperaPlayer.getLocalStorage", "hypera.lang");
+                    if (!string.IsNullOrWhiteSpace(storedLang))
+                    {
+                        LocaleInfo? matchedLocale = Ui.AvailableLocales.FirstOrDefault(l =>
+                            string.Equals(l.Code, storedLang.Trim(), StringComparison.OrdinalIgnoreCase));
+                        if (matchedLocale is not null)
+                        {
+                            await Ui.SetUiLanguageAsync(matchedLocale.Code, persistToProfile: false);
+                        }
+                    }
+                }
+
+                _lastSyncedUiLanguage = Ui.UiLanguage;
+                await Js.InvokeVoidAsync("hyperaPlayer.setDocumentLang", Ui.UiLanguage);
             }
             catch
             {
@@ -264,6 +293,31 @@
             {
                 // Ignore JS interop failures
             }
+        }
+
+        if (!string.Equals(_lastSyncedUiLanguage, Ui.UiLanguage, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSyncedUiLanguage = Ui.UiLanguage;
+            try
+            {
+                await Js.InvokeVoidAsync("hyperaPlayer.setDocumentLang", Ui.UiLanguage);
+            }
+            catch
+            {
+                // Ignore JS interop failures
+            }
+        }
+    }
+
+    private async Task FocusMainContentAsync()
+    {
+        try
+        {
+            await Js.InvokeVoidAsync("hyperaPlayer.focusElement", _mainContentRef);
+        }
+        catch
+        {
+            // Ignore JS interop failures
         }
     }
 

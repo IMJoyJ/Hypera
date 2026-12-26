@@ -1,0 +1,21 @@
+<PageTitle>@FormatTitle(Title)</PageTitle>
+
+@code {
+    public const string BrandName = "Hypera";
+
+    [Parameter]
+    public string? Title { get; set; }
+
+    public static string FormatTitle(string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title))
+        {
+            return BrandName;
+        }
+
+        string trimmed = title.Trim();
+        return string.Equals(trimmed, BrandName, StringComparison.OrdinalIgnoreCase)
+            ? BrandName
+            : $"{trimmed} - {BrandName}";
+    }
+}

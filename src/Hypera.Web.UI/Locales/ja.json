@@ -73,6 +73,7 @@
   "nav.themeDark": "ダーク",
   "nav.themeLight": "ライト",
   "nav.language": "表示言語",
+  "nav.skipToMain": "メインコンテンツへスキップ",
   "auth.confirmPassword": "パスワード確認",
   "auth.firstUserAdminHint": "最初の登録ユーザーは自動的に管理者（Admin）になります。",
   "auth.registrationClosed": "新規登録は現在停止されています。",

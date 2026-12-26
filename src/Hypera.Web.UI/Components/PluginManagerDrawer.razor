@@ -138,7 +138,7 @@
                     {
                         int index = i;
                         EditablePluginRow row = _editablePlugins[index];
-                        <div class="pa-2 rounded" style="border: 1px solid rgba(148,163,184,0.22); background: rgba(15,23,42,0.45);">
+                        <div class="pa-2 rounded" style="border: 1px solid var(--hypera-border-strong); background: var(--hypera-surface-raised);">
                             <div class="d-flex align-center justify-space-between gap-2">
                                 <div class="d-flex align-center gap-2" style="min-width: 0;">
                                     <MudSwitch T="bool"
@@ -368,7 +368,7 @@
         {
             <div class="hypera-drawer-section d-flex flex-column gap-1">
                 <h3 class="hypera-subheading">@Ui.T("plugins.bindingReportSection")</h3>
-                <pre class="pa-2 rounded" style="margin: 0; font-size: 0.78rem; overflow-x: auto; background: rgba(2,6,23,0.65); border: 1px solid rgba(148,163,184,0.2);">@_overview.BindingReportText</pre>
+                <pre class="pa-2 rounded" style="margin: 0; font-size: 0.78rem; overflow-x: auto; background: var(--hypera-inset); border: 1px solid var(--hypera-border-strong);">@_overview.BindingReportText</pre>
             </div>
         }
     }
