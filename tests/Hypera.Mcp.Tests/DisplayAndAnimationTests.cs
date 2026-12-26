@@ -98,7 +98,7 @@ public sealed class DisplayAndAnimationTests
             ELSEIF RESULT == 3
                 PRINTL CLICK_ME
                 INPUTMOUSEKEY
-                PRINTFORML MOUSE_RES {RESULT:0} {RESULT:1} {RESULT:2} {RESULT:3}
+                PRINTFORML MOUSE_RES {RESULT:0} {RESULT:1} {RESULT:2} {RESULT:3} {MOUSEX()} {MOUSEY()}
                 INPUT
             ENDIF
             """;
@@ -132,7 +132,7 @@ public sealed class DisplayAndAnimationTests
         McpTurnResult clickRes = await manager.SendInputAsync(
             s3.SessionId,
             new McpInputOptions { MouseX = 120, MouseY = 240, MouseButton = 1 });
-        Assert.Contains("MOUSE_RES 1 1 120 240", clickRes.FormattedOutput);
+        Assert.Contains("MOUSE_RES 1 1048576 120 -360 120 -360", clickRes.FormattedOutput);
     }
 
     [Fact]
