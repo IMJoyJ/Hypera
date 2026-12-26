@@ -128,12 +128,7 @@ public static class FormatHelpers
             "username_taken" or "duplicate_username" or "username_exists" => ui.T("auth.usernameTaken"),
             "invalid_username" or "username_required" => ui.T("auth.usernameRequired"),
             "invalid_password" or "password_required" or "password_too_short" => ui.T("auth.passwordTooShort"),
-            "account_locked" or "rate_limited" => ui.UiLanguage switch
-            {
-                var l when l.StartsWith("zh", StringComparison.OrdinalIgnoreCase) => "尝试次数过多，请稍后再试。",
-                var l when l.StartsWith("ja", StringComparison.OrdinalIgnoreCase) => "試行回数が多すぎます。しばらくしてから再試行してください。",
-                _ => "Too many attempts. Please try again later.",
-            },
+            "account_locked" or "rate_limited" => ui.T("auth.tooManyAttempts"),
             _ => errorCode,
         };
     }

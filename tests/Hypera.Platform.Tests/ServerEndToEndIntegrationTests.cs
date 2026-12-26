@@ -6,6 +6,7 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
 using Hypera.Localization;
+using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
 using Hypera.Platform.Services;
 using Hypera.Rendering;
@@ -13,6 +14,7 @@ using Hypera.Runtime;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using SkiaSharp;
@@ -383,6 +385,99 @@ public sealed class ServerEndToEndIntegrationTests
         localizer.ReloadExternalDirectory();
         Assert.Contains(localizer.AvailableLocales, l => l.Code == "ko");
         Assert.Equal("플레이", localizer.Get("app.play", "ko"));
+    }
+
+    [Fact]
+    public async Task SourceDownloadEndpoint_EnforcesParentAppVisibility_ForUnlistedAndPrivatePoolApps()
+    {
+        await using var factory = new IsolatedHyperaServerFactory();
+
+        using HttpClient adminClient = factory.CreateCookieClient();
+        AuthHttpPayload adminReg = await RegisterUserViaHttpAsync(adminClient, "vis_admin", "AdminPass#1", "en");
+        Assert.Equal("Admin", adminReg.Role);
+
+        using HttpClient creatorClient = factory.CreateCookieClient();
+        AuthHttpPayload creatorReg = await RegisterUserViaHttpAsync(creatorClient, "vis_creator", "UserPass#2", "en");
+        Assert.Equal("User", creatorReg.Role);
+
+        using HttpClient otherClient = factory.CreateCookieClient();
+        AuthHttpPayload otherReg = await RegisterUserViaHttpAsync(otherClient, "vis_other", "UserPass#3", "en");
+        Assert.Equal("User", otherReg.Role);
+
+        IAppCatalogService catalog = factory.Services.GetRequiredService<IAppCatalogService>();
+        IPackagePipelineService pipeline = factory.Services.GetRequiredService<IPackagePipelineService>();
+        IDbContextFactory<HyperaDbContext> dbFactory =
+            factory.Services.GetRequiredService<IDbContextFactory<HyperaDbContext>>();
+
+        // 1. Create and publish an app with AllowSourceDownload = true, then unlist/soft-delete it
+        GameApp unlistedApp = await catalog.CreateAppAsync(creatorReg.UserId, "Unlisted Source Test App", "Will be unlisted");
+        GameVersion unlistedVersion = await catalog.InsertVersionAsync(creatorReg.UserId, unlistedApp.Id, "v1.0");
+        using MemoryStream unlistedZip = PlatformTestWorkspace.CreateMinimalPlayableGameZip("UNLISTED_SOURCE_CANARY");
+        GameLanguageSubmission unlistedSub = await pipeline.SubmitZipPackageAsync(new PackageUploadRequest(
+            VersionId: unlistedVersion.Id,
+            LanguageCode: "en",
+            UploadedByUserId: creatorReg.UserId,
+            AllowSourceDownload: true,
+            ZipArchiveStream: unlistedZip));
+        unlistedSub = await pipeline.WaitForCompilationAsync(unlistedSub.Id);
+        unlistedSub = await pipeline.ApproveSubmissionAsync(adminReg.UserId, unlistedSub.Id);
+
+        // Control: while listed and in public pool, other authenticated user receives 200 OK
+        HttpResponseMessage listedOtherResp = await otherClient.GetAsync($"/api/downloads/source/{unlistedSub.Id}");
+        Assert.Equal(HttpStatusCode.OK, listedOtherResp.StatusCode);
+
+        // Admin unlists / soft-deletes the app
+        await catalog.UpdateAppMetadataAsync(
+            adminReg.UserId,
+            unlistedApp.Id,
+            unlistedApp.Title,
+            unlistedApp.Summary,
+            isUnlistedOrDeleted: true);
+
+        // Non-admin non-uploader and non-admin uploader/creator must receive 403 Forbidden
+        HttpResponseMessage unlistedOtherResp = await otherClient.GetAsync($"/api/downloads/source/{unlistedSub.Id}");
+        Assert.Equal(HttpStatusCode.Forbidden, unlistedOtherResp.StatusCode);
+
+        HttpResponseMessage unlistedCreatorResp = await creatorClient.GetAsync($"/api/downloads/source/{unlistedSub.Id}");
+        Assert.Equal(HttpStatusCode.Forbidden, unlistedCreatorResp.StatusCode);
+
+        // Admin retains 200 OK access to unlisted app source zip
+        HttpResponseMessage unlistedAdminResp = await adminClient.GetAsync($"/api/downloads/source/{unlistedSub.Id}");
+        Assert.Equal(HttpStatusCode.OK, unlistedAdminResp.StatusCode);
+        Assert.True((await unlistedAdminResp.Content.ReadAsByteArrayAsync()).Length > 0);
+
+        // 2. Published submission with AllowSourceDownload = true on a private-pool app (IsPublicPool = false)
+        GameApp privateApp = await catalog.CreateAppAsync(creatorReg.UserId, "Private Pool Source Test App", "Private pool");
+        GameVersion privateVersion = await catalog.InsertVersionAsync(creatorReg.UserId, privateApp.Id, "v1.0");
+        using MemoryStream privateZip = PlatformTestWorkspace.CreateMinimalPlayableGameZip("PRIVATE_POOL_SOURCE_CANARY");
+        GameLanguageSubmission privateSub = await pipeline.SubmitZipPackageAsync(new PackageUploadRequest(
+            VersionId: privateVersion.Id,
+            LanguageCode: "en",
+            UploadedByUserId: creatorReg.UserId,
+            AllowSourceDownload: true,
+            ZipArchiveStream: privateZip));
+        privateSub = await pipeline.WaitForCompilationAsync(privateSub.Id);
+        privateSub = await pipeline.ApproveSubmissionAsync(adminReg.UserId, privateSub.Id);
+
+        await using (HyperaDbContext db = await dbFactory.CreateDbContextAsync())
+        {
+            GameApp tracked = await db.GameApps.FirstAsync(a => a.Id == privateApp.Id);
+            tracked.IsPublicPool = false;
+            await db.SaveChangesAsync();
+        }
+
+        // Non-admin non-uploader non-creator must receive 403 Forbidden
+        HttpResponseMessage privateOtherResp = await otherClient.GetAsync($"/api/downloads/source/{privateSub.Id}");
+        Assert.Equal(HttpStatusCode.Forbidden, privateOtherResp.StatusCode);
+
+        // Creator/uploader and Admin receive 200 OK for non-unlisted private-pool app
+        HttpResponseMessage privateCreatorResp = await creatorClient.GetAsync($"/api/downloads/source/{privateSub.Id}");
+        Assert.Equal(HttpStatusCode.OK, privateCreatorResp.StatusCode);
+        Assert.True((await privateCreatorResp.Content.ReadAsByteArrayAsync()).Length > 0);
+
+        HttpResponseMessage privateAdminResp = await adminClient.GetAsync($"/api/downloads/source/{privateSub.Id}");
+        Assert.Equal(HttpStatusCode.OK, privateAdminResp.StatusCode);
+        Assert.True((await privateAdminResp.Content.ReadAsByteArrayAsync()).Length > 0);
     }
 
     private static async Task<AuthHttpPayload> RegisterUserViaHttpAsync(

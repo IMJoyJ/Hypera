@@ -81,6 +81,7 @@
   "auth.usernameTaken": "该用户名已被占用。",
   "auth.passwordMismatch": "两次输入的密码不一致。",
   "auth.passwordTooShort": "密码长度至少为 8 位。",
+  "auth.tooManyAttempts": "尝试次数过多，请稍后再试。",
   "auth.usernameRequired": "请输入用户名。",
   "auth.switchToRegister": "注册账号",
   "auth.switchToLogin": "返回登录",

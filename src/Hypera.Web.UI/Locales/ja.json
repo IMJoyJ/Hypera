@@ -81,6 +81,7 @@
   "auth.usernameTaken": "このユーザー名は既に使用されています。",
   "auth.passwordMismatch": "パスワードが一致しません。",
   "auth.passwordTooShort": "パスワードは8文字以上で入力してください。",
+  "auth.tooManyAttempts": "試行回数が多すぎます。しばらくしてから再試行してください。",
   "auth.usernameRequired": "ユーザー名を入力してください。",
   "auth.switchToRegister": "アカウント作成",
   "auth.switchToLogin": "ログインへ",

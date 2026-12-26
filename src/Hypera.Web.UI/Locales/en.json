@@ -81,6 +81,7 @@
   "auth.usernameTaken": "Username is already taken.",
   "auth.passwordMismatch": "Passwords do not match.",
   "auth.passwordTooShort": "Password must be at least 8 characters.",
+  "auth.tooManyAttempts": "Too many attempts. Please try again later.",
   "auth.usernameRequired": "Username is required.",
   "auth.switchToRegister": "Create account",
   "auth.switchToLogin": "Sign in",

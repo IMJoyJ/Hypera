@@ -25,12 +25,17 @@ public sealed class AuthService : IAuthService
     private static readonly TimeSpan BaseLockoutDuration = TimeSpan.FromMinutes(1);
     private static readonly TimeSpan MidLockoutDuration = TimeSpan.FromMinutes(5);
     private static readonly TimeSpan MaxLockoutDuration = TimeSpan.FromMinutes(15);
-    private const int MaxTrackedFailedUsernames = 10_000;
+    public const int MaxTrackedFailedUsernames = 10_000;
+    private static readonly TimeSpan FailedLoginPruneInterval = TimeSpan.FromSeconds(30);
 
     private readonly IDbContextFactory<HyperaDbContext> _dbFactory;
     private readonly TimeProvider _timeProvider;
     private readonly SemaphoreSlim _registrationGate = new(1, 1);
     private readonly ConcurrentDictionary<string, FailedLoginState> _failedLogins = new(StringComparer.OrdinalIgnoreCase);
+    private readonly object _failedLoginMaintenanceLock = new();
+    private long _lastFailedLoginPruneUtcTicks = DateTimeOffset.MinValue.UtcTicks;
+
+    internal int TrackedFailedLoginCount => _failedLogins.Count;
 
     public AuthService(IDbContextFactory<HyperaDbContext> dbFactory, TimeProvider? timeProvider = null)
     {
@@ -553,14 +558,28 @@ public sealed class AuthService : IAuthService
         }
     }
 
-    private void RecordFailedLoginAttempt(string normalizedUsername, DateTimeOffset now)
+    internal void RecordFailedLoginAttempt(string normalizedUsername, DateTimeOffset now)
     {
-        if (_failedLogins.Count >= MaxTrackedFailedUsernames && !_failedLogins.ContainsKey(normalizedUsername))
+        if (!_failedLogins.TryGetValue(normalizedUsername, out FailedLoginState? state))
         {
-            PruneExpiredFailedLogins(now);
+            if (_failedLogins.Count >= MaxTrackedFailedUsernames)
+            {
+                lock (_failedLoginMaintenanceLock)
+                {
+                    if (_failedLogins.Count >= MaxTrackedFailedUsernames)
+                    {
+                        PruneOrEvictFailedLoginsLocked(now);
+                    }
+
+                    state = _failedLogins.GetOrAdd(normalizedUsername, static _ => new FailedLoginState());
+                }
+            }
+            else
+            {
+                state = _failedLogins.GetOrAdd(normalizedUsername, static _ => new FailedLoginState());
+            }
         }
 
-        FailedLoginState state = _failedLogins.GetOrAdd(normalizedUsername, static _ => new FailedLoginState());
         lock (state)
         {
             if (state.FailedCount > 0 && now - state.LastFailedUtc >= FailedAttemptWindow)
@@ -588,6 +607,68 @@ public sealed class AuthService : IAuthService
     private void ClearFailedLoginAttempts(string normalizedUsername)
     {
         _failedLogins.TryRemove(normalizedUsername, out _);
+    }
+
+    private void PruneOrEvictFailedLoginsLocked(DateTimeOffset now)
+    {
+        long nowTicks = now.UtcTicks;
+        if (nowTicks - _lastFailedLoginPruneUtcTicks >= FailedLoginPruneInterval.Ticks)
+        {
+            PruneExpiredFailedLogins(now);
+            _lastFailedLoginPruneUtcTicks = nowTicks;
+        }
+
+        int currentCount = _failedLogins.Count;
+        if (currentCount < MaxTrackedFailedUsernames)
+        {
+            return;
+        }
+
+        int batchSize = Math.Max(1, MaxTrackedFailedUsernames / 10);
+        int targetRemovalCount = (currentCount - MaxTrackedFailedUsernames) + batchSize;
+        var candidates = new List<(string Key, FailedLoginState State, bool IsLocked, int FailedCount, DateTimeOffset LastFailedUtc)>(currentCount);
+
+        foreach (KeyValuePair<string, FailedLoginState> entry in _failedLogins)
+        {
+            bool isLocked;
+            int failedCount;
+            DateTimeOffset lastFailedUtc;
+            lock (entry.Value)
+            {
+                isLocked = entry.Value.LockedUntilUtc is { } lockedUntil && lockedUntil > now;
+                failedCount = entry.Value.FailedCount;
+                lastFailedUtc = entry.Value.LastFailedUtc;
+            }
+
+            candidates.Add((entry.Key, entry.Value, isLocked, failedCount, lastFailedUtc));
+        }
+
+        candidates.Sort(static (a, b) =>
+        {
+            int cmp = a.IsLocked.CompareTo(b.IsLocked);
+            if (cmp != 0)
+            {
+                return cmp;
+            }
+
+            cmp = a.FailedCount.CompareTo(b.FailedCount);
+            if (cmp != 0)
+            {
+                return cmp;
+            }
+
+            return a.LastFailedUtc.CompareTo(b.LastFailedUtc);
+        });
+
+        int removed = 0;
+        for (int i = 0; i < candidates.Count && removed < targetRemovalCount; i++)
+        {
+            var candidate = candidates[i];
+            if (_failedLogins.TryRemove(new KeyValuePair<string, FailedLoginState>(candidate.Key, candidate.State)))
+            {
+                removed++;
+            }
+        }
     }
 
     private void PruneExpiredFailedLogins(DateTimeOffset now)

@@ -163,11 +163,7 @@ internal static class AuthEndpoints
 
         string redirectTarget = AuthClaimsFactory.SanitizeLocalReturnUrl(returnUrl, "/login");
 
-        bool wantsJson = httpContext.Request.HasJsonContentType() ||
-                         httpContext.Request.Headers.Accept.Any(static h =>
-                             h is not null && h.Contains("application/json", StringComparison.OrdinalIgnoreCase));
-
-        if (wantsJson)
+        if (WantsJsonResponse(httpContext.Request))
         {
             return Results.Ok(new
             {
@@ -193,6 +189,22 @@ internal static class AuthEndpoints
             props);
     }
 
+    internal static bool WantsJsonResponse(HttpRequest request) =>
+        request.HasJsonContentType() ||
+        request.Headers.Accept.Any(static h =>
+            h is not null && h.Contains("application/json", StringComparison.OrdinalIgnoreCase));
+
+    internal static string BuildAuthErrorRedirectUrl(string formPagePath, string errorCode, string sanitizedReturnUrl)
+    {
+        string url = $"{formPagePath}?error={Uri.EscapeDataString(errorCode)}";
+        if (!string.Equals(sanitizedReturnUrl, "/", StringComparison.Ordinal))
+        {
+            url += $"&returnUrl={Uri.EscapeDataString(sanitizedReturnUrl)}";
+        }
+
+        return url;
+    }
+
     private static IResult FailAuthResponse(
         bool isJson,
         int statusCode,
@@ -209,13 +221,7 @@ internal static class AuthEndpoints
             }, statusCode: statusCode);
         }
 
-        string url = $"{formPagePath}?error={Uri.EscapeDataString(errorCode)}";
-        if (!string.Equals(returnUrl, "/", StringComparison.Ordinal))
-        {
-            url += $"&returnUrl={Uri.EscapeDataString(returnUrl)}";
-        }
-
-        return Results.LocalRedirect(url);
+        return Results.LocalRedirect(BuildAuthErrorRedirectUrl(formPagePath, errorCode, returnUrl));
     }
 
     private static async Task<(bool IsJson, AuthPayload? Payload)> ReadAuthPayloadAsync(

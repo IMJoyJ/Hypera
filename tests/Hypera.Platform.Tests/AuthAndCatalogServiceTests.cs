@@ -5,6 +5,7 @@ using System.Text.RegularExpressions;
 using Hypera.Platform.Data;
 using Hypera.Platform.Domain;
 using Hypera.Platform.Services;
+using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Data.Sqlite;
@@ -393,6 +394,208 @@ public sealed class AuthAndCatalogServiceTests
         Assert.Equal(HttpStatusCode.TooManyRequests, statuses[3]);
     }
 
+    [Fact]
+    public async Task AuthenticateAsync_FailedLoginTracker_StaysBoundedUnderRandomUsernameSpray()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+
+        var clock = new ManualTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        IDbContextFactory<HyperaDbContext> dbFactory = ws.Services.GetRequiredService<IDbContextFactory<HyperaDbContext>>();
+        var auth = new AuthService(dbFactory, clock);
+
+        Assert.True((await auth.RegisterAsync("locked_victim", "StrongPass1!")).Succeeded);
+        for (int i = 0; i < AuthService.MaxFailedLoginAttempts; i++)
+        {
+            AuthResult fail = await auth.AuthenticateAsync("locked_victim", "WrongPass!");
+            Assert.False(fail.Succeeded);
+        }
+
+        // Flood with > MaxTrackedFailedUsernames distinct usernames all within the 15-minute window
+        int totalSprayCount = AuthService.MaxTrackedFailedUsernames + 2_500;
+        for (int i = 0; i < totalSprayCount; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(1));
+            auth.RecordFailedLoginAttempt($"spray_user_{i}", clock.GetUtcNow());
+            Assert.True(
+                auth.TrackedFailedLoginCount <= AuthService.MaxTrackedFailedUsernames,
+                $"Expected tracked failed usernames ({auth.TrackedFailedLoginCount}) to remain <= {AuthService.MaxTrackedFailedUsernames} at iteration {i}.");
+        }
+
+        Assert.True(auth.TrackedFailedLoginCount <= AuthService.MaxTrackedFailedUsernames);
+
+        // Actively locked-out account must still be locked and not evicted by single-attempt spray entries
+        AuthResult victimStillLocked = await auth.AuthenticateAsync("locked_victim", "StrongPass1!");
+        Assert.False(victimStillLocked.Succeeded);
+        Assert.Equal("account_locked", victimStillLocked.ErrorCode);
+    }
+
+    [Fact]
+    public async Task AuthHttpEndpoints_PerIpRateLimiter_RedirectsBrowserFormsAndReturnsJson429ForApi()
+    {
+        await using var factory = new IsolatedAuthServerFactory(new Dictionary<string, string?>
+        {
+            ["Hypera:AuthRateLimitPermitLimit"] = "2",
+            ["Hypera:AuthRateLimitWindowSeconds"] = "60",
+        });
+        using HttpClient client = factory.CreateCookieClient();
+
+        // Exhaust the 2 permits
+        for (int i = 0; i < 2; i++)
+        {
+            using var form = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["username"] = "nouser",
+                ["password"] = "wrongpass",
+            });
+            HttpResponseMessage resp = await client.PostAsync("/api/auth/login", form);
+            Assert.Equal(HttpStatusCode.Redirect, resp.StatusCode);
+            Assert.Equal("/login?error=invalid_credentials", resp.Headers.Location?.OriginalString);
+        }
+
+        // Browser HTML form POST to /api/auth/login redirects to /login?error=rate_limited preserving sanitized returnUrl
+        using (var loginForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["username"] = "nouser",
+            ["password"] = "wrongpass",
+            ["returnUrl"] = "/apps/demo",
+        }))
+        {
+            HttpResponseMessage loginRedirect = await client.PostAsync("/api/auth/login", loginForm);
+            Assert.Equal(HttpStatusCode.Redirect, loginRedirect.StatusCode);
+            Assert.Equal("/login?error=rate_limited&returnUrl=%2Fapps%2Fdemo", loginRedirect.Headers.Location?.OriginalString);
+        }
+
+        // Browser HTML form POST to /api/auth/register redirects to /register?error=rate_limited and strips external returnUrl
+        using (var regForm = new FormUrlEncodedContent(new Dictionary<string, string>
+        {
+            ["username"] = "newuser",
+            ["password"] = "ValidPass123!",
+            ["returnUrl"] = "https://evil.example/phish",
+        }))
+        {
+            HttpResponseMessage regRedirect = await client.PostAsync("/api/auth/register", regForm);
+            Assert.Equal(HttpStatusCode.Redirect, regRedirect.StatusCode);
+            Assert.Equal("/register?error=rate_limited", regRedirect.Headers.Location?.OriginalString);
+        }
+
+        // JSON API caller receives HTTP 429 JSON + Retry-After
+        HttpResponseMessage jsonResp = await client.PostAsJsonAsync(
+            "/api/auth/login",
+            new { username = "nouser", password = "wrongpass" });
+        Assert.Equal(HttpStatusCode.TooManyRequests, jsonResp.StatusCode);
+        Assert.True(jsonResp.Headers.Contains("Retry-After"));
+        using (JsonDocument doc = JsonDocument.Parse(await jsonResp.Content.ReadAsStringAsync()))
+        {
+            Assert.False(doc.RootElement.GetProperty("succeeded").GetBoolean());
+            Assert.Equal("rate_limited", doc.RootElement.GetProperty("errorCode").GetString());
+        }
+
+        // Form caller explicitly requesting Accept: application/json also receives HTTP 429 JSON
+        using var acceptJsonReq = new HttpRequestMessage(HttpMethod.Post, "/api/auth/login")
+        {
+            Content = new FormUrlEncodedContent(new Dictionary<string, string>
+            {
+                ["username"] = "nouser",
+                ["password"] = "wrongpass",
+            }),
+        };
+        acceptJsonReq.Headers.Accept.ParseAdd("application/json");
+        HttpResponseMessage acceptJsonResp = await client.SendAsync(acceptJsonReq);
+        Assert.Equal(HttpStatusCode.TooManyRequests, acceptJsonResp.StatusCode);
+        using (JsonDocument doc = JsonDocument.Parse(await acceptJsonResp.Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("rate_limited", doc.RootElement.GetProperty("errorCode").GetString());
+        }
+    }
+
+    [Fact]
+    public async Task AuthHttpEndpoints_ForwardedHeaders_RespectsKnownProxiesAndNormalizesIpv4MappedIpv6()
+    {
+        // 1. By default (opt-in disabled), spoofed X-Forwarded-For headers must be ignored
+        await using (var defaultFactory = new IsolatedAuthServerFactory(
+            new Dictionary<string, string?>
+            {
+                ["Hypera:AuthRateLimitPermitLimit"] = "2",
+                ["Hypera:AuthRateLimitWindowSeconds"] = "60",
+            },
+            enableTestPeerIpHeader: true))
+        {
+            using HttpClient client = defaultFactory.CreateCookieClient();
+            for (int i = 0; i < 2; i++)
+            {
+                using HttpResponseMessage resp = await PostJsonWithProxyHeadersAsync(
+                    client,
+                    "/api/auth/register",
+                    peerIp: "10.0.0.5",
+                    forwardedFor: $"198.51.100.{i + 1}");
+                Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            }
+
+            // 3rd request from same peer with a different spoofed X-Forwarded-For is still rate-limited
+            using HttpResponseMessage spoofedResp = await PostJsonWithProxyHeadersAsync(
+                client,
+                "/api/auth/register",
+                peerIp: "10.0.0.5",
+                forwardedFor: "198.51.100.99");
+            Assert.Equal(HttpStatusCode.TooManyRequests, spoofedResp.StatusCode);
+        }
+
+        // 2. With KnownProxies configured, distinct client IPs get separate buckets and IPv4-mapped IPv6 shares the IPv4 bucket
+        await using (var proxyFactory = new IsolatedAuthServerFactory(
+            new Dictionary<string, string?>
+            {
+                ["Hypera:AuthRateLimitPermitLimit"] = "2",
+                ["Hypera:AuthRateLimitWindowSeconds"] = "60",
+                ["Hypera:ForwardedHeaders:KnownProxies:0"] = "10.0.0.5",
+            },
+            enableTestPeerIpHeader: true))
+        {
+            using HttpClient client = proxyFactory.CreateCookieClient();
+
+            // Two requests from client 203.0.113.10 behind trusted proxy 10.0.0.5 consume its 2 permits
+            for (int i = 0; i < 2; i++)
+            {
+                using HttpResponseMessage resp = await PostJsonWithProxyHeadersAsync(
+                    client,
+                    "/api/auth/register",
+                    peerIp: "10.0.0.5",
+                    forwardedFor: "203.0.113.10");
+                Assert.Equal(HttpStatusCode.BadRequest, resp.StatusCode);
+            }
+
+            // Same client represented as IPv4-mapped IPv6 (::ffff:203.0.113.10) must hit the same rate-limit bucket
+            using HttpResponseMessage mappedResp = await PostJsonWithProxyHeadersAsync(
+                client,
+                "/api/auth/register",
+                peerIp: "10.0.0.5",
+                forwardedFor: "::ffff:203.0.113.10");
+            Assert.Equal(HttpStatusCode.TooManyRequests, mappedResp.StatusCode);
+
+            // A different client behind the same trusted proxy has its own bucket and is NOT rate-limited
+            using HttpResponseMessage otherClientResp = await PostJsonWithProxyHeadersAsync(
+                client,
+                "/api/auth/register",
+                peerIp: "10.0.0.5",
+                forwardedFor: "203.0.113.11");
+            Assert.Equal(HttpStatusCode.BadRequest, otherClientResp.StatusCode);
+        }
+    }
+
+    private static Task<HttpResponseMessage> PostJsonWithProxyHeadersAsync(
+        HttpClient client,
+        string path,
+        string peerIp,
+        string forwardedFor)
+    {
+        var req = new HttpRequestMessage(HttpMethod.Post, path)
+        {
+            Content = JsonContent.Create(new { username = "proxytest", password = "bad" }),
+        };
+        req.Headers.Add("X-Test-Remote-Ip", peerIp);
+        req.Headers.Add("X-Forwarded-For", forwardedFor);
+        return client.SendAsync(req);
+    }
+
     private static void AssertDoesNotClearAuthCookie(HttpResponseMessage response)
     {
         if (response.Headers.TryGetValues("Set-Cookie", out IEnumerable<string>? setCookies))
@@ -526,6 +729,57 @@ public sealed class AuthAndCatalogServiceTests
         }
     }
 
+    [Fact]
+    public async Task DeleteAppAsync_AuthorizesCallerBeforeStoppingActiveRuntimeSessions()
+    {
+        await using PlatformTestWorkspace ws = await PlatformTestWorkspace.CreateAsync();
+
+        AppUser admin = (await ws.Auth.RegisterAsync("admin", "AdminPass1!")).User!;
+        AppUser creator = (await ws.Auth.RegisterAsync("creator", "CreatorPass1!")).User!;
+        AppUser outsider = (await ws.Auth.RegisterAsync("outsider", "OutsiderPass1!")).User!;
+        AppUser disabledUser = (await ws.Auth.RegisterAsync("disabled", "DisabledPass1!")).User!;
+        AppUser victim = (await ws.Auth.RegisterAsync("victim", "VictimPass1!")).User!;
+
+        await ws.Auth.SetUserDisabledAsync(admin.Id, disabledUser.Id, isDisabled: true);
+
+        GameApp app = await ws.Catalog.CreateAppAsync(creator.Id, "PublicPoolSessionApp");
+        using MemoryStream zip = PlatformTestWorkspace.CreateMinimalPlayableGameZip("PUBLIC_POOL_SESSION");
+        await ws.UploadAndPublishAsync(creator.Id, admin.Id, app.Id, "v1.0", "ja", zip);
+
+        RuntimeSessionSnapshot victimSession = await ws.Sessions.StartSessionAsync(victim.Id, app.Id);
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Non-admin creator cannot delete a public-pool app and must not stop active sessions.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => ws.Catalog.DeleteAppAsync(creator.Id, app.Id));
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Unrelated non-admin user cannot delete the app and must not stop active sessions.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => ws.Catalog.DeleteAppAsync(outsider.Id, app.Id));
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Disabled user fails EnsureActiveUserAsync before touching sessions.
+        await Assert.ThrowsAsync<UnauthorizedAccessException>(() => ws.Catalog.DeleteAppAsync(disabledUser.Id, app.Id));
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Unknown actor fails EnsureActiveUserAsync before touching sessions.
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => ws.Catalog.DeleteAppAsync(Guid.NewGuid(), app.Id));
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Deleting a non-existent app returns cleanly without disturbing active sessions of other apps.
+        await ws.Catalog.DeleteAppAsync(admin.Id, Guid.NewGuid());
+        Assert.NotNull(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+
+        // Authorized admin deletion stops active sessions and removes the app.
+        await ws.Catalog.DeleteAppAsync(admin.Id, app.Id);
+        Assert.Null(await ws.Sessions.GetSessionAsync(victimSession.Summary.SessionId, victim.Id));
+        Assert.Null(await ws.Catalog.GetAppDetailAsync(app.Id, admin.Id));
+
+        // Private app creator can still delete their own private app cleanly.
+        GameApp privateApp = await ws.Catalog.CreateAppAsync(creator.Id, "PrivateCreatorApp");
+        await ws.Catalog.DeleteAppAsync(creator.Id, privateApp.Id);
+        Assert.Null(await ws.Catalog.GetAppDetailAsync(privateApp.Id, creator.Id));
+    }
+
     private sealed class ManualTimeProvider(DateTimeOffset initialUtc) : TimeProvider
     {
         private DateTimeOffset _utcNow = initialUtc;
@@ -535,7 +789,9 @@ public sealed class AuthAndCatalogServiceTests
         public void Advance(TimeSpan delta) => _utcNow += delta;
     }
 
-    private sealed class IsolatedAuthServerFactory(IReadOnlyDictionary<string, string?>? extraConfig = null)
+    private sealed class IsolatedAuthServerFactory(
+        IReadOnlyDictionary<string, string?>? extraConfig = null,
+        bool enableTestPeerIpHeader = false)
         : WebApplicationFactory<Program>, IAsyncDisposable
     {
         private readonly string _dataRoot = Path.Combine(
@@ -556,6 +812,14 @@ public sealed class AuthAndCatalogServiceTests
         {
             Directory.CreateDirectory(_dataRoot);
             builder.UseEnvironment("Testing");
+            if (enableTestPeerIpHeader)
+            {
+                builder.ConfigureServices(services =>
+                {
+                    services.AddSingleton<IStartupFilter, TestPeerIpStartupFilter>();
+                });
+            }
+
             builder.ConfigureAppConfiguration((_, config) =>
             {
                 var settings = new Dictionary<string, string?>
@@ -595,6 +859,28 @@ public sealed class AuthAndCatalogServiceTests
                     await Task.Delay(50);
                 }
             }
+        }
+    }
+
+    private sealed class TestPeerIpStartupFilter : IStartupFilter
+    {
+        public Action<IApplicationBuilder> Configure(Action<IApplicationBuilder> next)
+        {
+            return app =>
+            {
+                app.Use(async (context, nextMiddleware) =>
+                {
+                    if (context.Request.Headers.TryGetValue("X-Test-Remote-Ip", out var values) &&
+                        IPAddress.TryParse(values.FirstOrDefault(), out IPAddress? peerIp))
+                    {
+                        context.Connection.RemoteIpAddress = peerIp;
+                    }
+
+                    await nextMiddleware();
+                });
+
+                next(app);
+            };
         }
     }
 }
