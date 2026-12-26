@@ -1684,7 +1684,7 @@ public partial class HyperaSkiaControl
             resolvedTarget.ActivationPoint.Y,
             engine.Graphics,
             engine.Sprites);
-        InputHitTestSlots hitSlots = hit.ToInputHitTestSlots(mouseButton: 1);
+        InputHitTestSlots hitSlots = hit.ToInputHitTestSlots(mouseButton: InputHitTestSlots.MouseButtonLeft);
 
         InputResponse? response = null;
         if (resolvedTarget.Kind == FocusableTargetKind.HtmlButton && resolvedTarget.HtmlButton is { } htmlBtn)

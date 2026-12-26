@@ -1173,7 +1173,7 @@ internal sealed class CliModernInputSession
             InputHitTestSlots hit = req.Kind == InputRequestKind.OneInt &&
                                     intVal is < 0 or > 9 &&
                                     !req.MouseExtended
-                ? new InputHitTestSlots(false, 0, 0, 0, 0, 0, MouseButton: 1)
+                ? new InputHitTestSlots(false, 0, 0, 0, 0, 0, MouseButton: InputHitTestSlots.MouseButtonLeft)
                 : default;
             return new InputResponse(req.GenerationId, IntValue: intVal, HitTest: hit);
         }
@@ -1182,7 +1182,7 @@ internal sealed class CliModernInputSession
         InputHitTestSlots strHit = req.Kind == InputRequestKind.OneString &&
                                    strVal.Length > 1 &&
                                    !req.MouseExtended
-            ? new InputHitTestSlots(false, 0, 0, 0, 0, 0, MouseButton: 1)
+            ? new InputHitTestSlots(false, 0, 0, 0, 0, 0, MouseButton: InputHitTestSlots.MouseButtonLeft)
             : default;
         return new InputResponse(req.GenerationId, StringValue: strVal, HitTest: strHit);
     }

@@ -1229,6 +1229,9 @@ public sealed class PlayStageSceneSurfaceTests
 
             return result;
         }
+
+        public Task<bool> UpdatePointerHoverAsync(Guid sessionId, Guid userId, float logicalX, float logicalY, bool isInsideViewport = true, CancellationToken cancellationToken = default) =>
+            inner.UpdatePointerHoverAsync(sessionId, userId, logicalX, logicalY, isInsideViewport, cancellationToken);
         public Task<IReadOnlyList<RuntimeSessionSummary>> ListUserSessionsAsync(Guid userId, CancellationToken cancellationToken = default) =>
             inner.ListUserSessionsAsync(userId, cancellationToken);
         public Task<RuntimeSessionSnapshot> SubmitInputAsync(Guid sessionId, Guid userId, InputResponse input, CancellationToken cancellationToken = default) =>

@@ -265,6 +265,24 @@ public sealed class BrowserLocalRuntimeSessionManager(
         return new SessionHitTestRenderResult(hit, slots, submitted, renderState);
     }
 
+    public Task<bool> UpdatePointerHoverAsync(
+        Guid sessionId,
+        Guid userId,
+        float logicalX,
+        float logicalY,
+        bool isInsideViewport = true,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (!_sessions.TryGetValue(sessionId, out ManagedBrowserSession? m))
+        {
+            return Task.FromResult(false);
+        }
+
+        bool changed = m.Runtime.UpdatePointerHover(logicalX, logicalY, isInsideViewport);
+        return Task.FromResult(changed);
+    }
+
     public Task<IReadOnlyList<RuntimeSessionSummary>> ListUserSessionsAsync(Guid userId, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);

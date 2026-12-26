@@ -138,7 +138,7 @@ public sealed class WasmSessionRegistry : IDisposable
                 Result6HoverOrAuxColor: 0L,
                 LogicalX: (int)MathF.Round(request.LogicalX.Value),
                 LogicalY: (int)MathF.Round(request.LogicalY.Value),
-                MouseButton: request.MouseButton);
+                MouseButton: InputHitTestSlots.NormalizeMouseButton(request.MouseButton, defaultToLeft: false));
         }
 
         var response = new InputResponse(
@@ -175,6 +175,12 @@ public sealed class WasmSessionRegistry : IDisposable
             SrcMapColor: hit.SrcMapColor,
             TooltipText: hit.ActiveButton?.Title ?? hit.ActiveCbgButton?.Tooltip,
             Step: BuildStepResult(session));
+    }
+
+    public bool UpdatePointerHover(int sessionId, float logicalX, float logicalY, bool isInsideViewport = true)
+    {
+        WasmRuntimeSession session = RequireSession(sessionId);
+        return session.UpdatePointerHover(logicalX, logicalY, isInsideViewport);
     }
 
     public WasmStepResultDto Undo(int sessionId)

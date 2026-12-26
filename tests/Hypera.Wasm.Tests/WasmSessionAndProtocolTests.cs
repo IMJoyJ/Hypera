@@ -461,4 +461,103 @@ public sealed class WasmSessionAndProtocolTests
         Assert.Equal(90, meta.Height);
         Assert.Equal(160 * 90 * 4, pixels.Length);
     }
+
+    [Fact]
+    public void MouseParity_Wasm_HoverSync_MultiButtonExtended_AndStandardLeftOnly_WorkEndToEnd()
+    {
+        const string erb = """
+            @SYSTEM_TITLE
+            PRINTBUTTON "[77] WasmTarget", 77
+            PRINTL
+            INPUTMOUSEKEY
+            PRINTFORML WIMK R0={RESULT:0} R1={RESULT:1} MY={MOUSEY()} MB=%MOUSEB()%
+            TINPUT 5000, 99, 0, "", 1
+            PRINTFORML WMEXT R0={RESULT:0} R1={RESULT:1}
+            PRINTBUTTON "[77] WasmTarget", 77
+            PRINTL
+            INPUT
+            PRINTFORML WSTD R0={RESULT:0}
+            INPUT
+            """;
+
+        using var ms = new MemoryStream();
+        Hypera.VirtualFs.HepPackageWriter.PackEntriesV2(
+            [
+                ("CSV/GameBase.csv", Encoding.UTF8.GetBytes("コード,775503\nバージョン,1000\nタイトル,Mouse Parity WASM\n")),
+                ("ERB/SYSTEM.ERB", Encoding.UTF8.GetBytes(erb)),
+            ],
+            ms);
+
+        using var registry = new WasmSessionRegistry();
+        WasmMountResultDto mounted = registry.MountHepBytes(ms.ToArray(), new WasmMountOptionsDto(RandomSeed: 42));
+        Assert.Equal("WaitingInput", mounted.EngineStatus);
+
+        WasmRenderStateDto initial = registry.CaptureRenderState(mounted.SessionId);
+        FocusableTargetDto btn77 = Assert.Single(initial.FocusableTargets, t => t.DisplayValue == "77");
+
+        // Hover updates engine MouseX/MouseY/MOUSEB().
+        registry.UpdatePointerHover(mounted.SessionId, btn77.ActivationX, btn77.ActivationY, isInsideViewport: true);
+
+        // Right-click during INPUTMOUSEKEY -> RESULT:1 == 0x200000, bottom-origin MOUSEY() < 0, MOUSEB() == "77".
+        WasmHitTestResultDto imkHit = registry.HitTestAndClick(
+            mounted.SessionId,
+            btn77.ActivationX,
+            btn77.ActivationY,
+            mouseButton: Hypera.Runtime.InputHitTestSlots.MouseButtonRight,
+            submitIfInteractive: true);
+        Assert.True(imkHit.InputSubmitted);
+
+        WasmRenderStateDto afterImk = registry.CaptureRenderState(mounted.SessionId);
+        Assert.Contains(
+            afterImk.VisibleLines,
+            l => l.PlainText.Contains($"WIMK R0=1 R1={Hypera.Runtime.InputHitTestSlots.MouseButtonRight}", StringComparison.Ordinal)
+                && l.PlainText.Contains("MY=-", StringComparison.Ordinal)
+                && l.PlainText.Contains("MB=77", StringComparison.Ordinal));
+
+        // XButton1 is NOT accepted on MouseExtended TINPUT (EM+EE only accepts Left/Right/Middle).
+        WasmHitTestResultDto mextX1 = registry.HitTestAndClick(
+            mounted.SessionId,
+            700f,
+            500f,
+            mouseButton: Hypera.Runtime.InputHitTestSlots.MouseButtonX1,
+            submitIfInteractive: true);
+        Assert.False(mextX1.InputSubmitted);
+
+        // Middle-click on empty canvas during MouseExtended TINPUT -> accepted with RESULT:1 == 3.
+        WasmHitTestResultDto mextHit = registry.HitTestAndClick(
+            mounted.SessionId,
+            700f,
+            500f,
+            mouseButton: Hypera.Runtime.InputHitTestSlots.MouseButtonMiddle,
+            submitIfInteractive: true);
+        Assert.True(mextHit.InputSubmitted);
+
+        WasmRenderStateDto afterMext = registry.CaptureRenderState(mounted.SessionId);
+        Assert.Contains(
+            afterMext.VisibleLines,
+            l => l.PlainText.Contains("WMEXT R0=99 R1=3", StringComparison.Ordinal));
+
+        // Standard INPUT: right-click on button must NOT submit; left-click submits 77.
+        FocusableTargetDto btn77Now = Assert.Single(afterMext.FocusableTargets, t => t.DisplayValue == "77");
+        WasmHitTestResultDto stdRight = registry.HitTestAndClick(
+            mounted.SessionId,
+            btn77Now.ActivationX,
+            btn77Now.ActivationY,
+            mouseButton: Hypera.Runtime.InputHitTestSlots.MouseButtonRight,
+            submitIfInteractive: true);
+        Assert.False(stdRight.InputSubmitted);
+
+        WasmHitTestResultDto stdLeft = registry.HitTestAndClick(
+            mounted.SessionId,
+            btn77Now.ActivationX,
+            btn77Now.ActivationY,
+            mouseButton: Hypera.Runtime.InputHitTestSlots.MouseButtonLeft,
+            submitIfInteractive: true);
+        Assert.True(stdLeft.InputSubmitted);
+
+        WasmRenderStateDto afterStd = registry.CaptureRenderState(mounted.SessionId);
+        Assert.Contains(
+            afterStd.VisibleLines,
+            l => l.PlainText.Contains("WSTD R0=77", StringComparison.Ordinal));
+    }
 }

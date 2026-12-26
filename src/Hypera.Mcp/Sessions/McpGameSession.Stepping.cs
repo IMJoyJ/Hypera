@@ -155,7 +155,7 @@ public sealed partial class McpGameSession
         {
             int mx = options.MouseX ?? 0;
             int my = options.MouseY ?? 0;
-            int mb = options.MouseButton ?? 1;
+            int mb = InputHitTestSlots.NormalizeMouseButton(options.MouseButton ?? InputHitTestSlots.MouseButtonLeft, defaultToLeft: true);
             ConsoleScene scene = engine.ConsoleBuffer.CaptureScene();
             ConsoleHitTestResult hit = ConsoleHitTester.HitTestLogicalPoint(scene, mx, my, engine.Graphics, engine.Sprites);
             InputHitTestSlots slots = hit.ToInputHitTestSlots(mb);
@@ -329,7 +329,7 @@ public sealed partial class McpGameSession
                         req.GenerationId,
                         IsTimeout: false,
                         IntValue: 1L,
-                        HitTest: new InputHitTestSlots(false, 0, 0, 0, 0, 0, MouseButton: 1)));
+                        HitTest: new InputHitTestSlots(false, 0, 0, 0, 0, 0, MouseButton: InputHitTestSlots.MouseButtonLeft)));
                     continue;
                 }
 

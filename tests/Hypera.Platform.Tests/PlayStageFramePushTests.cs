@@ -498,6 +498,7 @@ public sealed class PlayStageFramePushTests
             log.Enqueue($"HitTestForRender(submitted={r.InputSubmitted},ack={acknowledgeFrame},seq={r.RenderState.FrameSequence})");
             return r;
         }
+        public Task<bool> UpdatePointerHoverAsync(Guid sessionId, Guid userId, float logicalX, float logicalY, bool isInsideViewport = true, CancellationToken cancellationToken = default) => inner.UpdatePointerHoverAsync(sessionId, userId, logicalX, logicalY, isInsideViewport, cancellationToken);
         public Task<IReadOnlyList<RuntimeSessionSummary>> ListUserSessionsAsync(Guid userId, CancellationToken cancellationToken = default) => inner.ListUserSessionsAsync(userId, cancellationToken);
         public Task<RuntimeSessionSnapshot> SubmitInputAsync(Guid sessionId, Guid userId, InputResponse input, CancellationToken cancellationToken = default) => inner.SubmitInputAsync(sessionId, userId, input, cancellationToken);
         public async Task<RuntimeSessionRenderState?> SubmitInputForRenderAsync(Guid sessionId, Guid userId, InputResponse input, long afterAudioEventSequence = 0, bool acknowledgeFrame = true, CancellationToken cancellationToken = default)

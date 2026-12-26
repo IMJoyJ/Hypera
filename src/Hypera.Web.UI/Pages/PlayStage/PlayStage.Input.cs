@@ -12,6 +12,14 @@ namespace Hypera.Web.UI.Pages;
 
 public partial class PlayStage
 {
+    private const long HoverSyncMinIntervalMs = 50;
+    private Guid _lastHoverSyncSessionId;
+    private int _lastHoverSyncX = int.MinValue;
+    private int _lastHoverSyncY = int.MinValue;
+    private bool _lastHoverSyncInside;
+    private long _lastHoverSyncTickMs;
+    private int _hoverSyncInFlight;
+
     private static readonly int[] s_timeoutAnnouncementThresholdsSeconds = [60, 30, 15, 10, 5, 3, 2, 1];
     internal static readonly TimeSpan TimeoutAnnouncementThrottle = TimeSpan.FromMilliseconds(400);
 
@@ -481,13 +489,74 @@ public partial class PlayStage
         }
     }
 
-    private static int MapMouseButton(long domButton) => domButton switch
+    internal static int MapMouseButton(long domButton) => domButton switch
     {
-        0 => 1,
-        2 => 2,
-        1 => 4,
-        _ => 1,
+        0 => InputHitTestSlots.MouseButtonLeft,
+        1 => InputHitTestSlots.MouseButtonMiddle,
+        2 => InputHitTestSlots.MouseButtonRight,
+        3 => InputHitTestSlots.MouseButtonX1,
+        4 => InputHitTestSlots.MouseButtonX2,
+        _ => InputHitTestSlots.MouseButtonLeft,
     };
+
+    [JSInvokable]
+    public async Task OnPointerHoverAsync(double logicalX, double logicalY, bool isInsideViewport)
+    {
+        if (_disposed || _renderState is null || !Ui.IsAuthenticated || Ui.CurrentUser is null)
+        {
+            return;
+        }
+
+        Guid sid = _renderState.Summary.SessionId;
+        int ix = isInsideViewport ? (int)Math.Floor(logicalX) : 0;
+        int iy = isInsideViewport ? (int)Math.Floor(logicalY) : 0;
+        long nowMs = Environment.TickCount64;
+
+        if (sid == _lastHoverSyncSessionId &&
+            isInsideViewport == _lastHoverSyncInside &&
+            (!isInsideViewport || (ix == _lastHoverSyncX && iy == _lastHoverSyncY)))
+        {
+            return;
+        }
+
+        // Throttle pointer move traffic (allow immediate leave-viewport clear so MOUSEB() resets promptly).
+        if (isInsideViewport &&
+            sid == _lastHoverSyncSessionId &&
+            _lastHoverSyncInside &&
+            nowMs - _lastHoverSyncTickMs < HoverSyncMinIntervalMs)
+        {
+            return;
+        }
+
+        if (Interlocked.Exchange(ref _hoverSyncInFlight, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            _lastHoverSyncSessionId = sid;
+            _lastHoverSyncX = ix;
+            _lastHoverSyncY = iy;
+            _lastHoverSyncInside = isInsideViewport;
+            _lastHoverSyncTickMs = nowMs;
+
+            await SessionManager.UpdatePointerHoverAsync(
+                sid,
+                Ui.CurrentUser.Id,
+                (float)logicalX,
+                (float)logicalY,
+                isInsideViewport);
+        }
+        catch
+        {
+            // Ignore transient/evicted session hover sync failures
+        }
+        finally
+        {
+            Volatile.Write(ref _hoverSyncInFlight, 0);
+        }
+    }
 
     private async Task ToggleMuteAsync()
     {

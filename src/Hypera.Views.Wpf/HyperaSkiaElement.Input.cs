@@ -158,7 +158,8 @@ public partial class HyperaSkiaElement
         if (_engine is { } engine)
         {
             bool rightDown = e.ChangedButton == MouseButton.Right;
-            if (rightDown)
+            bool isDirectRightClickPrompt = rightDown && IsDirectRightClickPrompt(engine);
+            if (rightDown && !isDirectRightClickPrompt)
             {
                 _inputCommandScratch.Clear();
                 _inputController.HandlePointerClickGameArea(pt.X, pt.Y, isRightClick: true, BuildPromptSnapshot(engine), _inputCommandScratch);
@@ -173,12 +174,12 @@ public partial class HyperaSkiaElement
 
             if (AutoSubmitEngineInput)
             {
-                if (!TrySubmitPointerToEngine(engine, pt, inside, e.ChangedButton, allowPump: true) && rightDown)
+                if (!TrySubmitPointerToEngine(engine, pt, inside, e.ChangedButton, allowPump: true) && rightDown && !isDirectRightClickPrompt)
                 {
                     PumpEngineSlice(fromUserInput: true);
                 }
             }
-            else if (rightDown)
+            else if (rightDown && !isDirectRightClickPrompt)
             {
                 PumpEngineSlice(fromUserInput: true);
             }
@@ -551,6 +552,21 @@ public partial class HyperaSkiaElement
         }
     }
 
+    private static bool IsDirectRightClickPrompt(EmueraEngine engine) =>
+        engine.Status == EngineStepStatus.WaitingInput &&
+        engine.PendingInputRequest is { } req &&
+        (req.Kind == InputRequestKind.MouseClick || req.MouseExtended);
+
+    internal static int MapMouseButtonToEmueraBitflag(MouseButton button) => button switch
+    {
+        MouseButton.Left => InputHitTestSlots.MouseButtonLeft,
+        MouseButton.Right => InputHitTestSlots.MouseButtonRight,
+        MouseButton.Middle => InputHitTestSlots.MouseButtonMiddle,
+        MouseButton.XButton1 => InputHitTestSlots.MouseButtonX1,
+        MouseButton.XButton2 => InputHitTestSlots.MouseButtonX2,
+        _ => 0,
+    };
+
     private bool TrySubmitPointerToEngine(EmueraEngine engine, LogicalPoint pt, bool inside, MouseButton button, bool allowPump = true)
     {
         if (engine.Status != EngineStepStatus.WaitingInput || engine.PendingInputRequest is not { } req)
@@ -558,13 +574,7 @@ public partial class HyperaSkiaElement
             return false;
         }
 
-        int mouseBtnCode = button switch
-        {
-            MouseButton.Left => 1,
-            MouseButton.Right => 2,
-            MouseButton.Middle => 3,
-            _ => 0,
-        };
+        int mouseBtnCode = MapMouseButtonToEmueraBitflag(button);
 
         if (mouseBtnCode == 0)
         {
@@ -595,7 +605,7 @@ public partial class HyperaSkiaElement
                 ? hit.ActiveButton.IntValue
                 : hit.ActiveCbgButton is { IsButton: true } cbg
                     ? cbg.ButtonValue
-                    : hit.HasCbgButtonMapHit ? hit.CbgButtonMapColor : null;
+                    : null;
             string? strVal = hit.HasActiveButton ? hit.ActiveButton!.StringValue : null;
             engine.SubmitInput(new InputResponse(req.GenerationId, IntValue: intVal, StringValue: strVal, HitTest: hitSlots));
             return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
@@ -611,7 +621,9 @@ public partial class HyperaSkiaElement
             return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
-        if (button != MouseButton.Left || !req.AllowMouseHitTest)
+        bool allowedButton = button == MouseButton.Left ||
+                             (req.MouseExtended && InputHitTestSlots.ToMouseExtendedButtonCode(mouseBtnCode, defaultToLeft: false) != 0);
+        if (!allowedButton || !req.AllowMouseHitTest)
         {
             return false;
         }
@@ -656,6 +668,12 @@ public partial class HyperaSkiaElement
                     return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
                 }
             }
+        }
+
+        if (req.MouseExtended)
+        {
+            engine.SubmitInput(new InputResponse(req.GenerationId, HitTest: hitSlots));
+            return FinalizePointerSubmission(engine, req.GenerationId, allowPump);
         }
 
         return false;
