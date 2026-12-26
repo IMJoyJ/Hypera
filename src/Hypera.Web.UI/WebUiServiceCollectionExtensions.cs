@@ -21,6 +21,7 @@ public static class WebUiServiceCollectionExtensions
             return HyperaLocalizer.Default;
         });
         services.AddScoped<UiSessionState>();
+        services.TryAddScoped<IHyperaLiveAnnouncer, HyperaLiveAnnouncerService>();
         services.TryAddScoped<IHostWindowService, BrowserHostWindowService>();
         services.TryAddScoped<IPlayStageSaveStateClient, WebIndexedDbSaveStateClient>();
         services.TryAddSingleton<ILocalFilePickerService, NoOpLocalFilePickerService>();
