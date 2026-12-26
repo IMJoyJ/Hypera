@@ -479,6 +479,7 @@ public sealed partial class RuntimeSessionManager
                 engine.Sprites);
             hitSlots = hit.ToInputHitTestSlots(mouseButton);
 
+            bool sceneMayHaveChanged = false;
             if (submitIfInteractive &&
                 session.EffectiveStatus != EngineStepStatus.Faulted &&
                 engine.Status == EngineStepStatus.WaitingInput &&
@@ -487,6 +488,8 @@ public sealed partial class RuntimeSessionManager
                 InputResponse? candidateResponse = BuildClickInputResponse(pending, hit, hitSlots);
                 if (candidateResponse is not null)
                 {
+                    long preFrameSeq = session.CurrentPublishedFrameSequence;
+                    long? prePendingGen = engine.PendingInputRequest?.GenerationId;
                     session.ClearFaultNotice();
                     engine.SubmitInput(candidateResponse);
                     submitted = engine.Status == EngineStepStatus.Running;
@@ -495,13 +498,17 @@ public sealed partial class RuntimeSessionManager
                         ExecuteTurnWithBudgetLocked(session, maxInstructions, _hostOptions.StepWallClockTimeout, session.AutoRollbackOnError);
                         session.BumpPumpEpochAndEnsurePump();
                     }
+
+                    sceneMayHaveChanged = submitted
+                        || session.CurrentPublishedFrameSequence != preFrameSeq
+                        || engine.PendingInputRequest?.GenerationId != prePendingGen;
                 }
             }
 
             renderState = CaptureRenderStateLocked(
                 session,
                 afterAudioEventSequence: afterAudioEventSequence,
-                preCapturedScene: submitted ? null : preClickScene);
+                preCapturedScene: sceneMayHaveChanged ? null : preClickScene);
         }
         finally
         {

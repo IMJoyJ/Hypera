@@ -121,6 +121,7 @@ public partial class PlayStage
         CancelTimeout();
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             EnsureFrameSubscription(sid);
             RuntimeSessionRenderState? state = await SessionManager.SubmitInputForRenderAsync(
@@ -173,6 +174,7 @@ public partial class PlayStage
         int deltaLines = e.DeltaY < 0 ? step : -step;
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             int prevOffset = _renderState.ScrollOffsetLines;
             int clampedTarget = (int)Math.Clamp((long)prevOffset + deltaLines, 0L, _renderState.MaxScrollOffsetLines);
@@ -202,6 +204,7 @@ public partial class PlayStage
 
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             int prevOffset = _renderState.ScrollOffsetLines;
             RuntimeSessionRenderState? state = await SessionManager.ScrollSessionForRenderAsync(
@@ -243,6 +246,7 @@ public partial class PlayStage
         CancelTimeout();
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             Guid uid = Ui.CurrentUser!.Id;
             int mouseBtn = MapMouseButton(e.Button);
@@ -314,6 +318,7 @@ public partial class PlayStage
         _error = null;
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             Guid uid = Ui.CurrentUser!.Id;
             int mouseBtn = MapMouseButton(e.Button);

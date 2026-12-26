@@ -730,6 +730,7 @@ public partial class PlayStage
         _error = null;
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             Guid uid = Ui.CurrentUser!.Id;
             EnsureFrameSubscription(sid);
@@ -790,6 +791,7 @@ public partial class PlayStage
         _error = null;
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             Guid uid = Ui.CurrentUser!.Id;
             long expectedGenId = _renderState.PendingInput.GenerationId;
@@ -808,7 +810,7 @@ public partial class PlayStage
                 sid,
                 uid,
                 elapsedAnimationMs: 0,
-                afterAudioEventSequence: _audioSyncedSessionId == sid ? _lastAudioEventSeq : 0,
+                afterAudioEventSequence: GetAfterAudioEventSequence(sid),
                 acknowledgeFrame: false);
 
             if (freshState is null)
@@ -1040,6 +1042,7 @@ public partial class PlayStage
 
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _renderState.Summary.SessionId;
             int prevOffset = _renderState.ScrollOffsetLines;
             int clampedTarget = (int)Math.Clamp((long)prevOffset + deltaLines, 0L, _renderState.MaxScrollOffsetLines);

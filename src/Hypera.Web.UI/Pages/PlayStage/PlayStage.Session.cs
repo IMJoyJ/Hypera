@@ -88,6 +88,7 @@ public partial class PlayStage
         CancelTimeout();
         try
         {
+            using InlineTurnScope inlineTurn = BeginInlineTurn();
             Guid sid = _activeSessionId;
             Guid userId = Ui.CurrentUser!.Id;
             InvalidateDynamicSpriteAndGraphicsCache();
@@ -326,6 +327,56 @@ public partial class PlayStage
     private long GetAfterAudioEventSequence(Guid sessionId) =>
         _audioSyncedSessionId == sessionId ? _lastAudioEventSeq : 0;
 
+    private readonly struct InlineTurnScope(PlayStage owner) : IDisposable
+    {
+        public void Dispose() => owner.EndInlineTurn();
+    }
+
+    private InlineTurnScope BeginInlineTurn()
+    {
+        lock (_inlineTurnSync)
+        {
+            if (_inFlightInlineTurns == 0)
+            {
+                _inlineTurnIdleTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            }
+
+            _inFlightInlineTurns++;
+        }
+
+        return new InlineTurnScope(this);
+    }
+
+    private void EndInlineTurn()
+    {
+        TaskCompletionSource? toComplete = null;
+        lock (_inlineTurnSync)
+        {
+            if (_inFlightInlineTurns > 0)
+            {
+                _inFlightInlineTurns--;
+                if (_inFlightInlineTurns == 0)
+                {
+                    toComplete = _inlineTurnIdleTcs;
+                    _inlineTurnIdleTcs = null;
+                }
+            }
+        }
+
+        toComplete?.TrySetResult();
+    }
+
+    private Task WaitForInlineTurnsIdleAsync(CancellationToken ct)
+    {
+        TaskCompletionSource? tcs;
+        lock (_inlineTurnSync)
+        {
+            tcs = _inlineTurnIdleTcs;
+        }
+
+        return tcs is null ? Task.CompletedTask : tcs.Task.WaitAsync(ct);
+    }
+
     private async Task RefreshRenderStateAsync(
         Guid sessionId,
         bool resetIfSessionChanged = false,
@@ -393,6 +444,11 @@ public partial class PlayStage
         try
         {
             if (!Ui.IsAuthenticated || _disposed)
+            {
+                return;
+            }
+
+            if (!resetIfSessionChanged && _activeSessionId != Guid.Empty && _activeSessionId != sessionId)
             {
                 return;
             }
@@ -512,6 +568,18 @@ public partial class PlayStage
                     continue;
                 }
 
+                await WaitForInlineTurnsIdleAsync(ct);
+
+                while (reader.TryRead(out SessionFrameSignal? newer))
+                {
+                    latest = newer;
+                }
+
+                if (_disposed || ct.IsCancellationRequested)
+                {
+                    continue;
+                }
+
                 if (latest.FrameSequence <= Volatile.Read(ref _lastRenderedFrameSeq))
                 {
                     continue;
@@ -519,6 +587,13 @@ public partial class PlayStage
 
                 await InvokeAsync(async () =>
                 {
+                    if (_disposed || ct.IsCancellationRequested || _activeSessionId != sessionId || !Ui.IsAuthenticated)
+                    {
+                        return;
+                    }
+
+                    await WaitForInlineTurnsIdleAsync(ct);
+
                     if (_disposed || ct.IsCancellationRequested || _activeSessionId != sessionId || !Ui.IsAuthenticated)
                     {
                         return;

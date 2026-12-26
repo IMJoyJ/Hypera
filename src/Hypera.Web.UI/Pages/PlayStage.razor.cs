@@ -86,6 +86,9 @@ public partial class PlayStage
 
     private CancellationTokenSource? _animCts;
     private readonly SemaphoreSlim _stateRefreshGate = new(1, 1);
+    private readonly object _inlineTurnSync = new();
+    private int _inFlightInlineTurns;
+    private TaskCompletionSource? _inlineTurnIdleTcs;
     private ISessionFrameSubscription? _frameSub;
     private CancellationTokenSource? _frameListenerCts;
     private Guid _subscribedSessionId;

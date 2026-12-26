@@ -130,6 +130,87 @@ public sealed class RenderStateTurnTests(ITestOutputHelper output)
     }
 
     [Fact]
+    public async Task HitTestAndClickForRenderAsync_SystemFlowWaitingInputToWaitingInput_CapturesFreshSceneAndTargets()
+    {
+        await using var ws = await PlatformTestWorkspace.CreateAsync();
+        AppUser user = await ws.Auth.GetOrEnsureLocalAdminAsync();
+        GameApp app = await ws.Catalog.CreateAppAsync(user.Id, "SystemFlowOverwriteApp");
+        GameVersion ver = await ws.Catalog.InsertVersionAsync(user.Id, app.Id, "v1.0");
+
+        using MemoryStream zip = PlatformTestWorkspace.CreateZipStream(new Dictionary<string, string>
+        {
+            ["CSV/GameBase.csv"] = "タイトル,SystemFlowOverwriteApp\nバージョン,1000\n",
+            ["ERB/SYSTEM.ERB"] =
+                """
+                @SYSTEM_TITLE
+                SAVEDATA 0, "EXISTING_SLOT_0"
+                SAVEGAME
+                QUIT
+                """,
+        });
+
+        GameLanguageSubmission sub = await ws.Pipeline.SubmitZipPackageAsync(new PackageUploadRequest(
+            VersionId: ver.Id,
+            LanguageCode: "ja",
+            UploadedByUserId: user.Id,
+            AllowSourceDownload: false,
+            ZipArchiveStream: zip));
+        sub = await ws.Pipeline.WaitForCompilationAsync(sub.Id);
+        Assert.Equal(SubmissionStatus.Published, sub.Status);
+
+        RuntimeSessionSnapshot start = await ws.Sessions.StartSessionAsync(user.Id, app.Id);
+        Guid sid = start.Summary.SessionId;
+
+        RuntimeSessionRenderState? before = await ws.Sessions.GetSessionRenderStateAsync(sid, user.Id, acknowledgeFrame: false);
+        Assert.NotNull(before);
+        Assert.Equal(EngineStepStatus.WaitingInput, before.Summary.EngineStatus);
+        Assert.NotNull(before.PendingInput);
+        Assert.DoesNotContain(before.Scene.VisibleLines, l => l.PlainText.Contains("Overwrite existing save data?", StringComparison.Ordinal));
+
+        FocusableTargetDto slot0 = Assert.Single(before.FocusableTargets, t => t.DisplayValue == "0");
+
+        // Clicking an occupied save slot in built-in SAVEGAME transitions WaitingInput -> WaitingInput
+        // via SystemFlow.DeliverSystemInput (printing "Overwrite existing save data?" + [0] Yes / [1] No).
+        SessionHitTestRenderResult click = await ws.Sessions.HitTestAndClickForRenderAsync(
+            sid,
+            user.Id,
+            logicalX: slot0.ActivationX,
+            logicalY: slot0.ActivationY,
+            mouseButton: 1,
+            submitIfInteractive: true,
+            afterAudioEventSequence: 0,
+            acknowledgeFrame: false);
+
+        Assert.False(click.InputSubmitted);
+        Assert.Equal(EngineStepStatus.WaitingInput, click.RenderState.Summary.EngineStatus);
+        Assert.NotNull(click.RenderState.PendingInput);
+        Assert.True(
+            click.RenderState.FrameSequence > before.FrameSequence ||
+            click.RenderState.PendingInput.GenerationId != before.PendingInput.GenerationId,
+            "Expected SystemFlow WaitingInput -> WaitingInput click to advance FrameSequence or PendingInput.GenerationId.");
+
+        // Scene must reflect the fresh overwrite confirmation prompt, NOT the stale pre-click scene.
+        Assert.Contains(
+            click.RenderState.Scene.VisibleLines,
+            l => l.PlainText.Contains("Overwrite existing save data?", StringComparison.Ordinal));
+
+        // FocusableTargets must reflect the new [0] Yes / [1] No buttons, not poisoned with the old 20-slot menu.
+        Assert.Equal(2, click.RenderState.FocusableTargets.Count);
+        Assert.Contains(click.RenderState.FocusableTargets, t => t.DisplayValue == "0");
+        Assert.Contains(click.RenderState.FocusableTargets, t => t.DisplayValue == "1");
+        Assert.DoesNotContain(click.RenderState.FocusableTargets, t => t.DisplayValue == "100");
+
+        // Subsequent GetSessionRenderStateAsync must also observe the unpoisoned cached FocusableTargets.
+        RuntimeSessionRenderState? after = await ws.Sessions.GetSessionRenderStateAsync(sid, user.Id, acknowledgeFrame: false);
+        Assert.NotNull(after);
+        Assert.Contains(after.Scene.VisibleLines, l => l.PlainText.Contains("Overwrite existing save data?", StringComparison.Ordinal));
+        Assert.Equal(2, after.FocusableTargets.Count);
+        Assert.Contains(after.FocusableTargets, t => t.DisplayValue == "0");
+        Assert.Contains(after.FocusableTargets, t => t.DisplayValue == "1");
+        Assert.DoesNotContain(after.FocusableTargets, t => t.DisplayValue == "100");
+    }
+
+    [Fact]
     public async Task PlayStage_InteractiveTurns_ApplyInlineRenderState_WithoutFollowUpGetSessionRenderState()
     {
         string dataRoot = Path.Combine(Path.GetTempPath(), $"hypera_playstage_renderturn_{Guid.NewGuid():N}");
