@@ -17,7 +17,7 @@
                 <button type="button"
                         class="hypera-nav-icon-btn hypera-nav-menu-btn"
                         aria-label="@Ui.T("app.menu")"
-                        aria-expanded="@_drawerOpen"
+                        aria-expanded="@AriaHelpers.Bool(_drawerOpen)"
                         @onclick="@ToggleDrawer">
                     <MudIcon Icon="@Icons.Material.Filled.Menu" Size="Size.Small" />
                 </button>

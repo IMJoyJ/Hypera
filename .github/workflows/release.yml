@@ -17,7 +17,7 @@ on:
         default: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   DOTNET_CLI_TELEMETRY_OPTOUT: "1"
@@ -40,11 +40,15 @@ jobs:
       - name: Resolve release metadata
         id: meta
         shell: bash
+        env:
+          INPUT_EVENT_NAME: ${{ github.event_name }}
+          INPUT_TAG: ${{ inputs.tag }}
+          INPUT_PRERELEASE: ${{ inputs.prerelease }}
         run: |
           set -euo pipefail
-          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
-            TAG="${{ inputs.tag }}"
-            PRE="${{ inputs.prerelease }}"
+          if [ "$INPUT_EVENT_NAME" = "workflow_dispatch" ]; then
+            TAG="$INPUT_TAG"
+            PRE="$INPUT_PRERELEASE"
           else
             TAG="${GITHUB_REF_NAME}"
             if [[ "$TAG" == *-* ]]; then
@@ -52,6 +56,16 @@ jobs:
             else
               PRE="false"
             fi
+          fi
+
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+(\.[0-9]+)?(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "ERROR: Invalid release tag format: $TAG" >&2
+            exit 1
+          fi
+
+          if [[ ! "$PRE" =~ ^(true|false)$ ]]; then
+            echo "ERROR: Invalid prerelease value: $PRE" >&2
+            exit 1
           fi
 
           RAW="${TAG#v}"
@@ -125,6 +139,9 @@ jobs:
     name: Build CLI (${{ matrix.rid }})
     needs: [prepare, verify-windows]
     runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
     strategy:
       fail-fast: false
       matrix:
@@ -165,6 +182,7 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Publish Hypera.Cli
+        shell: bash
         run: >-
           dotnet publish src/Hypera.Cli/Hypera.Cli.csproj
           -c Release
@@ -175,7 +193,7 @@ jobs:
           -p:EnableCompressionInSingleFile=true
           -p:DebugType=none
           -p:DebugSymbols=false
-          -p:Version=${{ needs.prepare.outputs.semver }}
+          "-p:Version=$RELEASE_SEMVER"
           -o publish/cli
 
       - name: Smoke test CLI binary (Windows)
@@ -184,7 +202,7 @@ jobs:
         run: |
           $out = & .\publish\cli\hypera.exe --version
           Write-Output "CLI version: $out"
-          if ($out -notmatch [regex]::Escape("${{ needs.prepare.outputs.semver }}")) {
+          if ($out -notmatch [regex]::Escape($env:RELEASE_SEMVER)) {
             throw "Unexpected CLI version output: $out"
           }
 
@@ -196,7 +214,7 @@ jobs:
           chmod +x publish/cli/hypera
           out=$(./publish/cli/hypera --version)
           echo "CLI version: $out"
-          echo "$out" | grep -F "${{ needs.prepare.outputs.semver }}"
+          echo "$out" | grep -F "$RELEASE_SEMVER"
 
       - name: Verify macOS Mach-O ad-hoc signature
         if: startsWith(matrix.rid, 'osx-')
@@ -209,7 +227,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/cli/
-          Compress-Archive -Path publish/cli/* -DestinationPath "dist/hypera-cli-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.zip" -Force
+          Compress-Archive -Path publish/cli/* -DestinationPath "dist/hypera-cli-$($env:RELEASE_TAG)-${{ matrix.rid }}.zip" -Force
 
       - name: Package archive (Unix)
         if: runner.os != 'Windows'
@@ -219,7 +237,7 @@ jobs:
           mkdir -p dist
           chmod +x publish/cli/hypera
           cp LICENSE THIRD-PARTY-NOTICES.txt README.md README.ja.md publish/cli/
-          tar -czf "dist/hypera-cli-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.tar.gz" -C publish/cli .
+          tar -czf "dist/hypera-cli-${RELEASE_TAG}-${{ matrix.rid }}.tar.gz" -C publish/cli .
 
       - name: Upload CLI artifact
         uses: actions/upload-artifact@v4
@@ -232,6 +250,9 @@ jobs:
     name: Build Standalone (win-x64)
     needs: [prepare, verify-windows]
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -244,6 +265,7 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Publish Hypera.Standalone
+        shell: pwsh
         run: >-
           dotnet publish src/Hypera.Standalone/Hypera.Standalone.csproj
           -c Release
@@ -254,7 +276,7 @@ jobs:
           -p:EnableCompressionInSingleFile=true
           -p:DebugType=none
           -p:DebugSymbols=false
-          -p:Version=${{ needs.prepare.outputs.semver }}
+          "-p:Version=$env:RELEASE_SEMVER"
           -o publish/standalone
 
       - name: Headless smoke test Standalone binary
@@ -280,7 +302,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/standalone/
-          Compress-Archive -Path publish/standalone/* -DestinationPath "dist/hypera-standalone-${{ needs.prepare.outputs.tag }}-win-x64.zip" -Force
+          Compress-Archive -Path publish/standalone/* -DestinationPath "dist/hypera-standalone-$($env:RELEASE_TAG)-win-x64.zip" -Force
 
       - name: Upload Standalone artifact
         uses: actions/upload-artifact@v4
@@ -293,6 +315,9 @@ jobs:
     name: Build Packager (win-x64)
     needs: [prepare, verify-windows]
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -305,6 +330,7 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Publish Hypera.Packager
+        shell: pwsh
         run: >-
           dotnet publish src/Hypera.Packager/Hypera.Packager.csproj
           -c Release
@@ -315,7 +341,7 @@ jobs:
           -p:EnableCompressionInSingleFile=true
           -p:DebugType=none
           -p:DebugSymbols=false
-          -p:Version=${{ needs.prepare.outputs.semver }}
+          "-p:Version=$env:RELEASE_SEMVER"
           -o publish/packager
 
       - name: Headless --cli-pack smoke test
@@ -374,7 +400,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/packager/
-          Compress-Archive -Path publish/packager/* -DestinationPath "dist/hypera-packager-${{ needs.prepare.outputs.tag }}-win-x64.zip" -Force
+          Compress-Archive -Path publish/packager/* -DestinationPath "dist/hypera-packager-$($env:RELEASE_TAG)-win-x64.zip" -Force
 
       - name: Upload Packager artifact
         uses: actions/upload-artifact@v4
@@ -387,6 +413,9 @@ jobs:
     name: Build Libretro (win-x64)
     needs: [prepare, verify-windows]
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -399,13 +428,14 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Publish Hypera.Libretro (NativeAOT win-x64)
+        shell: pwsh
         run: >-
           dotnet publish src/Hypera.Libretro/Hypera.Libretro.csproj
           -c Release
           -r win-x64
           -p:DebugType=none
           -p:DebugSymbols=false
-          -p:Version=${{ needs.prepare.outputs.semver }}
+          "-p:Version=$env:RELEASE_SEMVER"
           -o publish/libretro-raw
 
       - name: Stage RetroArch layout and smoke test C ABI
@@ -414,14 +444,14 @@ jobs:
           ./.github/scripts/stage-and-smoke-libretro.ps1
           -RawPublishDir publish/libretro-raw
           -StageDir publish/libretro
-          -ExpectedVersion "${{ needs.prepare.outputs.semver }}"
+          -ExpectedVersion "$env:RELEASE_SEMVER"
           -IncludeRootDocs
 
       - name: Package archive
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
-          Compress-Archive -Path publish/libretro/* -DestinationPath "dist/hypera-libretro-${{ needs.prepare.outputs.tag }}-win-x64.zip" -Force
+          Compress-Archive -Path publish/libretro/* -DestinationPath "dist/hypera-libretro-$($env:RELEASE_TAG)-win-x64.zip" -Force
 
       - name: Upload Libretro artifact
         uses: actions/upload-artifact@v4
@@ -434,6 +464,9 @@ jobs:
     name: Build Server (${{ matrix.rid }})
     needs: [prepare, verify-windows, build-wasm]
     runs-on: ${{ matrix.os }}
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
     strategy:
       fail-fast: false
       matrix:
@@ -462,6 +495,7 @@ jobs:
           dotnet-version: "10.0.x"
 
       - name: Publish Hypera.Server
+        shell: bash
         run: >-
           dotnet publish src/Hypera.Server/Hypera.Server.csproj
           -c Release
@@ -469,7 +503,7 @@ jobs:
           --self-contained true
           -p:DebugType=none
           -p:DebugSymbols=false
-          -p:Version=${{ needs.prepare.outputs.semver }}
+          "-p:Version=$RELEASE_SEMVER"
           -o publish/server
 
       - name: Verify macOS Mach-O ad-hoc signature
@@ -487,7 +521,7 @@ jobs:
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          $wasmZip = "wasm-bundles/hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip"
+          $wasmZip = "wasm-bundles/hypera-wasm-sdk-$($env:RELEASE_TAG).zip"
           $wasmDest = "publish/server/wasm-runtime"
           New-Item -ItemType Directory -Path $wasmDest -Force | Out-Null
           Expand-Archive -Path $wasmZip -DestinationPath $wasmDest -Force
@@ -503,7 +537,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          wasm_zip="wasm-bundles/hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip"
+          wasm_zip="wasm-bundles/hypera-wasm-sdk-${RELEASE_TAG}.zip"
           wasm_dest="publish/server/wasm-runtime"
           mkdir -p "$wasm_dest"
           unzip -q "$wasm_zip" -d "$wasm_dest"
@@ -521,7 +555,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/server/
-          Compress-Archive -Path publish/server/* -DestinationPath "dist/hypera-server-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.zip" -Force
+          Compress-Archive -Path publish/server/* -DestinationPath "dist/hypera-server-$($env:RELEASE_TAG)-${{ matrix.rid }}.zip" -Force
 
       - name: Package archive (Unix)
         if: runner.os != 'Windows'
@@ -531,7 +565,7 @@ jobs:
           mkdir -p dist
           chmod +x publish/server/Hypera.Server
           cp LICENSE THIRD-PARTY-NOTICES.txt README.md README.ja.md publish/server/
-          tar -czf "dist/hypera-server-${{ needs.prepare.outputs.tag }}-${{ matrix.rid }}.tar.gz" -C publish/server .
+          tar -czf "dist/hypera-server-${RELEASE_TAG}-${{ matrix.rid }}.tar.gz" -C publish/server .
 
       - name: Upload Server artifact
         uses: actions/upload-artifact@v4
@@ -544,6 +578,9 @@ jobs:
     name: Build MAUI (win-x64)
     needs: [prepare, verify-windows]
     runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -559,6 +596,7 @@ jobs:
         run: dotnet workload install maui-windows
 
       - name: Publish Hypera.Maui (Windows Unpackaged)
+        shell: pwsh
         run: >-
           dotnet publish src/Hypera.Maui/Hypera.Maui.csproj
           -p:MauiTargetFramework=net10.0-windows10.0.19041.0
@@ -570,8 +608,8 @@ jobs:
           -p:WindowsAppSDKSelfContained=true
           -p:DebugType=none
           -p:DebugSymbols=false
-          -p:Version=${{ needs.prepare.outputs.semver }}
-          -p:ApplicationDisplayVersion=${{ needs.prepare.outputs.semver }}
+          "-p:Version=$env:RELEASE_SEMVER"
+          "-p:ApplicationDisplayVersion=$env:RELEASE_SEMVER"
           -o publish/maui-win
 
       - name: Package archive
@@ -579,7 +617,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Path dist -Force | Out-Null
           Copy-Item LICENSE, THIRD-PARTY-NOTICES.txt, README.md, README.ja.md -Destination publish/maui-win/
-          Compress-Archive -Path publish/maui-win/* -DestinationPath "dist/hypera-maui-${{ needs.prepare.outputs.tag }}-win-x64.zip" -Force
+          Compress-Archive -Path publish/maui-win/* -DestinationPath "dist/hypera-maui-$($env:RELEASE_TAG)-win-x64.zip" -Force
 
       - name: Upload MAUI Windows artifact
         uses: actions/upload-artifact@v4
@@ -592,6 +630,9 @@ jobs:
     name: Build MAUI (Android APK)
     needs: [prepare, verify-windows]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -649,8 +690,8 @@ jobs:
             -c Release \
             -p:AndroidPackageFormat=apk \
             -p:AndroidSdkDirectory="$SDK_DIR" \
-            -p:Version="${{ needs.prepare.outputs.semver }}" \
-            -p:ApplicationDisplayVersion="${{ needs.prepare.outputs.semver }}" \
+            -p:Version="$RELEASE_SEMVER" \
+            -p:ApplicationDisplayVersion="$RELEASE_SEMVER" \
             "${EXTRA_ARGS[@]}" \
             -o publish/maui-android
 
@@ -663,7 +704,7 @@ jobs:
             ls -la publish/maui-android
             exit 1
           fi
-          cp "$SRC_APK" "dist/hypera-maui-${{ needs.prepare.outputs.tag }}-android.apk"
+          cp "$SRC_APK" "dist/hypera-maui-${RELEASE_TAG}-android.apk"
           ls -lh dist/
 
       - name: Upload MAUI Android artifact
@@ -677,6 +718,9 @@ jobs:
     name: Build WASM SDK & Offline PWA
     needs: [prepare, verify-windows]
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -692,17 +736,19 @@ jobs:
         run: dotnet workload install wasm-tools
 
       - name: Publish Hypera.Wasm (Headless Worker SDK)
+        shell: bash
         run: >-
           dotnet publish src/Hypera.Wasm/Hypera.Wasm.csproj
           -c Release
-          -p:Version=${{ needs.prepare.outputs.semver }}
+          "-p:Version=$RELEASE_SEMVER"
           -o publish/wasm-sdk
 
       - name: Publish Hypera.Web.Wasm (Blazor WASM Offline PWA)
+        shell: bash
         run: >-
           dotnet publish src/Hypera.Web.Wasm/Hypera.Web.Wasm.csproj
           -c Release
-          -p:Version=${{ needs.prepare.outputs.semver }}
+          "-p:Version=$RELEASE_SEMVER"
           -o publish/web-pwa
 
       - name: Package static web bundles
@@ -712,8 +758,8 @@ jobs:
           mkdir -p dist
           cp LICENSE THIRD-PARTY-NOTICES.txt README.md README.ja.md publish/wasm-sdk/wwwroot/
           cp LICENSE THIRD-PARTY-NOTICES.txt README.md README.ja.md publish/web-pwa/wwwroot/
-          (cd publish/wasm-sdk/wwwroot && zip -qr "../../../dist/hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip" .)
-          (cd publish/web-pwa/wwwroot && zip -qr "../../../dist/hypera-web-pwa-${{ needs.prepare.outputs.tag }}.zip" .)
+          (cd publish/wasm-sdk/wwwroot && zip -qr "../../../dist/hypera-wasm-sdk-${RELEASE_TAG}.zip" .)
+          (cd publish/web-pwa/wwwroot && zip -qr "../../../dist/hypera-web-pwa-${RELEASE_TAG}.zip" .)
           ls -lh dist/
 
       - name: Upload WASM artifacts
@@ -725,6 +771,8 @@ jobs:
 
   publish-release:
     name: Create GitHub Release
+    permissions:
+      contents: write
     needs:
       - prepare
       - build-cli
@@ -736,6 +784,9 @@ jobs:
       - build-maui-android
       - build-wasm
     runs-on: ubuntu-latest
+    env:
+      RELEASE_TAG: ${{ needs.prepare.outputs.tag }}
+      RELEASE_SEMVER: ${{ needs.prepare.outputs.semver }}
     steps:
       - name: Download all release artifacts
         uses: actions/download-artifact@v4
@@ -752,22 +803,22 @@ jobs:
           cat SHA256SUMS.txt
           cd ..
 
-          cat <<'EOF' > release-notes.md
-          ## Hypera ${{ needs.prepare.outputs.tag }}
+          python3 -c 'import os, sys; sys.stdout.write(sys.stdin.read().replace("__RELEASE_TAG__", os.environ["RELEASE_TAG"]))' <<'EOF' > release-notes.md
+          ## Hypera __RELEASE_TAG__
 
           > **中立发布声明 / 中立配布に関する注意**
           > 本 Release 仅包含中立的 Hypera 静态编译器、打包工具、独立桌面/移动/终端/Libretro 执行器与 Web 托管服务端，**不包含任何第三方游戏脚本或游戏资源**。
           > 本リリースには中立なコンパイラ・パッケージャ・各種実行クライアント（Libretro コアを含む）および Web ホストサーバーのみが含まれており、**特定のゲームスクリプトやゲームアセットは一切同梱されていません。**
 
           ### 发布产物 / 配布バイナリ一覧
-          - **Standalone 桌面执行器 (Windows x64)**: `hypera-standalone-${{ needs.prepare.outputs.tag }}-win-x64.zip`（单文件自包含，支持直接加载 `.hep`/`.heb`/`.zip`/目录与 `HYPRBNDL` 封装）
-          - **HEP 打包工具 / パッケージャ (Windows x64)**: `hypera-packager-${{ needs.prepare.outputs.tag }}-win-x64.zip`（单文件自包含 WPF 桌面打包器，支持拖拽目录 / `%1` 自动编译打包与无头 `--cli-pack`）
-          - **Libretro 核心 / コア (RetroArch, Windows x64, NativeAOT)**: `hypera-libretro-${{ needs.prepare.outputs.tag }}-win-x64.zip`（解压至 RetroArch 根目录即用，含 `cores/hypera_libretro.dll`、`cores/hypera/` 伴生库、`info/hypera_libretro.info` 与禁用回溯覆盖配置 `config/Hypera/Hypera.cfg`）
-          - **CLI 编译器与工具链**: `hypera-cli-${{ needs.prepare.outputs.tag }}-{win-x64,win-arm64,linux-x64,linux-arm64,osx-arm64,osx-x64}.{zip,tar.gz}`
-          - **多用户 Web 托管服务端**: `hypera-server-${{ needs.prepare.outputs.tag }}-{win-x64,linux-x64,linux-arm64,osx-arm64}.{zip,tar.gz}`（内置 `wasm-runtime/`，开箱支持客户端 WASM HTTP Range 流式挂载 `.hep` 与云存档增量同步，同时保留服务端渲染模式）
-          - **MAUI 跨平台客户端**: `hypera-maui-${{ needs.prepare.outputs.tag }}-win-x64.zip`、`hypera-maui-${{ needs.prepare.outputs.tag }}-android.apk`
-          - **WebAssembly Headless Worker SDK**: `hypera-wasm-sdk-${{ needs.prepare.outputs.tag }}.zip`（`@hypera/wasm` ES Module SDK + `.d.ts` + Dedicated Worker 运行时，支持 OPFS/File/HTTP Range 分页流式挂载 `.hep` 与按需懒加载 `.hime` 词库）
-          - **WebAssembly 离线 PWA 客户端**: `hypera-web-pwa-${{ needs.prepare.outputs.tag }}.zip`（纯静态部署，复用统一 `Hypera.Web.UI`、浏览器内编译/运行、OPFS/IndexedDB 离线存储与按需懒加载 `.hime` 词库）
+          - **Standalone 桌面执行器 (Windows x64)**: `hypera-standalone-__RELEASE_TAG__-win-x64.zip`（单文件自包含，支持直接加载 `.hep`/`.heb`/`.zip`/目录与 `HYPRBNDL` 封装）
+          - **HEP 打包工具 / パッケージャ (Windows x64)**: `hypera-packager-__RELEASE_TAG__-win-x64.zip`（单文件自包含 WPF 桌面打包器，支持拖拽目录 / `%1` 自动编译打包与无头 `--cli-pack`）
+          - **Libretro 核心 / コア (RetroArch, Windows x64, NativeAOT)**: `hypera-libretro-__RELEASE_TAG__-win-x64.zip`（解压至 RetroArch 根目录即用，含 `cores/hypera_libretro.dll`、`cores/hypera/` 伴生库、`info/hypera_libretro.info` 与禁用回溯覆盖配置 `config/Hypera/Hypera.cfg`）
+          - **CLI 编译器与工具链**: `hypera-cli-__RELEASE_TAG__-{win-x64,win-arm64,linux-x64,linux-arm64,osx-arm64,osx-x64}.{zip,tar.gz}`
+          - **多用户 Web 托管服务端**: `hypera-server-__RELEASE_TAG__-{win-x64,linux-x64,linux-arm64,osx-arm64}.{zip,tar.gz}`（内置 `wasm-runtime/`，开箱支持客户端 WASM HTTP Range 流式挂载 `.hep` 与云存档增量同步，同时保留服务端渲染模式）
+          - **MAUI 跨平台客户端**: `hypera-maui-__RELEASE_TAG__-win-x64.zip`、`hypera-maui-__RELEASE_TAG__-android.apk`
+          - **WebAssembly Headless Worker SDK**: `hypera-wasm-sdk-__RELEASE_TAG__.zip`（`@hypera/wasm` ES Module SDK + `.d.ts` + Dedicated Worker 运行时，支持 OPFS/File/HTTP Range 分页流式挂载 `.hep` 与按需懒加载 `.hime` 词库）
+          - **WebAssembly 离线 PWA 客户端**: `hypera-web-pwa-__RELEASE_TAG__.zip`（纯静态部署，复用统一 `Hypera.Web.UI`、浏览器内编译/运行、OPFS/IndexedDB 离线存储与按需懒加载 `.hime` 词库）
           - **校验和 / チェックサム**: `SHA256SUMS.txt`
 
           ### 许可证 / ライセンス

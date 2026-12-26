@@ -460,6 +460,7 @@
   "plugins.savedToast": "已保存插件配置。",
   "plugins.diagnosticsSection": "诊断与信任记录",
   "plugins.bindingReportSection": "绑定与覆写报告",
+  "common.actions": "操作",
   "a11y.moveUp": "上移",
   "a11y.moveDown": "下移",
   "a11y.remove": "移除",

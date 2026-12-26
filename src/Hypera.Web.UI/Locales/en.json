@@ -460,6 +460,7 @@
   "plugins.savedToast": "Plugin settings saved.",
   "plugins.diagnosticsSection": "Diagnostics & Trust Notes",
   "plugins.bindingReportSection": "Binding & Wrap Report",
+  "common.actions": "Actions",
   "a11y.moveUp": "Move up",
   "a11y.moveDown": "Move down",
   "a11y.remove": "Remove",
