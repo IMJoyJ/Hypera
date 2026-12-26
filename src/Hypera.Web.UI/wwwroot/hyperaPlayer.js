@@ -595,6 +595,12 @@
             } catch (_) {
                 // Ignore DOM access errors
             }
+        },
+
+        submitForm(formEl) {
+            if (formEl && typeof formEl.submit === "function") {
+                formEl.submit();
+            }
         }
     };
 })();

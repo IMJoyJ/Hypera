@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Net;
+using System.Threading.RateLimiting;
 using Hypera.Localization;
 using Hypera.Platform;
 using Hypera.Platform.Domain;
@@ -11,6 +14,7 @@ using Hypera.Web.UI.Services;
 using Microsoft.AspNetCore.Authentication.Cookies;
 using Microsoft.AspNetCore.Components.Authorization;
 using Microsoft.AspNetCore.Http.Features;
+using Microsoft.AspNetCore.HttpOverrides;
 using Microsoft.AspNetCore.StaticFiles;
 using Microsoft.Extensions.FileProviders;
 
@@ -155,6 +159,153 @@ builder.Services.AddAuthentication(CookieAuthenticationDefaults.AuthenticationSc
     });
 
 builder.Services.AddAuthorization();
+
+builder.Services.Configure<ForwardedHeadersOptions>(options =>
+{
+    IConfigurationSection forwardedSection = builder.Configuration.GetSection("Hypera:ForwardedHeaders");
+    bool? explicitEnabled = forwardedSection.GetValue<bool?>("Enabled");
+    string[]? knownProxies = forwardedSection.GetSection("KnownProxies").Get<string[]>();
+    string[]? knownNetworks = forwardedSection.GetSection("KnownNetworks").Get<string[]>();
+    bool hasExplicitProxiesOrNetworks =
+        (knownProxies is { Length: > 0 }) || (knownNetworks is { Length: > 0 });
+
+    if (explicitEnabled == false || (explicitEnabled is null && !hasExplicitProxiesOrNetworks))
+    {
+        options.ForwardedHeaders = ForwardedHeaders.None;
+        return;
+    }
+
+    if (hasExplicitProxiesOrNetworks)
+    {
+        var parsedProxies = new List<IPAddress>();
+        if (knownProxies is not null)
+        {
+            foreach (string entry in knownProxies)
+            {
+                if (IPAddress.TryParse(entry?.Trim(), out IPAddress? proxyIp))
+                {
+                    parsedProxies.Add(proxyIp);
+                }
+            }
+        }
+
+        var parsedNetworks = new List<System.Net.IPNetwork>();
+        if (knownNetworks is not null)
+        {
+            foreach (string entry in knownNetworks)
+            {
+                if (System.Net.IPNetwork.TryParse(entry?.Trim(), out System.Net.IPNetwork network))
+                {
+                    parsedNetworks.Add(network);
+                }
+            }
+        }
+
+        if (parsedProxies.Count == 0 && parsedNetworks.Count == 0)
+        {
+            options.ForwardedHeaders = ForwardedHeaders.None;
+            return;
+        }
+
+        options.KnownProxies.Clear();
+        options.KnownIPNetworks.Clear();
+
+        foreach (IPAddress proxyIp in parsedProxies)
+        {
+            options.KnownProxies.Add(proxyIp);
+        }
+
+        foreach (System.Net.IPNetwork network in parsedNetworks)
+        {
+            options.KnownIPNetworks.Add(network);
+        }
+    }
+
+    options.ForwardedHeaders = ForwardedHeaders.XForwardedFor | ForwardedHeaders.XForwardedProto;
+    options.ForwardLimit = Math.Clamp(forwardedSection.GetValue("ForwardLimit", 1), 1, 16);
+});
+
+builder.Services.AddRateLimiter(options =>
+{
+    options.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+    options.OnRejected = async (context, cancellationToken) =>
+    {
+        if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out TimeSpan retryAfter))
+        {
+            context.HttpContext.Response.Headers.RetryAfter =
+                Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(CultureInfo.InvariantCulture);
+        }
+
+        HttpRequest request = context.HttpContext.Request;
+        bool wantsJson = AuthEndpoints.WantsJsonResponse(request);
+        string? formPagePath = null;
+        if (!wantsJson)
+        {
+            if (request.Path.Equals("/api/auth/login", StringComparison.OrdinalIgnoreCase))
+            {
+                formPagePath = "/login";
+            }
+            else if (request.Path.Equals("/api/auth/register", StringComparison.OrdinalIgnoreCase))
+            {
+                formPagePath = "/register";
+            }
+        }
+
+        if (formPagePath is not null)
+        {
+            string? rawReturnUrl = null;
+            if (request.HasFormContentType)
+            {
+                try
+                {
+                    IFormCollection form = await request.ReadFormAsync(cancellationToken);
+                    rawReturnUrl = form["returnUrl"].FirstOrDefault();
+                }
+                catch (InvalidDataException)
+                {
+                }
+                catch (BadHttpRequestException)
+                {
+                }
+            }
+
+            rawReturnUrl ??= request.Query["returnUrl"].FirstOrDefault();
+            string sanitizedReturnUrl = AuthClaimsFactory.SanitizeLocalReturnUrl(rawReturnUrl, "/");
+            string redirectUrl = AuthEndpoints.BuildAuthErrorRedirectUrl(formPagePath, "rate_limited", sanitizedReturnUrl);
+            context.HttpContext.Response.Redirect(redirectUrl, permanent: false);
+            return;
+        }
+
+        context.HttpContext.Response.StatusCode = StatusCodes.Status429TooManyRequests;
+        await context.HttpContext.Response.WriteAsJsonAsync(new
+        {
+            succeeded = false,
+            errorCode = "rate_limited",
+        }, cancellationToken);
+    };
+
+    options.AddPolicy(AuthEndpoints.AuthRateLimitPolicyName, httpContext =>
+    {
+        IConfiguration config = httpContext.RequestServices.GetRequiredService<IConfiguration>();
+        int permitLimit = Math.Clamp(config.GetValue("Hypera:AuthRateLimitPermitLimit", 10), 1, 10_000);
+        int windowSeconds = Math.Clamp(config.GetValue("Hypera:AuthRateLimitWindowSeconds", 60), 1, 3600);
+        IPAddress? remoteIp = httpContext.Connection.RemoteIpAddress;
+        if (remoteIp is { IsIPv4MappedToIPv6: true })
+        {
+            remoteIp = remoteIp.MapToIPv4();
+        }
+
+        string partitionKey = remoteIp?.ToString() ?? "unknown";
+        return RateLimitPartition.GetFixedWindowLimiter(partitionKey, _ => new FixedWindowRateLimiterOptions
+        {
+            PermitLimit = permitLimit,
+            Window = TimeSpan.FromSeconds(windowSeconds),
+            QueueProcessingOrder = QueueProcessingOrder.OldestFirst,
+            QueueLimit = 0,
+            AutoReplenishment = true,
+        });
+    });
+});
 builder.Services.AddCascadingAuthenticationState();
 builder.Services.AddScoped<AuthenticationStateProvider, HyperaRevalidatingAuthenticationStateProvider>();
 
@@ -230,6 +381,8 @@ if (wasmHostOptions.IsAvailable && !string.IsNullOrWhiteSpace(wasmHostOptions.Ru
     }
 }
 
+app.UseForwardedHeaders();
+app.UseRateLimiter();
 app.UseAuthentication();
 app.UseAuthorization();
 app.UseAntiforgery();
