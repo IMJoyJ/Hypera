@@ -48,10 +48,13 @@ public partial class PlayStage
 
     private const string ScreenFilterStorageKey = "hypera.displayFilter";
 
+    private const string SideDrawerTrapId = "play-side-drawer";
     private bool _savesDrawerOpen;
     private bool _devToolsDrawerOpen;
     private bool _replayDrawerOpen;
     private bool _pluginsDrawerOpen;
+    private bool _sideDrawerTrapActive;
+    private ElementReference _sideDrawerRef;
     private Hypera.Runtime.Replay.ReplayMode _replayMode = Hypera.Runtime.Replay.ReplayMode.Idle;
     private ScreenFilterPreset _screenFilterPreset = ScreenFilterPreset.None;
     private bool _screenFilterLoaded;
@@ -359,6 +362,7 @@ public partial class PlayStage
         }
 
         await EnsureSaveStatesInitializedAfterRenderAsync();
+        await SyncSideDrawerFocusTrapAsync();
         await SyncUnifiedInputAfterRenderAsync();
 
         if (!_loading && _renderState is not null && !_disposed)
@@ -396,6 +400,26 @@ public partial class PlayStage
             {
                 // Ignore ack errors if session was already evicted or disposed
             }
+        }
+    }
+
+    private async Task SyncSideDrawerFocusTrapAsync()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        bool shouldTrap = HasOpenDrawer;
+        if (shouldTrap && !_sideDrawerTrapActive && _sideDrawerRef.Context is not null && _selfRef is not null)
+        {
+            _sideDrawerTrapActive = true;
+            await TryJsVoidAsync("hyperaFocus.activateTrap", SideDrawerTrapId, _sideDrawerRef, _selfRef, nameof(OnEscapeShortcutAsync));
+        }
+        else if (!shouldTrap && _sideDrawerTrapActive)
+        {
+            _sideDrawerTrapActive = false;
+            await TryJsVoidAsync("hyperaFocus.deactivateTrap", SideDrawerTrapId, true);
         }
     }
 
@@ -481,6 +505,12 @@ public partial class PlayStage
 
         await DisposeUnifiedInputAsync();
         await DisposeSaveStatesAsync();
+        if (_sideDrawerTrapActive)
+        {
+            _sideDrawerTrapActive = false;
+            await TryJsVoidAsync("hyperaFocus.deactivateTrap", SideDrawerTrapId, false);
+        }
+
         await TryJsVoidAsync("hyperaPlayer.unregisterPlayKeyAndFullscreenHooks");
         await TryJsVoidAsync("hyperaPlayer.detachStageScaler", _wrapperRef);
         await TryJsVoidAsync("hyperaPlayer.stopAllAudio");

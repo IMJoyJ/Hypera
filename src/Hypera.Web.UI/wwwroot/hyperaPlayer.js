@@ -306,6 +306,9 @@
             };
 
             const onDrawerEscape = (ev) => {
+                if (ev.defaultPrevented) {
+                    return;
+                }
                 if (ev.key === "Escape" &&
                     !document.querySelector(".mud-dialog-container .mud-dialog") &&
                     document.querySelector(".hypera-side-drawer")) {

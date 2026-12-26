@@ -766,7 +766,7 @@
             return false;
         }
         if (typeof target.closest === "function") {
-            if (target.closest(".mud-dialog, .mud-drawer-open, .mud-popover-open, .hypera-side-drawer, .hypera-mobile-drawer, .hypera-input-settings-root")) {
+            if (target.closest(".mud-dialog, .mud-drawer-open, .mud-popover-open, .hypera-side-drawer, .hypera-mobile-drawer, .hypera-input-settings-root, .hypera-play-topbar, .hypera-fs-overlay, .hypera-play-banner, .hypera-scrollback-pill, .hypera-inputbar-icon-btn")) {
                 return true;
             }
             const editable = target.closest("input, textarea, select, [contenteditable='true']");
@@ -1520,9 +1520,78 @@
                 }
             }
 
-            // Priority 5 (also runs if OSK somehow open during wait): Physical first key closes OSK and is SWALLOWED!
+            // Priority 5: Keyboard operation while OSK is open.
+            // Tab moves freely across input bar and OSK regions without closing or preventing default.
+            // Escape closes the OSK and restores focus to the OSK toggle button (or input box).
+            // Arrow keys, Home/End, Enter, and Space operate the open OSK instead of dismissing it.
             if (s.state.oskOpen) {
-                if (matchesKb("CancelOrSkip", ev, code) || (code === "Escape" && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey)) {
+                if (code === "Tab") {
+                    return;
+                }
+
+                if (code === "Escape" && !ev.ctrlKey && !ev.altKey && !ev.metaKey && !ev.shiftKey) {
+                    s.keyboardCancelConsumedByUi = true;
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    setLastDevice("KeyboardMouse");
+                    s.state.oskOpen = false;
+                    invoke("OnCloseOskAsync", true);
+                    const toggleBtn = document.querySelector(".hypera-inputbar-osk-toggle");
+                    if (toggleBtn && typeof toggleBtn.focus === "function") {
+                        try {
+                            toggleBtn.focus({ preventScroll: true });
+                        } catch (_) {
+                            toggleBtn.focus();
+                        }
+                    } else if (isValueInputPrompt() && !s.state.isButtonOnly) {
+                        setSceneFocus("InputBox", null, true);
+                    } else {
+                        updateOverlays();
+                    }
+                    return;
+                }
+
+                const activeEl = document.activeElement;
+                const inOsk = !!(
+                    (ev.target && typeof ev.target.closest === "function" && ev.target.closest(".hypera-osk-overlay")) ||
+                    (activeEl && typeof activeEl.closest === "function" && activeEl.closest(".hypera-osk-overlay"))
+                );
+                const isNavKey = code === "ArrowUp" || code === "ArrowDown" || code === "ArrowLeft" || code === "ArrowRight" || code === "Home" || code === "End";
+                const isActivateKey = code === "Enter" || code === "NumpadEnter" || code === "Space";
+
+                if (inOsk) {
+                    if (isNavKey) {
+                        // Prevent page scroll while allowing OskOverlay's roving-tabindex @onkeydown to run
+                        ev.preventDefault();
+                    }
+                    return;
+                }
+
+                if (inInputEl) {
+                    if (isNavKey || isActivateKey) {
+                        return;
+                    }
+                }
+
+                if (isNavKey || isActivateKey) {
+                    ev.preventDefault();
+                    ev.stopPropagation();
+                    setLastDevice("KeyboardMouse");
+                    if (code === "ArrowUp") {
+                        invoke("OnOskCommandAsync", "move", "up");
+                    } else if (code === "ArrowDown") {
+                        invoke("OnOskCommandAsync", "move", "down");
+                    } else if (code === "ArrowLeft") {
+                        invoke("OnOskCommandAsync", "move", "left");
+                    } else if (code === "ArrowRight") {
+                        invoke("OnOskCommandAsync", "move", "right");
+                    } else if (isActivateKey && !ev.repeat) {
+                        invoke("OnOskCommandAsync", "activate", "");
+                    }
+                    return;
+                }
+
+                if (matchesKb("CancelOrSkip", ev, code)) {
                     s.keyboardCancelConsumedByUi = true;
                 }
                 ev.preventDefault();
@@ -1535,6 +1604,14 @@
                     updateOverlays();
                 }
                 invoke("OnCloseOskAsync", true);
+                return;
+            }
+
+            // When a semantic stage button has DOM keyboard focus, let its own Enter/Space handler activate it
+            if ((code === "Enter" || code === "NumpadEnter" || code === "Space") &&
+                !ev.ctrlKey && !ev.altKey && !ev.metaKey &&
+                ev.target && typeof ev.target.closest === "function" &&
+                ev.target.closest('[role="button"].hypera-op-button, [role="button"].hypera-op-shape-interactive')) {
                 return;
             }
 

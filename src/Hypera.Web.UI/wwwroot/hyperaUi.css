@@ -45,6 +45,11 @@
     --hypera-osk-key-action: #232E3D;
     --hypera-osk-key-border: rgba(142, 157, 174, 0.22);
     --hypera-osk-text: #E8EEF5;
+
+    /* High-contrast two-color :focus-visible ring tokens (Dark) */
+    --hypera-focus-ring: #36D8C6;
+    --hypera-focus-halo: #0B0E12;
+    --hypera-focus-shadow: 0 0 0 2px var(--hypera-focus-halo), 0 0 0 4px var(--hypera-focus-ring);
 }
 
 html[data-theme="light"] {
@@ -73,6 +78,11 @@ html[data-theme="light"] {
     --hypera-osk-key-border: rgba(74, 89, 104, 0.22);
     --hypera-osk-text: #0F1720;
 
+    /* High-contrast two-color :focus-visible ring tokens (Light) */
+    --hypera-focus-ring: #0B5D57;
+    --hypera-focus-halo: #FFFFFF;
+    --hypera-focus-shadow: 0 0 0 2px var(--hypera-focus-halo), 0 0 0 4px var(--hypera-focus-ring);
+
     /* Immediate Light-mode MudBlazor token sync (prevents SSR dark-button flash before SignalR hydrates) */
     --mud-palette-primary: #0F766E;
     --mud-palette-primary-darken: #0B5D57;
@@ -97,9 +107,57 @@ html[data-theme="light"] textarea::placeholder {
     opacity: 0.78 !important;
 }
 
-/* Suppress programmatic FocusOnNavigate outline ring on page headings */
-h1:focus {
+/* Suppress programmatic FocusOnNavigate outline ring while preserving keyboard :focus-visible */
+h1:focus:not(:focus-visible) {
     outline: none;
+}
+
+/* Reusable high-contrast two-color :focus-visible indicators across dark & light themes */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+summary:focus-visible,
+[tabindex]:not([tabindex="-1"]):focus-visible,
+[role="button"]:focus-visible,
+[role="tab"]:focus-visible,
+.mud-button-root:focus-visible,
+.mud-icon-button:focus-visible,
+.hypera-nav-icon-btn:focus-visible,
+.hypera-nav-link:focus-visible,
+.hypera-mobile-drawer-link:focus-visible,
+.hypera-inputbar-icon-btn:focus-visible,
+.hypera-osk-tab:focus-visible,
+.hypera-osk-close:focus-visible,
+.hypera-osk-page-btn:focus-visible,
+.hypera-osk-cand:focus-visible,
+.hypera-osk-key:focus-visible,
+.hypera-scrollback-pill:focus-visible {
+    outline: 2px solid var(--hypera-focus-ring);
+    outline-offset: 2px;
+    box-shadow: var(--hypera-focus-shadow);
+}
+
+.hypera-mobile-drawer:focus:not(:focus-visible),
+.hypera-side-drawer:focus:not(:focus-visible) {
+    outline: none;
+}
+
+.hypera-op-button:focus-visible,
+.hypera-op-shape-interactive:focus-visible {
+    outline: 2px solid var(--hypera-focus-ring);
+    outline-offset: 0;
+    box-shadow: 0 0 0 1px var(--hypera-focus-halo), 0 0 0 3px var(--hypera-focus-ring);
+}
+
+.hypera-op-button:focus-visible {
+    color: var(--hypera-focus-color, currentColor) !important;
+    background-color: rgba(42, 157, 143, 0.26);
+}
+
+.hypera-op-shape-interactive:focus-visible {
+    background-color: var(--hypera-focus-color, currentColor) !important;
 }
 
 html,
@@ -1435,7 +1493,6 @@ body {
     -webkit-user-select: text;
     cursor: default;
     box-sizing: border-box;
-    outline: none;
     isolation: isolate;
     transform: scale(var(--hypera-stage-scale, 1));
     transform-origin: top left;
@@ -1446,6 +1503,16 @@ body {
     font-kerning: auto;
     text-autospace: no-autospace;
     text-transform: none;
+}
+
+.hypera-stage:focus:not(:focus-visible) {
+    outline: none;
+}
+
+.hypera-stage:focus-visible {
+    outline: 2px solid var(--hypera-focus-ring);
+    outline-offset: -2px;
+    box-shadow: inset 0 0 0 2px var(--hypera-focus-halo), inset 0 0 0 4px var(--hypera-focus-ring);
 }
 
 /* Dedicated Bottom Command Deck */
@@ -1497,15 +1564,22 @@ body {
     color: var(--hypera-text);
     font-family: var(--hypera-font-sans);
     font-size: var(--hypera-text-body);
-    outline: none;
     box-sizing: border-box;
     transition: border-color var(--hypera-dur-fast) var(--hypera-ease),
         box-shadow var(--hypera-dur-fast) var(--hypera-ease);
 }
 
-.hypera-play-input:focus {
+.hypera-play-input:focus:not(:focus-visible) {
+    outline: none;
     border-color: var(--hypera-accent);
     box-shadow: 0 0 0 2px var(--hypera-accent-soft);
+}
+
+.hypera-play-input:focus-visible {
+    outline: 2px solid var(--hypera-focus-ring);
+    outline-offset: 1px;
+    border-color: var(--hypera-accent);
+    box-shadow: var(--hypera-focus-shadow);
 }
 
 .hypera-play-input:disabled {

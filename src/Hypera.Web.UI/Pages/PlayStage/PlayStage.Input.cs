@@ -201,6 +201,58 @@ public partial class PlayStage
         }
     }
 
+    private string GetStageButtonAriaLabel(StageRenderItem item)
+    {
+        if (!string.IsNullOrWhiteSpace(item.Tooltip))
+        {
+            return item.Tooltip.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.Text))
+        {
+            return item.Text.Trim();
+        }
+
+        if (item.Button is { IsButton: true } btn)
+        {
+            if (!string.IsNullOrWhiteSpace(btn.Title))
+            {
+                return btn.Title.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(btn.StringValue))
+            {
+                return btn.StringValue.Trim();
+            }
+
+            if (btn.IsInteger)
+            {
+                return btn.IntValue.ToString(CultureInfo.InvariantCulture);
+            }
+        }
+
+        return Ui.T("player.continue");
+    }
+
+    private async Task OnButtonKeyDownAsync(StageRenderItem item, KeyboardEventArgs e)
+    {
+        if (e.CtrlKey || e.AltKey || e.MetaKey)
+        {
+            return;
+        }
+
+        if (e.Key is not ("Enter" or " " or "Spacebar"))
+        {
+            return;
+        }
+
+        await ActivateStageButtonAtLogicalPointAsync(
+            item,
+            (int)Math.Round(item.X + (item.Width * 0.5f)),
+            (int)Math.Round(item.Y + (item.Height * 0.5f)),
+            mouseBtn: 1);
+    }
+
     private async Task OnButtonClickAsync(StageRenderItem item, MouseEventArgs e)
     {
         if (_busy || _renderState?.PendingInput is not { } pending || !Ui.IsAuthenticated)
@@ -210,6 +262,16 @@ public partial class PlayStage
 
         LogicalCoordsResult coords = await MapClickCoordsAsync(e);
         if (coords.HasSelection)
+        {
+            return;
+        }
+
+        await ActivateStageButtonAtLogicalPointAsync(item, coords.X, coords.Y, MapMouseButton(e.Button));
+    }
+
+    private async Task ActivateStageButtonAtLogicalPointAsync(StageRenderItem item, int logicalX, int logicalY, int mouseBtn)
+    {
+        if (_busy || _renderState?.PendingInput is not { } pending || !Ui.IsAuthenticated)
         {
             return;
         }
@@ -224,14 +286,13 @@ public partial class PlayStage
         {
             Guid sid = _renderState.Summary.SessionId;
             Guid uid = Ui.CurrentUser!.Id;
-            int mouseBtn = MapMouseButton(e.Button);
             EnsureFrameSubscription(sid);
 
             SessionHitTestActionResult hitResult = await SessionManager.HitTestAndClickAsync(
                 sid,
                 uid,
-                coords.X,
-                coords.Y,
+                logicalX,
+                logicalY,
                 mouseBtn,
                 submitIfInteractive: true);
 

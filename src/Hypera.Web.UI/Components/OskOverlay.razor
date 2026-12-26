@@ -1,12 +1,25 @@
 @using System.Globalization
+@using Microsoft.AspNetCore.Components.Web
+@using Microsoft.JSInterop
 @inject UiSessionState Ui
+@inject IJSRuntime Js
 
 @if (Session.IsOpen)
 {
-    IReadOnlyList<OskTabDescriptor> tabs = Session.GetTabs();
+    List<OskTabDescriptor> visibleTabs = Session.GetTabs()
+        .Where(t => t.Enabled || t.Tab != OskTab.Presets)
+        .ToList();
     IReadOnlyList<IReadOnlyList<OskKey>> rows = Session.GetCurrentRows();
+    int activeGridRow = rows.Count > 0 ? Math.Clamp(Session.Row, 0, rows.Count - 1) : 0;
+    int activeGridCol = rows.Count > 0 && rows[activeGridRow].Count > 0
+        ? Math.Clamp(Session.Col, 0, rows[activeGridRow].Count - 1)
+        : 0;
+    int activeCandIdx = Session.Candidates.Count > 0
+        ? Math.Clamp(Session.InCandidateBar ? Session.CandidateIndex : _lastCandidateIndex, 0, Session.Candidates.Count - 1)
+        : 0;
 
     <div class="hypera-osk-overlay"
+         @ref="_overlayRef"
          role="region"
          aria-label="@Ui.T("settings.input.osk.title")"
          @onclick:stopPropagation="true"
@@ -16,23 +29,19 @@
 
         @* Top bar: Tabs + Close *@
         <div class="hypera-osk-header">
-            <div class="hypera-osk-tabs" role="tablist">
-                @foreach (OskTabDescriptor tab in tabs)
+            <div class="hypera-osk-tabs" role="tablist" aria-label="@Ui.T("settings.input.osk.title")">
+                @foreach (OskTabDescriptor tab in visibleTabs)
                 {
-                    if (!tab.Enabled && tab.Tab == OskTab.Presets)
-                    {
-                        continue;
-                    }
-
                     bool isActive = tab.Tab == Session.ActiveTab;
                     OskTab capturedTab = tab.Tab;
                     <button type="button"
-                            tabindex="-1"
+                            tabindex="@(isActive ? 0 : -1)"
                             role="tab"
                             aria-selected="@isActive"
                             class="@(isActive ? "hypera-osk-tab hypera-osk-tab-active" : "hypera-osk-tab")"
                             @onmousedown:preventDefault="true"
-                            @onclick="@(() => OnTabSelected.InvokeAsync(capturedTab))">
+                            @onclick="@(() => OnTabSelected.InvokeAsync(capturedTab))"
+                            @onkeydown="@(e => OnTabKeyDownAsync(e, capturedTab, visibleTabs))">
                         @GetTabLabel(tab)
                     </button>
                 }
@@ -41,8 +50,9 @@
             @if (Session.ActiveTab == OskTab.Hiragana)
             {
                 <button type="button"
-                        tabindex="-1"
                         class="@(Session.RomajiMode ? "hypera-osk-tab hypera-osk-tab-toggle-on" : "hypera-osk-tab")"
+                        aria-label="@Ui.T("settings.input.osk.romajiToggle")"
+                        aria-pressed="@Session.RomajiMode"
                         title="@Ui.T("settings.input.osk.romajiToggle")"
                         @onmousedown:preventDefault="true"
                         @onclick="@(() => OnToggleRomaji.InvokeAsync())">
@@ -51,8 +61,8 @@
             }
 
             <button type="button"
-                    tabindex="-1"
                     class="hypera-osk-close"
+                    aria-label="@Ui.T("settings.input.osk.close")"
                     title="@Ui.T("settings.input.osk.close")"
                     @onmousedown:preventDefault="true"
                     @onclick="@(() => OnCloseRequested.InvokeAsync())">
@@ -79,9 +89,9 @@
                     @if (Session.Candidates.Count > 0)
                     {
                         <button type="button"
-                                tabindex="-1"
                                 class="hypera-osk-page-btn"
                                 disabled="@(Session.CandidatePageCount <= 1)"
+                                aria-label="@Ui.T("settings.input.osk.prevPage")"
                                 title="@Ui.T("settings.input.osk.prevPage")"
                                 @onmousedown:preventDefault="true"
                                 @onclick="@(() => OnPrevCandidatePage.InvokeAsync())">
@@ -92,19 +102,21 @@
                         {
                             int idx = i;
                             bool focused = Session.InCandidateBar && idx == Session.CandidateIndex;
+                            bool isTabStop = idx == activeCandIdx;
                             <button type="button"
-                                    tabindex="-1"
+                                    tabindex="@(isTabStop ? 0 : -1)"
                                     class="@(focused ? "hypera-osk-cand hypera-osk-focused" : "hypera-osk-cand")"
                                     @onmousedown:preventDefault="true"
-                                    @onclick="@(() => OnCandidateSelected.InvokeAsync(idx))">
+                                    @onclick="@(() => OnCandidateSelected.InvokeAsync(idx))"
+                                    @onkeydown="@(e => OnCandidateKeyDown(e, idx))">
                                 @Session.Candidates[idx]
                             </button>
                         }
 
                         <button type="button"
-                                tabindex="-1"
                                 class="hypera-osk-page-btn"
                                 disabled="@(Session.CandidatePageCount <= 1)"
+                                aria-label="@Ui.T("settings.input.osk.nextPage")"
                                 title="@Ui.T("settings.input.osk.nextPage")"
                                 @onmousedown:preventDefault="true"
                                 @onclick="@(() => OnNextCandidatePage.InvokeAsync())">
@@ -140,14 +152,18 @@
                         int colIdx = c;
                         OskKey key = row[colIdx];
                         bool isFocused = !Session.InCandidateBar && rowIdx == Session.Row && colIdx == Session.Col;
+                        bool isTabStop = rowIdx == activeGridRow && colIdx == activeGridCol;
                         string flexStyle = string.Create(CultureInfo.InvariantCulture, $"flex:{Math.Max(0.5f, key.Weight):0.##} 1 0%;");
+                        string? tooltip = GetKeyTooltip(key);
                         <button type="button"
-                                tabindex="-1"
+                                tabindex="@(isTabStop ? 0 : -1)"
                                 class="@BuildKeyClass(key, isFocused)"
                                 style="@flexStyle"
-                                title="@GetKeyTooltip(key)"
+                                aria-label="@(tooltip ?? GetKeyLabel(key))"
+                                title="@tooltip"
                                 @onmousedown:preventDefault="true"
-                                @onclick="@(() => OnKeyClicked.InvokeAsync((rowIdx, colIdx)))">
+                                @onclick="@(() => OnKeyClicked.InvokeAsync((rowIdx, colIdx)))"
+                                @onkeydown="@OnGridKeyDown">
                             @GetKeyLabel(key)
                         </button>
                     }
@@ -158,6 +174,10 @@
 }
 
 @code {
+    private ElementReference _overlayRef;
+    private string? _pendingFocusSelector;
+    private int _lastCandidateIndex;
+
     [Parameter, EditorRequired]
     public OskSession Session { get; set; } = default!;
 
@@ -181,6 +201,131 @@
 
     [Parameter]
     public EventCallback OnCloseRequested { get; set; }
+
+    protected override async Task OnAfterRenderAsync(bool firstRender)
+    {
+        if (!string.IsNullOrEmpty(_pendingFocusSelector) && Session.IsOpen && _overlayRef.Context is not null)
+        {
+            string selector = _pendingFocusSelector;
+            _pendingFocusSelector = null;
+            try
+            {
+                await Js.InvokeVoidAsync("hyperaFocus.focusSelector", _overlayRef, selector);
+            }
+            catch
+            {
+                // Ignore JS interop failures
+            }
+        }
+    }
+
+    private async Task OnTabKeyDownAsync(KeyboardEventArgs e, OskTab currentTab, List<OskTabDescriptor> visibleTabs)
+    {
+        if (visibleTabs.Count <= 1 || e.CtrlKey || e.AltKey || e.MetaKey)
+        {
+            return;
+        }
+
+        int currentIdx = visibleTabs.FindIndex(t => t.Tab == currentTab);
+        if (currentIdx < 0)
+        {
+            return;
+        }
+
+        int nextIdx = e.Key switch
+        {
+            "ArrowRight" => (currentIdx + 1) % visibleTabs.Count,
+            "ArrowLeft" => (currentIdx - 1 + visibleTabs.Count) % visibleTabs.Count,
+            "Home" => 0,
+            "End" => visibleTabs.Count - 1,
+            _ => -1,
+        };
+
+        if (nextIdx >= 0 && nextIdx != currentIdx)
+        {
+            _pendingFocusSelector = "[role='tab'][tabindex='0']";
+            await OnTabSelected.InvokeAsync(visibleTabs[nextIdx].Tab);
+        }
+    }
+
+    private void OnCandidateKeyDown(KeyboardEventArgs e, int currentIdx)
+    {
+        int count = Session.Candidates.Count;
+        if (count == 0 || e.CtrlKey || e.AltKey || e.MetaKey)
+        {
+            return;
+        }
+
+        if (e.Key == "ArrowDown")
+        {
+            if (Session.InCandidateBar)
+            {
+                Session.MoveCursor(1, 0);
+            }
+
+            _pendingFocusSelector = ".hypera-osk-key[tabindex='0']";
+            StateHasChanged();
+            return;
+        }
+
+        int nextIdx = e.Key switch
+        {
+            "ArrowRight" => (currentIdx + 1) % count,
+            "ArrowLeft" => (currentIdx - 1 + count) % count,
+            "Home" => 0,
+            "End" => count - 1,
+            _ => -1,
+        };
+
+        if (nextIdx >= 0 && nextIdx != currentIdx)
+        {
+            _lastCandidateIndex = nextIdx;
+            if (Session.InCandidateBar)
+            {
+                Session.MoveCursor(0, nextIdx - Session.CandidateIndex);
+            }
+
+            _pendingFocusSelector = ".hypera-osk-cand[tabindex='0']";
+            StateHasChanged();
+        }
+    }
+
+    private void OnGridKeyDown(KeyboardEventArgs e)
+    {
+        if (e.CtrlKey || e.AltKey || e.MetaKey)
+        {
+            return;
+        }
+
+        (int dr, int dc) = e.Key switch
+        {
+            "ArrowUp" => (-1, 0),
+            "ArrowDown" => (1, 0),
+            "ArrowLeft" => (0, -1),
+            "ArrowRight" => (0, 1),
+            _ => (0, 0),
+        };
+
+        if (dr == 0 && dc == 0)
+        {
+            return;
+        }
+
+        if (Session.MoveCursor(dr, dc))
+        {
+            if (Session.InCandidateBar)
+            {
+                _lastCandidateIndex = Session.CandidateIndex;
+                _pendingFocusSelector = ".hypera-osk-cand[tabindex='0']";
+            }
+            else
+            {
+                _pendingFocusSelector = ".hypera-osk-key[tabindex='0']";
+            }
+
+            StateHasChanged();
+        }
+    }
 
     private Task HandleContextMenuAsync() => OnCloseRequested.InvokeAsync();
 

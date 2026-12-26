@@ -442,12 +442,17 @@
                         @Ui.T("settings.input.exportJson")
                     </MudButton>
 
-                    <label class="mud-button-root mud-button mud-button-outlined mud-button-outlined-default mud-button-outlined-size-small mud-ripple"
-                           style="cursor: pointer; display: inline-flex; align-items: center; gap: 6px; height: 30.75px; padding: 4px 10px;">
-                        <MudIcon Icon="@Icons.Material.Filled.Upload" Size="Size.Small" />
-                        <span>@Ui.T("settings.input.importJson")</span>
-                        <InputFile OnChange="@ImportJsonAsync" accept=".json,application/json" style="display: none;" />
-                    </label>
+                    <MudFileUpload T="IBrowserFile"
+                                   Accept=".json,application/json"
+                                   FilesChanged="@ImportJsonAsync">
+                        <ActivatorContent>
+                            <MudButton Variant="Variant.Outlined"
+                                       Size="Size.Small"
+                                       StartIcon="@Icons.Material.Filled.Upload">
+                                @Ui.T("settings.input.importJson")
+                            </MudButton>
+                        </ActivatorContent>
+                    </MudFileUpload>
 
                     <MudSpacer />
 
@@ -783,10 +788,9 @@
         }
     }
 
-    private async Task ImportJsonAsync(InputFileChangeEventArgs e)
+    private async Task ImportJsonAsync(IBrowserFile? file)
     {
         await CancelCaptureAsync();
-        IBrowserFile? file = e.File;
         if (file is null || file.Size <= 0 || file.Size > MaxImportFileBytes)
         {
             Snackbar.Add(Ui.T("settings.input.msg.importInvalidJson"), Severity.Error);

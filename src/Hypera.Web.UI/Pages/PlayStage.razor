@@ -492,11 +492,16 @@
                                 if (item.Button is { IsButton: true })
                                 {
                                     <div @key="item.Key"
+                                         role="button"
+                                         tabindex="0"
+                                         aria-label="@GetStageButtonAriaLabel(item)"
                                          class="@BuildShapeClass(item)"
                                          style="@BuildShapeStyle(item)"
                                          title="@item.Tooltip"
                                          @onclick="@(e => OnButtonClickAsync(item, e))"
-                                         @onclick:stopPropagation="true"></div>
+                                         @onclick:stopPropagation="true"
+                                         @onkeydown="@(e => OnButtonKeyDownAsync(item, e))"
+                                         @onkeydown:stopPropagation="true"></div>
                                 }
                                 else
                                 {
@@ -523,11 +528,16 @@
 
                             case StageItemKind.Button:
                                 <span @key="item.Key"
+                                      role="button"
+                                      tabindex="0"
+                                      aria-label="@GetStageButtonAriaLabel(item)"
                                       class="@BuildTextClass("hypera-op hypera-op-button", item)"
                                       style="@BuildTextStyle(item)"
                                       title="@item.Tooltip"
                                       @onclick="@(e => OnButtonClickAsync(item, e))"
-                                      @onclick:stopPropagation="true">@item.Text</span>
+                                      @onclick:stopPropagation="true"
+                                      @onkeydown="@(e => OnButtonKeyDownAsync(item, e))"
+                                      @onkeydown:stopPropagation="true">@item.Text</span>
                                 break;
                         }
                     }
@@ -617,8 +627,8 @@
                     </div>
 
                     <button type="button"
-                            tabindex="-1"
                             class="hypera-inputbar-icon-btn hypera-inputbar-icon-btn-primary"
+                            aria-label="@Ui.T("settings.input.bar.submitTooltip")"
                             title="@Ui.T("settings.input.bar.submitTooltip")"
                             disabled="@_busy"
                             @onmousedown:preventDefault="true"
@@ -627,8 +637,9 @@
                     </button>
 
                     <button type="button"
-                            tabindex="-1"
-                            class="@(IsOskOpen ? "hypera-inputbar-icon-btn hypera-inputbar-icon-btn-active" : "hypera-inputbar-icon-btn")"
+                            class="@(IsOskOpen ? "hypera-inputbar-icon-btn hypera-inputbar-icon-btn-active hypera-inputbar-osk-toggle" : "hypera-inputbar-icon-btn hypera-inputbar-osk-toggle")"
+                            aria-label="@Ui.T("settings.input.bar.oskTooltip")"
+                            aria-pressed="@IsOskOpen"
                             title="@Ui.T("settings.input.bar.oskTooltip")"
                             disabled="@_busy"
                             @onmousedown:preventDefault="true"
@@ -663,8 +674,8 @@
                     </div>
 
                     <button type="button"
-                            tabindex="-1"
                             class="hypera-inputbar-icon-btn hypera-inputbar-icon-btn-primary"
+                            aria-label="@Ui.T("settings.input.bar.submitTooltip")"
                             title="@Ui.T("settings.input.bar.submitTooltip")"
                             disabled="@_busy"
                             @onmousedown:preventDefault="true"
@@ -673,8 +684,9 @@
                     </button>
 
                     <button type="button"
-                            tabindex="-1"
-                            class="@(IsOskOpen ? "hypera-inputbar-icon-btn hypera-inputbar-icon-btn-active" : "hypera-inputbar-icon-btn")"
+                            class="@(IsOskOpen ? "hypera-inputbar-icon-btn hypera-inputbar-icon-btn-active hypera-inputbar-osk-toggle" : "hypera-inputbar-icon-btn hypera-inputbar-osk-toggle")"
+                            aria-label="@Ui.T("settings.input.bar.oskTooltip")"
+                            aria-pressed="@IsOskOpen"
                             title="@Ui.T("settings.input.bar.oskTooltip")"
                             disabled="@_busy"
                             @onmousedown:preventDefault="true"
@@ -734,6 +746,8 @@
 {
     <div class="hypera-side-drawer-backdrop" @onclick="@CloseAllDrawers"></div>
     <aside class="@(_devToolsDrawerOpen ? "hypera-side-drawer hypera-side-drawer-wide" : "hypera-side-drawer")"
+           @ref="_sideDrawerRef"
+           tabindex="-1"
            role="dialog"
            aria-modal="true"
            aria-label="@ActiveDrawerAriaLabel">
