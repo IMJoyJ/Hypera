@@ -27,7 +27,14 @@
     --hypera-surface-raised: #18202A;
     --hypera-surface-hover: #1B2430;
     --hypera-border: #1F2934;
-    --hypera-border-strong: #2E3B4A;
+    --hypera-border-strong: #64748B;
+    --hypera-border-input: #64748B;
+    --hypera-status-info: #38BDF8;
+    --hypera-status-success: #10B981;
+    --hypera-status-warning: #F59E0B;
+    --hypera-status-error: #F43F5E;
+    --hypera-status-warning-bg: rgba(245, 158, 11, 0.16);
+    --hypera-status-warning-border: rgba(245, 158, 11, 0.42);
     --hypera-text: #E8EEF5;
     --hypera-text-muted: #8E9DAE;
     --hypera-accent: #1CC5B3;
@@ -54,7 +61,14 @@ html[data-theme="light"] {
     --hypera-surface-raised: #F8FAFC;
     --hypera-surface-hover: #F1F5F8;
     --hypera-border: #D7E0E7;
-    --hypera-border-strong: #B5C2CE;
+    --hypera-border-strong: #768594;
+    --hypera-border-input: #768594;
+    --hypera-status-info: #0369A1;
+    --hypera-status-success: #047857;
+    --hypera-status-warning: #92400E;
+    --hypera-status-error: #BE123C;
+    --hypera-status-warning-bg: rgba(180, 83, 9, 0.12);
+    --hypera-status-warning-border: rgba(146, 64, 14, 0.48);
     --hypera-text: #0F1720;
     --hypera-text-muted: #4A5968;
     --hypera-accent: #0F766E;
@@ -78,6 +92,12 @@ html[data-theme="light"] {
     --mud-palette-primary-darken: #0B5D57;
     --mud-palette-primary-lighten: #149187;
     --mud-palette-primary-text: #FFFFFF;
+    --mud-palette-tertiary: #0369A1;
+    --mud-palette-tertiary-text: #FFFFFF;
+    --mud-palette-info: #0369A1;
+    --mud-palette-success: #047857;
+    --mud-palette-warning: #92400E;
+    --mud-palette-error: #BE123C;
     --mud-palette-background: #F3F5F7;
     --mud-palette-background-gray: #E8EDF2;
     --mud-palette-surface: #FFFFFF;
@@ -87,7 +107,7 @@ html[data-theme="light"] {
     --mud-palette-text-secondary: #4A5968;
     --mud-palette-action-default: #4A5968;
     --mud-palette-lines-default: #D7E0E7;
-    --mud-palette-lines-inputs: #B5C2CE;
+    --mud-palette-lines-inputs: #768594;
     --mud-palette-divider: #D7E0E7;
 }
 
@@ -203,7 +223,7 @@ body {
 }
 
 .mud-input-control .mud-input-outlined-border {
-    border-color: var(--hypera-border-strong);
+    border-color: var(--hypera-border-input);
     transition: border-color var(--hypera-dur-fast) var(--hypera-ease);
 }
 
@@ -639,40 +659,40 @@ body {
 }
 
 .hypera-status-ready .hypera-status-dot {
-    background-color: #10B981;
+    background-color: var(--hypera-status-success);
 }
 
 .hypera-status-compiling {
-    color: #38BDF8;
+    color: var(--hypera-status-info);
 }
 
 .hypera-status-compiling .hypera-status-dot {
-    background-color: #38BDF8;
+    background-color: var(--hypera-status-info);
     animation: hypera-pulse 1.4s ease-in-out infinite;
 }
 
 .hypera-status-failed {
-    color: #F43F5E;
+    color: var(--hypera-status-error);
 }
 
 .hypera-status-failed .hypera-status-dot {
-    background-color: #F43F5E;
+    background-color: var(--hypera-status-error);
 }
 
 .hypera-status-pending {
-    color: #F59E0B;
+    color: var(--hypera-status-warning);
 }
 
 .hypera-status-pending .hypera-status-dot {
-    background-color: #F59E0B;
+    background-color: var(--hypera-status-warning);
 }
 
 .hypera-status-recording {
-    color: #F43F5E;
+    color: var(--hypera-status-error);
 }
 
 .hypera-status-recording .hypera-status-dot {
-    background-color: #F43F5E;
+    background-color: var(--hypera-status-error);
     animation: hypera-pulse 1.1s ease-in-out infinite;
 }
 
@@ -1070,15 +1090,27 @@ body {
 }
 
 .hypera-diag-error {
-    border-left-color: #F43F5E;
+    border-left-color: var(--hypera-status-error);
 }
 
 .hypera-diag-warning {
-    border-left-color: #F59E0B;
+    border-left-color: var(--hypera-status-warning);
 }
 
 .hypera-diag-info {
-    border-left-color: #38BDF8;
+    border-left-color: var(--hypera-status-info);
+}
+
+.hypera-diag-error .hypera-diag-code {
+    color: var(--hypera-status-error);
+}
+
+.hypera-diag-warning .hypera-diag-code {
+    color: var(--hypera-status-warning);
+}
+
+.hypera-diag-info .hypera-diag-code {
+    color: var(--hypera-status-info);
 }
 
 .hypera-diag-code {
@@ -1572,9 +1604,9 @@ body {
     font-size: var(--hypera-text-sm);
     font-weight: 600;
     font-variant-numeric: tabular-nums;
-    background-color: rgba(245, 158, 11, 0.16);
-    border: 1px solid rgba(245, 158, 11, 0.42);
-    color: #F59E0B;
+    background-color: var(--hypera-status-warning-bg);
+    border: 1px solid var(--hypera-status-warning-border);
+    color: var(--hypera-status-warning);
     white-space: nowrap;
 }
 
@@ -1768,21 +1800,13 @@ body {
 .hypera-input-mode-badge-input {
     border-color: rgba(56, 189, 248, 0.45);
     background-color: rgba(56, 189, 248, 0.14);
-    color: #38BDF8;
+    color: var(--hypera-status-info);
 }
 
 .hypera-input-mode-badge-pad {
-    border-color: rgba(245, 158, 11, 0.45);
-    background-color: rgba(245, 158, 11, 0.14);
-    color: #F59E0B;
-}
-
-html[data-theme="light"] .hypera-input-mode-badge-input {
-    color: #0369A1;
-}
-
-html[data-theme="light"] .hypera-input-mode-badge-pad {
-    color: #B45309;
+    border-color: var(--hypera-status-warning-border);
+    background-color: var(--hypera-status-warning-bg);
+    color: var(--hypera-status-warning);
 }
 
 /* ==========================================================================
@@ -1857,7 +1881,7 @@ html[data-theme="light"] .hypera-input-mode-badge-pad {
 .hypera-osk-close:hover {
     border-color: rgba(244, 63, 94, 0.55);
     background-color: rgba(244, 63, 94, 0.16);
-    color: #F43F5E;
+    color: var(--hypera-status-error);
 }
 
 .hypera-osk-ime-bar {
@@ -1991,14 +2015,14 @@ html[data-theme="light"] .hypera-input-mode-badge-pad {
 .hypera-osk-key-danger {
     background-color: rgba(244, 63, 94, 0.16);
     border-color: rgba(244, 63, 94, 0.45);
-    color: #F43F5E;
+    color: var(--hypera-status-error);
     font-size: var(--hypera-text-sm);
     font-weight: 600;
 }
 
 .hypera-osk-key-toggle {
     background-color: rgba(56, 189, 248, 0.22);
-    border-color: #38BDF8;
+    border-color: var(--hypera-status-info);
     color: var(--hypera-osk-text);
     font-size: var(--hypera-text-sm);
     font-weight: 700;
