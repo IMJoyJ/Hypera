@@ -31,7 +31,7 @@ public partial class PlayStage
     private string _inputText = string.Empty;
     private string _oneCharText = string.Empty;
     private string? _error;
-    private string? _hoveredItemKey;
+    private long _sceneRenderVersion;
     private bool _loading = true;
     private bool _busy;
     private bool _faultBannerDismissed;
@@ -490,7 +490,7 @@ public partial class PlayStage
         _selfRef = null;
     }
 
-    internal enum StageItemKind
+    public enum StageItemKind
     {
         Image,
         Shape,
@@ -499,7 +499,7 @@ public partial class PlayStage
         Button,
     }
 
-    internal sealed record AssetCacheEntry(
+    public sealed record AssetCacheEntry(
         string BlobUrl,
         int Width,
         int Height,
@@ -507,7 +507,7 @@ public partial class PlayStage
         bool IsDynamic,
         long ContentVersion);
 
-    internal sealed record StageRenderItem(
+    public sealed record StageRenderItem(
         string Key,
         StageItemKind Kind,
         int LayerGroup,
@@ -541,7 +541,12 @@ public partial class PlayStage
         float OffsetX = 0f,
         float OffsetY = 0f,
         float Scale = 1f,
-        float RotationDegrees = 0f);
+        float RotationDegrees = 0f,
+        string CssClass = "",
+        string InlineStyle = "",
+        string? HoverInlineStyle = null,
+        string? ResolvedAssetUrl = null,
+        string? ResolvedHoverAssetUrl = null);
 
     private sealed record LogicalCoordsResult(int X, int Y, bool Inside, bool HasSelection);
 }

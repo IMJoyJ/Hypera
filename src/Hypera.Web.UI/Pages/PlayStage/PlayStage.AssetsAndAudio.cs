@@ -122,7 +122,7 @@ public partial class PlayStage
         }
     }
 
-    private async Task FetchAndRegisterAssetAsync(
+    private async Task<bool> FetchAndRegisterAssetAsync(
         Guid sessionId,
         Guid userId,
         string assetKey,
@@ -139,7 +139,7 @@ public partial class PlayStage
 
             if (payload is null || payload.Data.Length == 0)
             {
-                return;
+                return false;
             }
 
             using var ms = new MemoryStream(payload.Data, writable: false);
@@ -159,12 +159,15 @@ public partial class PlayStage
                     payload.IsAnimated,
                     payload.IsDynamic,
                     payload.ContentVersion);
+                return true;
             }
         }
         catch
         {
             // Ignore transient JS interop or missing asset errors
         }
+
+        return false;
     }
 
     private async Task SyncWebAudioAsync(Guid sessionId, Guid userId, WebAudioStateSnapshot audio)
@@ -440,12 +443,21 @@ public partial class PlayStage
             Guid uid = Ui.CurrentUser!.Id;
             long elapsedMs = GetCurrentSceneElapsedMs();
 
+            bool anyAnimatedAssetUpdated = false;
             foreach (string key in animatedKeys)
             {
-                await FetchAndRegisterAssetAsync(sid, uid, key, elapsedMs);
+                if (await FetchAndRegisterAssetAsync(sid, uid, key, elapsedMs))
+                {
+                    anyAnimatedAssetUpdated = true;
+                }
             }
 
-            needsRender = true;
+            if (anyAnimatedAssetUpdated)
+            {
+                ResolveImageStyles(_renderItems, _renderState.Scene.Viewport, _assetCache);
+                _sceneRenderVersion++;
+                needsRender = true;
+            }
         }
 
         _wasOverlayTransitionActive = hasTransition;
