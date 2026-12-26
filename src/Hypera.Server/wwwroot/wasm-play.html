@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="color-scheme" content="dark light" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>Hypera · Client WASM</title>
   <link rel="icon" type="image/png" sizes="32x32" href="/_content/Hypera.Web.UI/icons/favicon-32x32.png" />
   <script>
@@ -96,6 +96,7 @@
       font-size: 12px;
       cursor: pointer;
       text-decoration: none;
+      touch-action: manipulation;
     }
     button:hover, a.btn:hover { border-color: var(--accent); }
     button.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
@@ -128,6 +129,7 @@
       border-radius: 6px;
       cursor: pointer;
       image-rendering: auto;
+      touch-action: manipulation;
     }
     #overlayMsg {
       position: absolute;
