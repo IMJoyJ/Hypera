@@ -87,6 +87,7 @@
     public EventCallback<StageButtonClickEvent> OnButtonClick { get; set; }
 
     private IReadOnlyList<PlayStage.StageRenderItem>? _lastItems;
+    private IReadOnlyList<PlayStage.StageRenderItem>? _lastRenderedItems;
     private string? _hoveredItemKey;
     private long _lastRenderedVersion = -1;
     private LogicalViewport? _lastRenderedViewport;
@@ -104,12 +105,14 @@
     protected override bool ShouldRender() =>
         _lastRenderedVersion != SceneRenderVersion
         || _lastRenderedViewport != Viewport
+        || !ReferenceEquals(_lastRenderedItems, Items)
         || !string.Equals(_lastRenderedHoveredItemKey, _hoveredItemKey, StringComparison.Ordinal);
 
     private void CaptureRenderedSnapshot()
     {
         _lastRenderedVersion = SceneRenderVersion;
         _lastRenderedViewport = Viewport;
+        _lastRenderedItems = Items;
         _lastRenderedHoveredItemKey = _hoveredItemKey;
     }
 

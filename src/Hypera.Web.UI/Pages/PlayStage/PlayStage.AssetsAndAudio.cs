@@ -396,7 +396,7 @@ public partial class PlayStage
         }, ct);
     }
 
-    private async Task RefreshAnimatedAssetsAsync()
+    internal async Task RefreshAnimatedAssetsAsync()
     {
         if (_disposed || _renderState is null || !Ui.IsAuthenticated)
         {
@@ -446,10 +446,20 @@ public partial class PlayStage
             bool anyAnimatedAssetUpdated = false;
             foreach (string key in animatedKeys)
             {
+                if (_disposed || _renderState is null || _renderState.Summary.SessionId != sid)
+                {
+                    return;
+                }
+
                 if (await FetchAndRegisterAssetAsync(sid, uid, key, elapsedMs))
                 {
                     anyAnimatedAssetUpdated = true;
                 }
+            }
+
+            if (_disposed || _renderState is null || _renderState.Summary.SessionId != sid)
+            {
+                return;
             }
 
             if (anyAnimatedAssetUpdated)

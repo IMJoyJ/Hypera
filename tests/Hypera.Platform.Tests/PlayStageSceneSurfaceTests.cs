@@ -1,5 +1,6 @@
 #pragma warning disable BL0006
 using System.Collections.Concurrent;
+using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Text;
 using Hypera.Platform.Domain;
@@ -499,6 +500,344 @@ public sealed class PlayStageSceneSurfaceTests
         });
     }
 
+    [Fact]
+    public async Task RefreshAnimatedAssetsAsync_ExitsCleanlyWithoutThrowing_WhenDisposedOrRenderStateChangesMidFetch()
+    {
+        await RunWithTempDataRootAsync("hypera_scene_anim_race_", async dataRoot =>
+        {
+            long animVersion = 0;
+            int gateArmed = 0;
+            Guid gatedSessionId = Guid.Empty;
+            var fetchedKeysAfterGate = new ConcurrentQueue<string>();
+            TaskCompletionSource<string>? fetchStartedTcs = null;
+            TaskCompletionSource? releaseFetchTcs = null;
+
+            var services = new ServiceCollection();
+            services.AddLogging();
+            services.AddHyperaPlatformCore(opts =>
+            {
+                opts.HostMode = PlatformHostMode.SingleUserLocalAdmin;
+                opts.DataRootDirectory = dataRoot;
+            });
+            services.AddSingleton<IRuntimeSessionManager>(sp => new InterceptingSessionManager(
+                sp.GetRequiredService<RuntimeSessionManager>(),
+                transformAsset: (key, payload) =>
+                {
+                    if (payload is not null && key.Contains("ANIM_SPR", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return payload with
+                        {
+                            IsAnimated = true,
+                            ContentVersion = Interlocked.Increment(ref animVersion),
+                        };
+                    }
+
+                    return payload;
+                },
+                beforeReadAssetAsync: async (sid, key) =>
+                {
+                    if (Volatile.Read(ref gateArmed) == 0 ||
+                        sid != gatedSessionId ||
+                        !key.Contains("ANIM_SPR", StringComparison.OrdinalIgnoreCase))
+                    {
+                        return;
+                    }
+
+                    if (Interlocked.CompareExchange(ref gateArmed, 2, 1) == 1)
+                    {
+                        fetchStartedTcs?.TrySetResult(key);
+                        if (releaseFetchTcs is not null)
+                        {
+                            await releaseFetchTcs.Task;
+                        }
+                    }
+                    else
+                    {
+                        fetchedKeysAfterGate.Enqueue(key);
+                    }
+                }));
+            services.AddHyperaWebUi();
+            services.AddSingleton<IJSRuntime, FakeJsRuntime>();
+            services.AddSingleton<NavigationManager, FakeNavigationManager>();
+
+            await using ServiceProvider sp = services.BuildServiceProvider();
+            await sp.InitializeHyperaPlatformDatabaseAsync();
+
+            const string twoAnimatedSpritesErb = """
+                @SYSTEM_TITLE
+                LOCAL = GCREATE(1, 16, 16)
+                LOCAL = GCLEAR(1, 0xFF224466)
+                LOCAL = SPRITECREATE("ANIM_SPR_1", 1, 0, 0, 16, 16)
+                LOCAL = GCREATE(2, 16, 16)
+                LOCAL = GCLEAR(2, 0xFF664422)
+                LOCAL = SPRITECREATE("ANIM_SPR_2", 2, 0, 0, 16, 16)
+                HTML_PRINT "<img src='ANIM_SPR_1'><img src='ANIM_SPR_2'>"
+                PRINTL RACE_READY
+                INPUT
+                QUIT
+                """;
+
+            Guid appId1 = await PublishErbAppAsync(sp, "AnimRaceApp1", twoAnimatedSpritesErb);
+
+            FieldInfo renderStateField = typeof(PlayStage).GetField("_renderState", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo lastFetchField = typeof(PlayStage).GetField("_lastAnimatedAssetFetchMs", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            FieldInfo sceneVersionField = typeof(PlayStage).GetField("_sceneRenderVersion", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            MethodInfo stopAnimLoopMethod = typeof(PlayStage).GetMethod("StopAnimationLoop", BindingFlags.Instance | BindingFlags.NonPublic)!;
+            MethodInfo restartSessionMethod = typeof(PlayStage).GetMethod("RestartSessionAsync", BindingFlags.Instance | BindingFlags.NonPublic)!;
+
+            // Case 1: _renderState becomes null mid-fetch (session evicted/closed/failed).
+            {
+                await using var scope = sp.CreateAsyncScope();
+                using var renderer = new TrackingTestRenderer(scope.ServiceProvider);
+
+                var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                renderer.BatchApplied += () =>
+                {
+                    if (renderer.GetAllText().Contains("RACE_READY", StringComparison.Ordinal))
+                    {
+                        readyTcs.TrySetResult();
+                    }
+                };
+
+                PlayStageTestHost? host = null;
+                await renderer.Dispatcher.InvokeAsync(async () =>
+                {
+                    host = await renderer.MountAndRenderAsync<PlayStageTestHost>(ParameterView.FromDictionary(new Dictionary<string, object?>
+                    {
+                        [nameof(PlayStageTestHost.AppId)] = appId1,
+                    }));
+                });
+
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await readyTcs.Task.WaitAsync(cts.Token);
+
+                PlayStage stage = host!.Stage!;
+                await renderer.Dispatcher.InvokeAsync(() => stopAnimLoopMethod.Invoke(stage, null));
+
+                gatedSessionId = ((RuntimeSessionRenderState)renderStateField.GetValue(stage)!).Summary.SessionId;
+                fetchStartedTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                releaseFetchTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                fetchedKeysAfterGate.Clear();
+                Volatile.Write(ref gateArmed, 1);
+
+                Task refreshTask = renderer.Dispatcher.InvokeAsync(() =>
+                {
+                    lastFetchField.SetValue(stage, -1000L);
+                    return stage.RefreshAnimatedAssetsAsync();
+                });
+
+                string firstKey = await fetchStartedTcs.Task.WaitAsync(cts.Token);
+                string firstRawKey = firstKey.StartsWith("sprite:", StringComparison.OrdinalIgnoreCase)
+                    ? firstKey["sprite:".Length..]
+                    : firstKey;
+
+                long versionBefore = (long)sceneVersionField.GetValue(stage)!;
+                await renderer.Dispatcher.InvokeAsync(() => renderStateField.SetValue(stage, null));
+
+                fetchedKeysAfterGate.Clear();
+                releaseFetchTcs.TrySetResult();
+                await refreshTask.WaitAsync(cts.Token);
+
+                Assert.Equal(versionBefore, (long)sceneVersionField.GetValue(stage)!);
+                Assert.DoesNotContain(fetchedKeysAfterGate, k => !k.EndsWith(firstRawKey, StringComparison.OrdinalIgnoreCase));
+
+                Volatile.Write(ref gateArmed, 0);
+                await DisposeHostAsync(renderer, host);
+                renderer.ThrowIfUnhandledException();
+            }
+
+            // Case 2: Session restarts with a different SessionId mid-fetch.
+            {
+                await using var scope = sp.CreateAsyncScope();
+                using var renderer = new TrackingTestRenderer(scope.ServiceProvider);
+
+                var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                renderer.BatchApplied += () =>
+                {
+                    if (renderer.GetAllText().Contains("RACE_READY", StringComparison.Ordinal))
+                    {
+                        readyTcs.TrySetResult();
+                    }
+                };
+
+                PlayStageTestHost? host = null;
+                await renderer.Dispatcher.InvokeAsync(async () =>
+                {
+                    host = await renderer.MountAndRenderAsync<PlayStageTestHost>(ParameterView.FromDictionary(new Dictionary<string, object?>
+                    {
+                        [nameof(PlayStageTestHost.AppId)] = appId1,
+                    }));
+                });
+
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await readyTcs.Task.WaitAsync(cts.Token);
+
+                PlayStage stage = host!.Stage!;
+                await renderer.Dispatcher.InvokeAsync(() => stopAnimLoopMethod.Invoke(stage, null));
+
+                Guid oldSessionId = ((RuntimeSessionRenderState)renderStateField.GetValue(stage)!).Summary.SessionId;
+                gatedSessionId = oldSessionId;
+                fetchStartedTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                releaseFetchTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                fetchedKeysAfterGate.Clear();
+                Volatile.Write(ref gateArmed, 1);
+
+                Task refreshTask = renderer.Dispatcher.InvokeAsync(() =>
+                {
+                    lastFetchField.SetValue(stage, -1000L);
+                    return stage.RefreshAnimatedAssetsAsync();
+                });
+
+                string firstKey = await fetchStartedTcs.Task.WaitAsync(cts.Token);
+                string firstRawKey = firstKey.StartsWith("sprite:", StringComparison.OrdinalIgnoreCase)
+                    ? firstKey["sprite:".Length..]
+                    : firstKey;
+
+                // Restart session (new SessionId) while RefreshAnimatedAssetsAsync is suspended mid-fetch.
+                await renderer.Dispatcher.InvokeAsync(() => (Task)restartSessionMethod.Invoke(stage, null)!);
+                Guid newSessionId = ((RuntimeSessionRenderState)renderStateField.GetValue(stage)!).Summary.SessionId;
+                Assert.NotEqual(oldSessionId, newSessionId);
+
+                await renderer.Dispatcher.InvokeAsync(() => stopAnimLoopMethod.Invoke(stage, null));
+                long versionAfterRestart = (long)sceneVersionField.GetValue(stage)!;
+
+                fetchedKeysAfterGate.Clear();
+                releaseFetchTcs.TrySetResult();
+                await refreshTask.WaitAsync(cts.Token);
+
+                Assert.Equal(versionAfterRestart, (long)sceneVersionField.GetValue(stage)!);
+                Assert.DoesNotContain(fetchedKeysAfterGate, k => !k.EndsWith(firstRawKey, StringComparison.OrdinalIgnoreCase));
+
+                Volatile.Write(ref gateArmed, 0);
+                await DisposeHostAsync(renderer, host);
+                renderer.ThrowIfUnhandledException();
+            }
+
+            // Case 3: Component is disposed mid-fetch.
+            {
+                await using var scope = sp.CreateAsyncScope();
+                using var renderer = new TrackingTestRenderer(scope.ServiceProvider);
+
+                var readyTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                renderer.BatchApplied += () =>
+                {
+                    if (renderer.GetAllText().Contains("RACE_READY", StringComparison.Ordinal))
+                    {
+                        readyTcs.TrySetResult();
+                    }
+                };
+
+                PlayStageTestHost? host = null;
+                await renderer.Dispatcher.InvokeAsync(async () =>
+                {
+                    host = await renderer.MountAndRenderAsync<PlayStageTestHost>(ParameterView.FromDictionary(new Dictionary<string, object?>
+                    {
+                        [nameof(PlayStageTestHost.AppId)] = appId1,
+                    }));
+                });
+
+                using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                await readyTcs.Task.WaitAsync(cts.Token);
+
+                PlayStage stage = host!.Stage!;
+                await renderer.Dispatcher.InvokeAsync(() => stopAnimLoopMethod.Invoke(stage, null));
+
+                gatedSessionId = ((RuntimeSessionRenderState)renderStateField.GetValue(stage)!).Summary.SessionId;
+                fetchStartedTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+                releaseFetchTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                fetchedKeysAfterGate.Clear();
+                Volatile.Write(ref gateArmed, 1);
+
+                Task refreshTask = renderer.Dispatcher.InvokeAsync(() =>
+                {
+                    lastFetchField.SetValue(stage, -1000L);
+                    return stage.RefreshAnimatedAssetsAsync();
+                });
+
+                string firstKey = await fetchStartedTcs.Task.WaitAsync(cts.Token);
+                string firstRawKey = firstKey.StartsWith("sprite:", StringComparison.OrdinalIgnoreCase)
+                    ? firstKey["sprite:".Length..]
+                    : firstKey;
+
+                long versionBeforeDispose = (long)sceneVersionField.GetValue(stage)!;
+                await DisposeHostAsync(renderer, host);
+
+                fetchedKeysAfterGate.Clear();
+                releaseFetchTcs.TrySetResult();
+                await refreshTask.WaitAsync(cts.Token);
+
+                Assert.Equal(versionBeforeDispose, (long)sceneVersionField.GetValue(stage)!);
+                Assert.DoesNotContain(fetchedKeysAfterGate, k => !k.EndsWith(firstRawKey, StringComparison.OrdinalIgnoreCase));
+
+                Volatile.Write(ref gateArmed, 0);
+                renderer.ThrowIfUnhandledException();
+            }
+        });
+    }
+
+    [Fact]
+    public async Task PlayStageSceneSurface_RerendersWhenItemsReferenceChanges_EvenWithoutVersionBump()
+    {
+        var services = new ServiceCollection();
+        await using ServiceProvider sp = services.BuildServiceProvider();
+        using var renderer = new TrackingTestRenderer(sp);
+
+        var vp = new LogicalViewport(640, 360, 16, 16);
+        List<PlayStage.StageRenderItem> firstItems =
+        [
+            new(
+                Key: "t1",
+                Kind: PlayStage.StageItemKind.Text,
+                LayerGroup: 1,
+                Depth: 0,
+                Order: 0,
+                X: 0,
+                Y: 0,
+                Width: 100,
+                Height: 16,
+                Text: "FIRST_ITEMS",
+                CssClass: "hypera-op hypera-op-text",
+                InlineStyle: "left:0px;top:0px;"),
+        ];
+        List<PlayStage.StageRenderItem> secondItems =
+        [
+            new(
+                Key: "t2",
+                Kind: PlayStage.StageItemKind.Text,
+                LayerGroup: 1,
+                Depth: 0,
+                Order: 0,
+                X: 0,
+                Y: 0,
+                Width: 100,
+                Height: 16,
+                Text: "SECOND_ITEMS",
+                CssClass: "hypera-op hypera-op-text",
+                InlineStyle: "left:0px;top:0px;"),
+        ];
+
+        SceneSurfaceTestHost? host = null;
+        await renderer.Dispatcher.InvokeAsync(async () =>
+        {
+            host = await renderer.MountAndRenderAsync<SceneSurfaceTestHost>(ParameterView.FromDictionary(new Dictionary<string, object?>
+            {
+                [nameof(SceneSurfaceTestHost.Items)] = firstItems,
+                [nameof(SceneSurfaceTestHost.Viewport)] = vp,
+                [nameof(SceneSurfaceTestHost.SceneRenderVersion)] = 1L,
+            }));
+        });
+
+        Assert.Contains("FIRST_ITEMS", renderer.GetAllText(), StringComparison.Ordinal);
+        int rendersBefore = renderer.GetRenderCount<PlayStageSceneSurface>();
+
+        // Replace Items reference while keeping SceneRenderVersion and Viewport unchanged.
+        await renderer.Dispatcher.InvokeAsync(() => host!.UpdateItems(secondItems));
+
+        Assert.Equal(rendersBefore + 1, renderer.GetRenderCount<PlayStageSceneSurface>());
+        Assert.Contains("SECOND_ITEMS", renderer.GetAllText(), StringComparison.Ordinal);
+        renderer.ThrowIfUnhandledException();
+    }
+
     private static async Task RunWithTempDataRootAsync(string prefix, Func<string, Task> action)
     {
         string dataRoot = Path.Combine(Path.GetTempPath(), $"{prefix}{Guid.NewGuid():N}");
@@ -576,6 +915,7 @@ public sealed class PlayStageSceneSurfaceTests
         public Guid AppId { get; set; }
 
         private PlayStage? _stage;
+        public PlayStage? Stage => _stage;
 
         protected override void BuildRenderTree(RenderTreeBuilder builder)
         {
@@ -594,6 +934,33 @@ public sealed class PlayStageSceneSurfaceTests
             {
                 await _stage.DisposeAsync();
             }
+        }
+    }
+
+    private sealed class SceneSurfaceTestHost : ComponentBase
+    {
+        [Parameter]
+        public IReadOnlyList<PlayStage.StageRenderItem> Items { get; set; } = [];
+
+        [Parameter]
+        public LogicalViewport Viewport { get; set; }
+
+        [Parameter]
+        public long SceneRenderVersion { get; set; }
+
+        public void UpdateItems(IReadOnlyList<PlayStage.StageRenderItem> nextItems)
+        {
+            Items = nextItems;
+            StateHasChanged();
+        }
+
+        protected override void BuildRenderTree(RenderTreeBuilder builder)
+        {
+            builder.OpenComponent<PlayStageSceneSurface>(0);
+            builder.AddAttribute(1, nameof(PlayStageSceneSurface.Items), Items);
+            builder.AddAttribute(2, nameof(PlayStageSceneSurface.Viewport), Viewport);
+            builder.AddAttribute(3, nameof(PlayStageSceneSurface.SceneRenderVersion), SceneRenderVersion);
+            builder.CloseComponent();
         }
     }
 
@@ -822,7 +1189,8 @@ public sealed class PlayStageSceneSurfaceTests
     private sealed class InterceptingSessionManager(
         IRuntimeSessionManager inner,
         Func<RuntimeSessionRenderState?, RuntimeSessionRenderState?>? transformState = null,
-        Func<string, SessionAssetPayload?, SessionAssetPayload?>? transformAsset = null) : IRuntimeSessionManager
+        Func<string, SessionAssetPayload?, SessionAssetPayload?>? transformAsset = null,
+        Func<Guid, string, Task>? beforeReadAssetAsync = null) : IRuntimeSessionManager
     {
         public Task<RuntimeSessionSnapshot> StartSessionAsync(Guid userId, Guid appId, Guid? explicitVersionId = null, string? explicitLanguageCode = null, CancellationToken cancellationToken = default) =>
             inner.StartSessionAsync(userId, appId, explicitVersionId, explicitLanguageCode, cancellationToken);
@@ -841,6 +1209,11 @@ public sealed class PlayStageSceneSurfaceTests
             inner.AcknowledgeSessionFrameAsync(sessionId, userId, frameSequence, cancellationToken);
         public async Task<SessionAssetPayload?> ReadSessionAssetAsync(Guid sessionId, Guid userId, string assetKey, long elapsedAnimationMs = 0, CancellationToken cancellationToken = default)
         {
+            if (beforeReadAssetAsync is not null)
+            {
+                await beforeReadAssetAsync(sessionId, assetKey);
+            }
+
             SessionAssetPayload? payload = await inner.ReadSessionAssetAsync(sessionId, userId, assetKey, elapsedAnimationMs, cancellationToken);
             return transformAsset is not null ? transformAsset(assetKey, payload) : payload;
         }

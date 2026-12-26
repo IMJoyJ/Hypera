@@ -499,7 +499,7 @@ public partial class PlayStage
         Button,
     }
 
-    public sealed record AssetCacheEntry(
+    internal sealed record AssetCacheEntry(
         string BlobUrl,
         int Width,
         int Height,
