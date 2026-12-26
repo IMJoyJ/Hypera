@@ -12,7 +12,10 @@ namespace Hypera.Web.UI.Pages;
 public partial class PlayStage
 {
     private static readonly int[] s_timeoutAnnouncementThresholdsSeconds = [60, 30, 15, 10, 5, 3, 2, 1];
-    private static readonly TimeSpan s_timeoutAnnouncementThrottle = TimeSpan.FromMilliseconds(900);
+    internal static readonly TimeSpan TimeoutAnnouncementThrottle = TimeSpan.FromMilliseconds(400);
+
+    internal static bool ShouldAnnounceTimeout(InputRequestKind kind) =>
+        kind != InputRequestKind.TimedWait;
 
     internal static bool TrySelectTimeoutAnnouncementSeconds(
         double totalSeconds,
@@ -59,6 +62,7 @@ public partial class PlayStage
         double totalSeconds = totalMs / 1000.0;
         _remainingSeconds = totalSeconds;
         bool showBadge = pending.Kind != InputRequestKind.TimedWait || totalMs >= 1000;
+        bool announceTimeout = ShouldAnnounceTimeout(pending.Kind);
         _showTimeoutBadge = showBadge;
         _timeoutCts = new CancellationTokenSource();
         CancellationToken ct = _timeoutCts.Token;
@@ -101,12 +105,13 @@ public partial class PlayStage
 
                     double remainingSeconds = leftMs / 1000.0;
                     _remainingSeconds = remainingSeconds;
-                    if (!ct.IsCancellationRequested &&
+                    if (announceTimeout &&
+                        !ct.IsCancellationRequested &&
                         TrySelectTimeoutAnnouncementSeconds(totalSeconds, remainingSeconds, ref lastAnnouncedThresholdSeconds, out int thresholdSeconds))
                     {
                         LiveAnnouncer.AnnouncePolite(
                             Ui.T("player.timeoutRemaining", thresholdSeconds.ToString(CultureInfo.InvariantCulture)),
-                            throttle: s_timeoutAnnouncementThrottle,
+                            throttle: TimeoutAnnouncementThrottle,
                             throttleKey: "playstage.timeout");
                     }
 

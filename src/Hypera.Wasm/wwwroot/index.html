@@ -117,6 +117,8 @@
       }
       if (state.faultMessage) {
         setErrorAlert(`异常: ${state.faultMessage}`);
+      } else {
+        setErrorAlert('');
       }
       metaText.textContent = `帧 #${state.frameSequence} · ${state.viewport.logicalWidth}x${state.viewport.logicalHeight}`;
     }
@@ -152,7 +154,9 @@
       try {
         await openFile(file);
       } catch (err) {
-        setErrorAlert(`挂载失败: ${err.message}`);
+        const message = `挂载失败: ${err.message}`;
+        statusText.textContent = message;
+        setErrorAlert(message);
       }
     });
 
@@ -218,14 +222,16 @@
       try {
         const buf = await file.arrayBuffer();
         const res = await session.importSaveState(buf, true);
-        if (!res.succeeded) {
-          setErrorAlert(`快照恢复失败: ${res.errorMessage || res.failureReason}`);
-        } else {
-          setErrorAlert('');
-        }
         await refreshFrame();
+        if (!res.succeeded) {
+          const message = `快照恢复失败: ${res.errorMessage || res.failureReason}`;
+          statusText.textContent = message;
+          setErrorAlert(message);
+        }
       } catch (err) {
-        setErrorAlert(`快照恢复失败: ${err.message}`);
+        const message = `快照恢复失败: ${err.message}`;
+        statusText.textContent = message;
+        setErrorAlert(message);
       }
     });
 
@@ -234,7 +240,9 @@
       setErrorAlert('');
       statusText.textContent = `Hypera.Wasm ${rt._lastInfo.engineVersion} 就绪（请选择本地 .hep 或 .zip 游戏包）`;
     }).catch((err) => {
-      setErrorAlert(`WASM 初始化失败: ${err.message}`);
+      const message = `WASM 初始化失败: ${err.message}`;
+      statusText.textContent = message;
+      setErrorAlert(message);
     });
   </script>
 </body>

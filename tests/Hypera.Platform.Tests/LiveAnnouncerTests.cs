@@ -1,5 +1,6 @@
 #pragma warning disable BL0006
 using Hypera.Platform.Domain;
+using Hypera.Runtime;
 using Hypera.Web.UI;
 using Hypera.Web.UI.Components;
 using Hypera.Web.UI.Layout;
@@ -178,12 +179,12 @@ public sealed class LiveAnnouncerTests
         RenderedElement polite = Assert.Single(initialElements, e => e.Attributes.TryGetValue("role", out string? r) && r == "status");
         RenderedElement assertive = Assert.Single(initialElements, e => e.Attributes.TryGetValue("role", out string? r) && r == "alert");
 
-        Assert.Equal("sr-only", polite.Attributes["class"]);
+        Assert.Equal("hypera-sr-only", polite.Attributes["class"]);
         Assert.Equal("polite", polite.Attributes["aria-live"]);
         Assert.Equal("true", polite.Attributes["aria-atomic"]);
         Assert.Equal(string.Empty, polite.Text);
 
-        Assert.Equal("sr-only", assertive.Attributes["class"]);
+        Assert.Equal("hypera-sr-only", assertive.Attributes["class"]);
         Assert.Equal("assertive", assertive.Attributes["aria-live"]);
         Assert.Equal("true", assertive.Attributes["aria-atomic"]);
         Assert.Equal(string.Empty, assertive.Text);
@@ -336,6 +337,58 @@ public sealed class LiveAnnouncerTests
     }
 
     [Fact]
+    public void PlayStage_TimeoutAnnouncements_Consecutive321TicksWithJitter_AreNotDroppedByThrottle()
+    {
+        var clock = new ManualTimeProvider();
+        using var announcer = new HyperaLiveAnnouncerService(clock, TimeSpan.FromMilliseconds(50));
+
+        var observed = new List<string>();
+        announcer.Changed += () => observed.Add(announcer.PoliteMessage);
+
+        int lastThreshold = int.MaxValue;
+        // Simulate 3 -> 2 -> 1 milestones firing 890ms apart (worst-case 100ms timer jitter)
+        double[] remainingSamples = [3.0, 2.0, 1.0];
+        for (int i = 0; i < remainingSamples.Length; i++)
+        {
+            if (i > 0)
+            {
+                clock.Advance(TimeSpan.FromMilliseconds(890));
+            }
+
+            if (PlayStage.TrySelectTimeoutAnnouncementSeconds(5.0, remainingSamples[i], ref lastThreshold, out int threshold))
+            {
+                announcer.AnnouncePolite(
+                    $"{threshold}s",
+                    throttle: PlayStage.TimeoutAnnouncementThrottle,
+                    throttleKey: "playstage.timeout");
+            }
+        }
+
+        Assert.Equal(["3s", "2s", "1s"], observed);
+        Assert.True(PlayStage.TimeoutAnnouncementThrottle <= TimeSpan.FromMilliseconds(500));
+    }
+
+    [Fact]
+    public void PlayStage_ShouldAnnounceTimeout_SuppressesNonInteractiveTimedWait()
+    {
+        Assert.False(PlayStage.ShouldAnnounceTimeout(InputRequestKind.TimedWait));
+        Assert.True(PlayStage.ShouldAnnounceTimeout(InputRequestKind.IntValue));
+        Assert.True(PlayStage.ShouldAnnounceTimeout(InputRequestKind.StringValue));
+        Assert.True(PlayStage.ShouldAnnounceTimeout(InputRequestKind.AnyKey));
+        Assert.True(PlayStage.ShouldAnnounceTimeout(InputRequestKind.OneInt));
+        Assert.True(PlayStage.ShouldAnnounceTimeout(InputRequestKind.OneString));
+        Assert.True(PlayStage.ShouldAnnounceTimeout(InputRequestKind.MouseClick));
+    }
+
+    [Fact]
+    public void PlayStage_CombineModeAnnouncements_UsesLocaleAwareSeparator()
+    {
+        Assert.Equal("手柄控制中，按钮导航模式", PlayStage.CombineModeAnnouncements("手柄控制中", "按钮导航模式", "zh-CN"));
+        Assert.Equal("ゲームパッド操作中、ボタン選択モード", PlayStage.CombineModeAnnouncements("ゲームパッド操作中", "ボタン選択モード", "ja"));
+        Assert.Equal("Gamepad active, Button navigation mode", PlayStage.CombineModeAnnouncements("Gamepad active", "Button navigation mode", "en"));
+    }
+
+    [Fact]
     public void StaticWasmHtmlPages_IncludeRequiredLiveRegionSemantics()
     {
         string repoRoot = FindRepoRoot();
@@ -351,6 +404,9 @@ public sealed class LiveAnnouncerTests
         Assert.Contains("id=\"statusText\" role=\"status\" aria-live=\"polite\" aria-atomic=\"true\"", wasmIndexHtml, StringComparison.Ordinal);
         Assert.Contains("<span id=\"metaText\"></span>", wasmIndexHtml, StringComparison.Ordinal);
         Assert.Contains("id=\"errorAlert\" class=\"error-hidden\" role=\"alert\" aria-live=\"assertive\" aria-atomic=\"true\"", wasmIndexHtml, StringComparison.Ordinal);
+        Assert.Contains("setErrorAlert('');", wasmIndexHtml, StringComparison.Ordinal);
+        Assert.Contains("const message = `挂载失败: ${err.message}`;", wasmIndexHtml, StringComparison.Ordinal);
+        Assert.Contains("const message = `WASM 初始化失败: ${err.message}`;", wasmIndexHtml, StringComparison.Ordinal);
     }
 
     private static string FindRepoRoot()

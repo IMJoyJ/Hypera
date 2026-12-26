@@ -2279,8 +2279,7 @@ html[data-theme="light"] .hypera-input-mode-badge-pad {
     }
 }
 
-/* Visually hidden utility for screen-reader-only labels and live regions */
-.sr-only,
+/* Visually hidden utility for screen-reader-only labels */
 .hypera-sr-only {
     position: absolute;
     width: 1px;

@@ -1261,7 +1261,7 @@ public partial class PlayStage
 
         if (focusAnnouncement is not null && gamepadAnnouncement is not null)
         {
-            LiveAnnouncer.AnnouncePolite($"{gamepadAnnouncement}. {focusAnnouncement}");
+            LiveAnnouncer.AnnouncePolite(CombineModeAnnouncements(gamepadAnnouncement, focusAnnouncement, Ui.UiLanguage));
         }
         else if (focusAnnouncement is not null)
         {
@@ -1271,6 +1271,24 @@ public partial class PlayStage
         {
             LiveAnnouncer.AnnouncePolite(gamepadAnnouncement);
         }
+    }
+
+    internal static string CombineModeAnnouncements(string first, string second, string? uiLanguage)
+    {
+        if (!string.IsNullOrEmpty(uiLanguage))
+        {
+            if (uiLanguage.StartsWith("ja", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{first}、{second}";
+            }
+
+            if (uiLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase))
+            {
+                return $"{first}，{second}";
+            }
+        }
+
+        return $"{first}, {second}";
     }
 
     private sealed record JsKeyChordPayload(

@@ -1,12 +1,12 @@
 @implements IDisposable
 @inject IHyperaLiveAnnouncer Announcer
 
-<div class="sr-only"
+<div class="hypera-sr-only"
      data-hypera-live-region="polite"
      role="status"
      aria-live="polite"
      aria-atomic="true">@Announcer.PoliteMessage</div>
-<div class="sr-only"
+<div class="hypera-sr-only"
      data-hypera-live-region="assertive"
      role="alert"
      aria-live="assertive"
@@ -27,9 +27,20 @@
             return;
         }
 
+        _ = RefreshAsync();
+    }
+
+    private async Task RefreshAsync()
+    {
         try
         {
-            _ = InvokeAsync(StateHasChanged);
+            await InvokeAsync(() =>
+            {
+                if (!_disposed)
+                {
+                    StateHasChanged();
+                }
+            });
         }
         catch (ObjectDisposedException)
         {
